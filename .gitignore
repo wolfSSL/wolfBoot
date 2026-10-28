@@ -794,3 +794,7 @@ build-wolfsm/
 zImage
 imx6sl-fitImage*
 imx6sl.dtb
+
+# x86_64_lilo
+tools/lilo/lilo
+tools/lilo/test/out
