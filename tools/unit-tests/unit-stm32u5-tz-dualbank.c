@@ -76,6 +76,9 @@ static uint32_t g_flash_ns_regs[0x100 / sizeof(uint32_t)];
 #define FLASH_SR_OPTWERR (1 << 13)
 #define FLASH_SR_BSY     (1 << 16)
 #define FLASH_SR_WDW     (1 << 17)
+#define FLASH_SR_ERRORS  (FLASH_SR_OPERR | FLASH_SR_PROGERR | \
+                          FLASH_SR_WRPERR | FLASH_SR_PGAERR | \
+                          FLASH_SR_SIZERR | FLASH_SR_PGSERR)
 #define FLASH_CR_PG      (1 << 0)
 #define FLASH_CR_PER     (1 << 1)
 #define FLASH_CR_PNB_SHIFT 3
@@ -110,6 +113,10 @@ static uint32_t g_op_cr[MAX_OPS];
 static int g_op_secure[MAX_OPS];
 static int g_nops;
 
+/* Error injection: the operation numbered g_fail_op (from 1) sets
+ * FLASH_SR_WRPERR in the status register of its controller. */
+static int g_fail_op;
+
 static void record(int secure, uint32_t cr)
 {
     if (g_nops < MAX_OPS) {
@@ -120,17 +127,25 @@ static void record(int secure, uint32_t cr)
 }
 
 /* Mock hal_flash_wait_complete(): the real one only spins on BSY. The
- * controller has STRT cleared by hardware at the end of an erase. */
+ * controller has STRT cleared by hardware at the end of an erase. The
+ * host register files cannot clear the write-1-to-clear error flags, so
+ * both status registers are set to the result of this operation only. */
 static void hal_flash_wait_complete(uint8_t bank)
 {
     (void)bank;
+    FLASH_SR = 0;
+    FLASH_NS_SR = 0;
     if ((FLASH_CR & (FLASH_CR_PG | FLASH_CR_STRT)) != 0) {
         g_s_ops++;
         record(1, FLASH_CR);
+        if (g_nops == g_fail_op)
+            FLASH_SR = FLASH_SR_WRPERR;
     }
     if ((FLASH_NS_CR & (FLASH_CR_PG | FLASH_CR_STRT)) != 0) {
         g_ns_ops++;
         record(0, FLASH_NS_CR);
+        if (g_nops == g_fail_op)
+            FLASH_NS_SR = FLASH_SR_WRPERR;
     }
     FLASH_CR &= ~FLASH_CR_STRT;
     FLASH_NS_CR &= ~FLASH_CR_STRT;
@@ -151,6 +166,7 @@ static void setup(void)
     memset(g_s_mem, 0xFF, FLASH_SZ);
     FLASH_OPTR = FLASH_OPTR_DBANK;
     g_s_ops = g_ns_ops = g_nops = 0;
+    g_fail_op = 0;
     memset(g_op_cr, 0, sizeof(g_op_cr));
     memset(g_op_secure, 0, sizeof(g_op_secure));
     for (i = 0; i < (int)sizeof(g_data); i++)
@@ -454,10 +470,55 @@ END_TEST
 
 START_TEST(test_erase_above_top_rejected)
 {
-    ck_assert_int_eq(hal_flash_erase(FLASH_TOP + 1, FLASH_PAGE_SIZE), 0);
+    ck_assert_int_eq(hal_flash_erase(FLASH_TOP + 1, FLASH_PAGE_SIZE), -1);
     ck_assert_int_eq(hal_flash_erase(S_ALIAS(FLASH_TOP + 1),
-        FLASH_PAGE_SIZE), 0);
+        FLASH_PAGE_SIZE), -1);
     ck_assert_int_eq(g_nops, 0);
+}
+END_TEST
+
+/* Across the BOOT and the UPDATE boundary, the first operation is secure
+ * and the second is not. An error is read from the status register of the
+ * controller that ran the operation, and stops there. */
+START_TEST(test_write_error_stops)
+{
+    static const uint32_t boundary[] = { BOOT, UPDATE };
+    int b;
+    int op;
+
+    for (b = 0; b < 2; b++) {
+        for (op = 1; op <= 2; op++) {
+            setup();
+            g_fail_op = op;
+            ck_assert_int_eq(hal_flash_write(boundary[b] - 16, g_data, 32),
+                -1);
+            ck_assert_int_eq(g_nops, op);
+            ck_assert_int_eq(g_op_secure[op - 1], op == 1);
+            ck_assert_uint_eq(FLASH_CR & FLASH_CR_PG, 0);
+            ck_assert_uint_eq(FLASH_NS_CR & FLASH_CR_PG, 0);
+        }
+    }
+}
+END_TEST
+
+START_TEST(test_erase_error_stops)
+{
+    static const uint32_t boundary[] = { BOOT, UPDATE };
+    int b;
+    int op;
+
+    for (b = 0; b < 2; b++) {
+        for (op = 1; op <= 2; op++) {
+            setup();
+            g_fail_op = op;
+            ck_assert_int_eq(hal_flash_erase(boundary[b] - FLASH_PAGE_SIZE,
+                2 * FLASH_PAGE_SIZE), -1);
+            ck_assert_int_eq(g_nops, op);
+            ck_assert_int_eq(g_op_secure[op - 1], op == 1);
+            ck_assert_uint_eq(FLASH_CR & FLASH_CR_PER, 0);
+            ck_assert_uint_eq(FLASH_NS_CR & FLASH_CR_PER, 0);
+        }
+    }
 }
 END_TEST
 
@@ -492,6 +553,8 @@ Suite *stm32u5_tz_dualbank_suite(void)
     tcase_add_test(tc, test_erase_across_boot_boundary);
     tcase_add_test(tc, test_erase_across_update_boundary);
     tcase_add_test(tc, test_erase_above_top_rejected);
+    tcase_add_test(tc, test_write_error_stops);
+    tcase_add_test(tc, test_erase_error_stops);
     suite_add_tcase(s, tc);
 
     return s;
