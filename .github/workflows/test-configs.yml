@@ -739,6 +739,31 @@ jobs:
       config-file: ./config/examples/polarfire_mpfs250_m_qspi_ddr.config
       pre-build: sh tools/ci/gen_mpfs_libero_stub.sh tools/ci/mpfs_libero_stub
       make-args: LIBERO_FPGA_CONFIG_DIR=tools/ci/mpfs_libero_stub
+  # The M-mode test-app running wolfCrypt test and benchmark from DDR (the
+  # software build of docs/PolarFire.md; the Athena build needs the CAL).
+  microchip_mpfs250_m_wolfcrypt_test:
+    uses: ./.github/workflows/test-build-riscv.yml
+    with:
+      arch: riscv64
+      config-file: ./config/examples/polarfire_mpfs250_m_qspi_ddr.config
+      pre-build: sed -i '/WOLFBOOT_MMODE_SMODE_BOOT/d' .config && sh tools/ci/gen_mpfs_libero_stub.sh tools/ci/mpfs_libero_stub
+      make-args: LIBERO_FPGA_CONFIG_DIR=tools/ci/mpfs_libero_stub NO_ASM=1 UART_QSPI_PROGRAM=1 WOLFCRYPT_TEST=1 WOLFCRYPT_BENCHMARK=1 MPFS_BENCH_SIZES=1024,4096
+  # Athena F5200 offload, against the CAL from the public HSS release: the
+  # bootloader on its own, and the test-app driving the engine.
+  microchip_mpfs250_m_athena_test:
+    uses: ./.github/workflows/test-build-riscv.yml
+    with:
+      arch: riscv64
+      config-file: ./config/examples/polarfire_mpfs250_m.config
+      pre-build: sh tools/ci/gen_mpfs_libero_stub.sh tools/ci/mpfs_libero_stub && sh tools/ci/fetch-mpfs-cal.sh
+      make-args: LIBERO_FPGA_CONFIG_DIR=tools/ci/mpfs_libero_stub MPFS_ATHENA=1 MPFS_ATHENA_CAL_DIR=tools/ci/mpfs_cal/services/crypto
+  microchip_mpfs250_m_athena_wolfcrypt_test:
+    uses: ./.github/workflows/test-build-riscv.yml
+    with:
+      arch: riscv64
+      config-file: ./config/examples/polarfire_mpfs250_m_qspi_ddr.config
+      pre-build: sed -i '/WOLFBOOT_MMODE_SMODE_BOOT/d' .config && sh tools/ci/gen_mpfs_libero_stub.sh tools/ci/mpfs_libero_stub && sh tools/ci/fetch-mpfs-cal.sh
+      make-args: LIBERO_FPGA_CONFIG_DIR=tools/ci/mpfs_libero_stub NO_ASM=1 UART_QSPI_PROGRAM=1 WOLFCRYPT_TEST=1 WOLFCRYPT_BENCHMARK=1 MPFS_ATHENA=1 MPFS_ATHENA_CAL_DIR=tools/ci/mpfs_cal/services/crypto
   microchip_mpfs250_m_mldsa_test:
     uses: ./.github/workflows/test-build-riscv.yml
     with:
