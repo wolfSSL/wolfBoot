@@ -340,6 +340,68 @@ void hal_gtzc_init(void)
 }
 #endif
 
+#if defined(WOLFBOOT_NS_DATA_ADDRESS) && defined(WOLFBOOT_NS_DATA_SIZE) && \
+    !defined(WOLFBOOT_SECURE_APP) && defined(PULL_LINKER_DEFINES)
+#error "WOLFBOOT_NS_DATA_ADDRESS needs the partition addresses at build time (not PULL_LINKER_DEFINES)"
+#endif
+#if defined(WOLFBOOT_NS_DATA_ADDRESS) && defined(WOLFBOOT_NS_DATA_SIZE) && \
+    !defined(WOLFBOOT_SECURE_APP) && !defined(PULL_LINKER_DEFINES)
+/* The SAU works in 32-byte units, and the area must keep clear of wolfBoot
+ * and of the partitions, which updates erase. Checked in the non-secure
+ * alias, since the partitions may be given in the secure one. */
+#define NS_DATA_FLASH(a) ((a) & ~0x04000000UL)
+#define NS_DATA_OVERLAPS(base, len) \
+    ((NS_DATA_FLASH(WOLFBOOT_NS_DATA_ADDRESS) < \
+      (NS_DATA_FLASH(base) + (len))) && \
+     (NS_DATA_FLASH(base) < \
+      (NS_DATA_FLASH(WOLFBOOT_NS_DATA_ADDRESS) + WOLFBOOT_NS_DATA_SIZE)))
+#if ((WOLFBOOT_NS_DATA_SIZE) == 0) || \
+    (((WOLFBOOT_NS_DATA_ADDRESS) % 32) != 0) || \
+    (((WOLFBOOT_NS_DATA_SIZE) % 32) != 0)
+#error "WOLFBOOT_NS_DATA_ADDRESS and _SIZE must be non-zero multiples of 32"
+#endif
+#if ((WOLFBOOT_NS_DATA_ADDRESS) + (WOLFBOOT_NS_DATA_SIZE)) > 0x100000000
+#error "WOLFBOOT_NS_DATA_ADDRESS + WOLFBOOT_NS_DATA_SIZE passes 4 GB"
+#endif
+#if (NS_DATA_FLASH(WOLFBOOT_NS_DATA_ADDRESS) < FLASHMEM_ADDRESS_SPACE) || \
+    ((NS_DATA_FLASH(WOLFBOOT_NS_DATA_ADDRESS) + (WOLFBOOT_NS_DATA_SIZE)) > \
+     ((FLASH_TOP) + 1ULL))
+#error "WOLFBOOT_NS_DATA_ADDRESS and _SIZE must stay inside internal flash"
+#endif
+#if NS_DATA_FLASH(WOLFBOOT_NS_DATA_ADDRESS) < \
+    NS_DATA_FLASH(WOLFBOOT_PARTITION_BOOT_ADDRESS)
+#error "WOLFBOOT_NS_DATA_ADDRESS must be above wolfBoot"
+#endif
+#if NS_DATA_OVERLAPS(WOLFBOOT_PARTITION_BOOT_ADDRESS, WOLFBOOT_PARTITION_SIZE)
+#error "WOLFBOOT_NS_DATA_ADDRESS overlaps the boot partition"
+#endif
+#if NS_DATA_OVERLAPS(WOLFBOOT_PARTITION_UPDATE_ADDRESS, \
+                     WOLFBOOT_PARTITION_UPDATE_SIZE)
+#error "WOLFBOOT_NS_DATA_ADDRESS overlaps the update partition"
+#endif
+#if NS_DATA_OVERLAPS(WOLFBOOT_PARTITION_SWAP_ADDRESS, WOLFBOOT_SECTOR_SIZE)
+#error "WOLFBOOT_NS_DATA_ADDRESS overlaps the swap partition"
+#endif
+#endif
+
+/* Non-secure application data kept in flash outside the partitions (device
+ * credentials, settings): a SAU window over WOLFBOOT_NS_DATA_ADDRESS for
+ * WOLFBOOT_NS_DATA_SIZE bytes. The same pages must be non-secure in the
+ * SECWM option bytes, which hal_tz_release_nonsecure_area does not touch.
+ * A secure application has no non-secure side, so it gets no window. */
+static void sau_init_ns_data(uint32_t region)
+{
+#if defined(WOLFBOOT_NS_DATA_ADDRESS) && defined(WOLFBOOT_NS_DATA_SIZE) && \
+    !defined(WOLFBOOT_SECURE_APP)
+    /* the window is in the non-secure alias, whichever one is configured */
+    uint32_t start = (uint32_t)(WOLFBOOT_NS_DATA_ADDRESS) & ~0x04000000UL;
+
+    sau_init_region(region, start, start + WOLFBOOT_NS_DATA_SIZE - 1, 0);
+#else
+    (void)region;
+#endif
+}
+
 #ifdef TARGET_stm32h5
 
 void hal_tz_sau_init(void)
@@ -368,6 +430,8 @@ void hal_tz_sau_init(void)
 
     /* Set as non-secure: OTP + RO area */
     sau_init_region(4, 0x08FFF000, 0x08FFFFFF, 0);
+
+    sau_init_ns_data(5);
 
     /* Enable SAU */
     SAU_CTRL = SAU_INIT_CTRL_ENABLE;
@@ -400,6 +464,8 @@ void hal_tz_sau_init(void)
     /* Non-secure: internal peripherals */
     sau_init_region(3, 0x40000000, 0x4FFFFFFF, 0);
 #endif
+
+    sau_init_ns_data(5);
 
     /* Enable SAU */
     SAU_CTRL = SAU_INIT_CTRL_ENABLE;

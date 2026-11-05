@@ -705,6 +705,10 @@ tools/unit-tests/unit-stm32h7-trailer-journal
 tools/unit-tests/unit-stm32l4-write
 tools/unit-tests/unit-stm32u3-flash-write
 tools/unit-tests/unit-stm32wb-write
+tools/unit-tests/unit-stm32-tz-nsdata
+tools/unit-tests/unit-stm32-tz-nsdata-none
+tools/unit-tests/unit-stm32-tz-nsdata-salias
+tools/unit-tests/unit-stm32-tz-nsdata-sapp
 tools/unit-tests/unit-t10xx-flash-status
 tools/unit-tests/unit-ti-hercules-erase
 tools/unit-tests/unit-update-disk-fsp
