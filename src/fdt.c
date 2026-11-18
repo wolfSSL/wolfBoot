@@ -1823,6 +1823,15 @@ int __attribute__((weak)) wolfBoot_fit_check_dest(void *dst, uint32_t len)
     return 0;
 }
 
+/* Weak hook for memory above a FIT subimage load that must survive it, such
+ * as another core's image. Returns the first address above `load` the write
+ * must stop at, or 0 for none. */
+uintptr_t __attribute__((weak)) wolfBoot_fit_dest_limit(const void *load)
+{
+    (void)load;
+    return 0;
+}
+
 /* Narrow `out_max` to what may actually be written at `load`: anything above
  * it that has to survive the load caps the window - the staged FIT, whose
  * header and structure block the later `fdt`/`ramdisk` lookups still read,
@@ -1832,7 +1841,7 @@ int __attribute__((weak)) wolfBoot_fit_check_dest(void *dst, uint32_t len)
 static uint32_t fit_dest_bound(const fdt_ctx* ctx, const void* load,
     const void* data, uint32_t out_max)
 {
-    uintptr_t gap;
+    uintptr_t gap, limit;
 
     if ((uintptr_t)ctx->blob > (uintptr_t)load) {
         gap = (uintptr_t)ctx->blob - (uintptr_t)load;
@@ -1859,6 +1868,13 @@ static uint32_t fit_dest_bound(const fdt_ctx* ctx, const void* load,
          * bound cannot be applied. Say so rather than skipping it silently. */
         wolfBoot_printf("FIT: no _start_text, load not bounded by the "
             "wolfBoot image\n");
+    }
+    limit = wolfBoot_fit_dest_limit(load);
+    if (limit > (uintptr_t)load) {
+        gap = limit - (uintptr_t)load;
+        if (gap < (uintptr_t)out_max) {
+            out_max = (uint32_t)gap;
+        }
     }
     return out_max;
 }
