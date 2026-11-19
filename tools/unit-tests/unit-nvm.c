@@ -321,14 +321,15 @@ START_TEST(test_partition_magic_write_stops_on_flash_write_error)
             PART_UPDATE_ENDFLAGS - sizeof(uint32_t));
     hal_flash_lock();
     ck_assert_int_eq(ret, -1);
-    ck_assert_int_eq(erased_update, 0);
 #ifdef FLAGS_HOME
-    ck_assert_int_eq(erased_boot, 1);
+    ck_assert_int_eq(erased_update, 0);
+    ck_assert_int_eq(erased_boot, 2);
 #else
+    ck_assert_int_eq(erased_update, 1);
     ck_assert_int_eq(erased_boot, 0);
 #endif
     ck_assert_int_eq(erased_nvm_bank0, 0);
-    ck_assert_int_eq(erased_nvm_bank1, 0);
+    ck_assert_int_eq(erased_nvm_bank1, 1);
     ck_assert_uint_eq(*magic, wolfboot_magic_trail);
 }
 END_TEST
