@@ -1095,7 +1095,10 @@ endif
 
 ifeq ($(UART_FLASH),1)
   CFLAGS+=-D"UART_FLASH=1"
-  APP_OBJS+= ../src/uart_flash.o ../hal/uart/uart_drv_$(UART_TARGET).o
+  APP_OBJS+=../src/uart_flash.o
+  ifneq ($(WOLFHAL),1)
+    APP_OBJS+=../hal/uart/uart_drv_$(UART_TARGET).o
+  endif
 else ifeq ($(TARGET),stm32wb)
   # With WOLFHAL=1, hal/wolfhal.c + the wolfHAL UART driver provide
   # uart_write; the legacy driver would collide.
