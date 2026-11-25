@@ -1947,7 +1947,7 @@ static int sdhci_transfer(int dir, uint32_t cmd_index, uint32_t block_addr,
      * surfaces the bounded-out transfer and makes sure a card that never came
      * ready propagates as a failure: a silently timed-out write must NOT be
      * treated as landed, because the RAUC try-counter writeback relies on a
-     * failed write propagating (see hal/cm4.c). Safe for the CM4 EMMC2 where TC
+     * failed write propagating (rpi_common.c). Safe for the CM4 EMMC2 where TC
      * legitimately never precedes CMD12: after CMD12 the card reports ready. */
     if (write_settle_timeout) {
         wolfBoot_printf("sdhci_transfer: multi-block write settle timeout "
