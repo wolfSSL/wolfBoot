@@ -421,6 +421,30 @@ ifeq ($(ARCH),AARCH64)
       endif
       CFLAGS+=-DS32G2_USDHC_MAX_CLK_KHZ=$(S32G2_USDHC_MAX_CLK_KHZ)
     endif
+    ifeq ($(NXP_HSE_PROVISION),1)
+      ifneq ($(NXP_HSE)/$(S32G2_QSPI),1/1)
+        $(error NXP_HSE_PROVISION=1 needs NXP_HSE=1 and S32G2_QSPI=1)
+      endif
+    else
+      ifneq ($(NXP_HSE_SYSIMG_OFFSET),)
+        $(error NXP_HSE_SYSIMG_OFFSET needs NXP_HSE_PROVISION=1)
+      endif
+    endif
+    # Report the NXP HSE firmware's state at boot (s32g2_mkimage.py --hse-fw).
+    ifeq ($(NXP_HSE),1)
+      CFLAGS+=-DNXP_HSE
+      OBJS+=hal/nxp_hse.o
+      ifeq ($(NXP_HSE_PROVISION),1)
+        CFLAGS+=-DNXP_HSE_PROVISION
+        ifneq ($(NXP_HSE_SYSIMG_OFFSET),)
+          CFLAGS+=-DNXP_HSE_SYSIMG_OFFSET=$(NXP_HSE_SYSIMG_OFFSET)
+        endif
+      endif
+    endif
+    # PCIe0 PHY setup, for kernels that expect it from the boot loader
+    ifeq ($(S32G2_SERDES),1)
+      CFLAGS+=-DS32G2_SERDES
+    endif
     # QuadSPI NOR driver (the ext_flash API with EXT_FLASH=1)
     ifeq ($(S32G2_QSPI),1)
       CFLAGS+=-DS32G2_QSPI
@@ -557,6 +581,12 @@ ifeq ($(ARCH),AARCH64)
                       $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/port/arm/armv8-sha3-asm_c.o \
                       $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/port/arm/armv8-aes-asm_c.o \
                       $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/port/arm/armv8-sha256-asm_c.o
+  endif
+endif
+
+ifneq ($(TARGET),s32g2)
+  ifneq ($(filter 1,$(NXP_HSE) $(NXP_HSE_PROVISION) $(S32G2_SERDES))$(NXP_HSE_SYSIMG_OFFSET),)
+    $(error NXP_HSE, NXP_HSE_PROVISION, NXP_HSE_SYSIMG_OFFSET and S32G2_SERDES need TARGET=s32g2)
   endif
 endif
 
