@@ -87,11 +87,13 @@
 
 typedef uint64_t psa_storage_uid_t;
 typedef uint32_t psa_storage_create_flags_t;
-typedef size_t rot_size_t;
+/* Wire types of the non-secure client (zephyr/include/psa/client.h,
+ * zephyr/src/arm_tee_ps_api.c): 32-bit sizes, also on a 64-bit host */
+typedef uint32_t rot_size_t;
 
 struct psa_storage_info_t {
-    size_t capacity;
-    size_t size;
+    rot_size_t capacity;
+    rot_size_t size;
     psa_storage_create_flags_t flags;
 };
 
@@ -996,7 +998,7 @@ static int32_t arm_tee_psa_ps_dispatch(int32_t type, const psa_invec *in_vec,
         {
             struct psa_storage_info_t info;
             info.capacity = WOLFBOOT_PS_MAX_DATA;
-            info.size = entry->size;
+            info.size = (rot_size_t)entry->size;
             info.flags = entry->flags;
             if (out_vec[0].len < sizeof(info)) {
                 return PSA_ERROR_BUFFER_TOO_SMALL;
