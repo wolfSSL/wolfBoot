@@ -153,6 +153,7 @@ TESTS+=unit-image-elf-scatter
 TESTS+=unit-arm-tee-psa-ipc
 TESTS+=unit-dice-token-size
 TESTS+=unit-dice-token-nosign
+TESTS+=unit-dice-measure
 TESTS+=unit-va416x0-fram
 TESTS+=unit-flash-write-cc26x2
 TESTS+=unit-p1021-fcm-bytes
@@ -958,6 +959,12 @@ unit-dice-token-size unit-dice-token-nosign: ../../include/target.h \
 	$(DICE_TOKEN_TEST_SRC)
 	gcc -o $@ $(DICE_TOKEN_TEST_SRC) $(CFLAGS) $(LDFLAGS) \
 		-Wl,--gc-sections
+
+unit-dice-measure:CFLAGS+=$(DICE_TOKEN_TEST_CFLAGS)
+unit-dice-measure: ../../include/target.h \
+	$(subst unit-dice-token-size.c,unit-dice-measure.c,$(DICE_TOKEN_TEST_SRC))
+	gcc -o $@ $(subst unit-dice-token-size.c,unit-dice-measure.c,$(DICE_TOKEN_TEST_SRC)) \
+		$(CFLAGS) $(LDFLAGS) -Wl,--gc-sections
 
 unit-va416x0-fram: unit-va416x0-fram.c ../../hal/va416x0.c
 	gcc -o $@ unit-va416x0-fram.c $(CFLAGS) $(LDFLAGS)
