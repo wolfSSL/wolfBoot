@@ -142,57 +142,73 @@ static int wolfboot_hash_region(uintptr_t address, uint32_t size, uint8_t *out)
 #endif
     uint32_t pos = 0;
     uint32_t chunk;
+    const uint8_t *data;
     int ret = 0;
 
 #if defined(WOLFBOOT_HASH_SHA256)
-    wc_InitSha256(&hash);
+    ret = wc_InitSha256(&hash);
 #elif defined(WOLFBOOT_HASH_SHA384)
-    wc_InitSha384(&hash);
+    ret = wc_InitSha384(&hash);
 #elif defined(WOLFBOOT_HASH_SHA3_384)
-    wc_InitSha3_384(&hash, NULL, INVALID_DEVID);
+    ret = wc_InitSha3_384(&hash, NULL, INVALID_DEVID);
 #endif
+    if (ret != 0) {
+        return -1;
+    }
 
     while (pos < size) {
+        uint8_t tmp[WOLFBOOT_SHA_BLOCK_SIZE];
+
         chunk = WOLFBOOT_SHA_BLOCK_SIZE;
         if (pos + chunk > size) {
             chunk = size - pos;
         }
 #if defined(EXT_FLASH) && defined(NO_XIP)
-        {
-            uint8_t tmp[WOLFBOOT_SHA_BLOCK_SIZE];
-            int read_sz = ext_flash_read(address + pos, tmp, chunk);
-            if (read_sz != (int)chunk) {
-                ret = -1;
-                break;
-            }
-#if defined(WOLFBOOT_HASH_SHA256)
-            wc_Sha256Update(&hash, tmp, chunk);
-#elif defined(WOLFBOOT_HASH_SHA384)
-            wc_Sha384Update(&hash, tmp, chunk);
-#elif defined(WOLFBOOT_HASH_SHA3_384)
-            wc_Sha3_384_Update(&hash, tmp, chunk);
-#endif
+        if (ext_flash_read(address + pos, tmp, chunk) != (int)chunk) {
+            ret = -1;
+            break;
         }
+        data = tmp;
 #else
+        data = (const uint8_t *)(address + pos);
+        if (data == NULL) {
+            /* flash at address 0: hash functions reject NULL, copy it */
+            volatile uintptr_t src_addr = address + pos;
+            const volatile uint8_t *src =
+                (const volatile uint8_t *)src_addr;
+            uint32_t i;
+
+            for (i = 0; i < chunk; i++) {
+                tmp[i] = src[i];
+            }
+            data = tmp;
+        }
+#endif
 #if defined(WOLFBOOT_HASH_SHA256)
-        wc_Sha256Update(&hash, (const uint8_t *)(address + pos), chunk);
+        ret = wc_Sha256Update(&hash, data, chunk);
 #elif defined(WOLFBOOT_HASH_SHA384)
-        wc_Sha384Update(&hash, (const uint8_t *)(address + pos), chunk);
+        ret = wc_Sha384Update(&hash, data, chunk);
 #elif defined(WOLFBOOT_HASH_SHA3_384)
-        wc_Sha3_384_Update(&hash, (const uint8_t *)(address + pos), chunk);
+        ret = wc_Sha3_384_Update(&hash, data, chunk);
 #endif
-#endif
+        if (ret != 0) {
+            ret = -1;
+            break;
+        }
         pos += chunk;
     }
 
     if (ret == 0) {
 #if defined(WOLFBOOT_HASH_SHA256)
-        wc_Sha256Final(&hash, out);
+        ret = wc_Sha256Final(&hash, out);
 #elif defined(WOLFBOOT_HASH_SHA384)
-        wc_Sha384Final(&hash, out);
+        ret = wc_Sha384Final(&hash, out);
 #elif defined(WOLFBOOT_HASH_SHA3_384)
-        wc_Sha3_384_Final(&hash, out);
+        ret = wc_Sha3_384_Final(&hash, out);
 #endif
+        if (ret != 0) {
+            ret = -1;
+        }
     }
 
     return ret;
