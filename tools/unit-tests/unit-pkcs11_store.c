@@ -1261,6 +1261,160 @@ START_TEST(test_open_reports_failed_payload_restore)
 }
 END_TEST
 
+/*
+ * Destination failures. A close that rewrites an existing object commits its
+ * KEYVAULT_OBJ_SIZE / WOLFBOOT_SECTOR_SIZE payload sectors, then the header
+ * sector, each as erase + program of the backup sector followed by erase +
+ * program of the destination. These are the operation numbers, counted from
+ * 1 for erases and programs separately, of the first payload sector's
+ * destination and of the header sector's destination.
+ */
+#define CLOSE_OP_PAYLOAD_DEST 2
+#define CLOSE_OP_HEADER_DEST (2 * (KEYVAULT_OBJ_SIZE / WOLFBOOT_SECTOR_SIZE) + 2)
+
+static const char obj1_old[] = "object one, first version";
+static const char obj1_new[] = "object one, second version";
+static const char obj2_data[] = "object two, never rewritten";
+
+/* Read the object into rd: its length, or VAULT_OBJ_ABSENT. */
+static int read_obj(int type, CK_ULONG tok, CK_ULONG obj, char *rd, int max)
+{
+    memset(rd, 0, max);
+    return vault_obj_read(type, tok, obj, (uint8_t *)rd, max);
+}
+
+static void check_obj(int type, CK_ULONG tok, CK_ULONG obj, const char *want)
+{
+    char rd[64];
+
+    ck_assert_int_eq(read_obj(type, tok, obj, rd, (int)sizeof(rd)),
+        (int)strlen(want) + 1);
+    ck_assert_str_eq(rd, want);
+}
+
+/* Blank vault holding object 1 (obj1_old) and object 2 (obj2_data), then an
+ * open window rewriting object 1 with obj1_new. Object 2 shares only the
+ * header sector with object 1. */
+static void *setup_rewrite(int type, CK_ULONG tok)
+{
+    static uint8_t blank[KEYVAULT_OBJ_SIZE * KEYVAULT_MAX_ITEMS +
+                         2 * WOLFBOOT_SECTOR_SIZE];
+    void *store;
+
+    memset(blank, 0xEE, sizeof(blank));
+    vault_restore_snapshot(blank);
+    vault_power_cycle();
+    store = open_window_and_write(type, tok, 1, obj1_old);
+    ck_assert_int_eq(wolfPKCS11_Store_CloseCommit(store, 1), 0);
+    store = open_window_and_write(type, tok, 2, obj2_data);
+    ck_assert_int_eq(wolfPKCS11_Store_CloseCommit(store, 1), 0);
+    return open_window_and_write(type, tok, 1, obj1_new);
+}
+
+/* After the failed close: object 2 is intact, object 1 is either the new
+ * version or gone, never the old version or a mix, and writing object 1
+ * again, as wolfPKCS11 does after a failed commit, stores it. */
+static void check_recovery(int type, CK_ULONG tok, const char *what)
+{
+    char rd[64];
+    void *store;
+    int ret;
+
+    ret = read_obj(type, tok, 2, rd, (int)sizeof(rd));
+    ck_assert_msg((ret == (int)sizeof(obj2_data)) &&
+        (strcmp(rd, obj2_data) == 0),
+        "%s: object 2 read back %d", what, ret);
+    ret = read_obj(type, tok, 1, rd, (int)sizeof(rd));
+    ck_assert_msg((ret == VAULT_OBJ_ABSENT) ||
+        ((ret == (int)sizeof(obj1_new)) && (strcmp(rd, obj1_new) == 0)),
+        "%s: object 1 read back %d", what, ret);
+
+    store = NULL;
+    ret = wolfPKCS11_Store_Open(type, tok, 1, 0, &store);
+    ck_assert_msg(ret == 0, "%s: rewrite open failed %d", what, ret);
+    ret = wolfPKCS11_Store_Write(store, (unsigned char *)obj1_new,
+        (int)sizeof(obj1_new));
+    ck_assert_int_eq(ret, (int)sizeof(obj1_new));
+    ck_assert_int_eq(wolfPKCS11_Store_CloseCommit(store, 1), 0);
+    check_obj(type, tok, 1, obj1_new);
+    check_obj(type, tok, 2, obj2_data);
+    vault_power_cycle();
+    check_obj(type, tok, 1, obj1_new);
+    check_obj(type, tok, 2, obj2_data);
+}
+
+/* A destination erase or program that fails, after the backup sector was
+ * written, fails the close, and the vault recovers: from the backup sector
+ * for the header, by writing the object again for a payload sector. */
+START_TEST(test_destination_failure_recovered)
+{
+    const int type = DYNAMIC_TYPE_RSA;
+    const CK_ULONG tok = 120;
+    static const char *what[] = { "payload program", "header program",
+                                  "payload erase", "header erase" };
+    void *store;
+    int c;
+    int ret;
+
+    ret = mmap_file(vault_path, vault_base, keyvault_size, NULL);
+    ck_assert_int_eq(ret, 0);
+
+    for (c = 0; c < 4; c++) {
+        int op = (c & 1) ? CLOSE_OP_HEADER_DEST : CLOSE_OP_PAYLOAD_DEST;
+
+        store = setup_rewrite(type, tok);
+        if (c < 2) {
+            hal_flash_write_fail = op;
+        } else {
+            hal_flash_erase_fail = op;
+        }
+        ck_assert_msg(wolfPKCS11_Store_CloseCommit(store, 1) == STORE_FLASH_E,
+            "%s: close did not fail", what[c]);
+        ck_assert_int_eq(hal_flash_write_fail, 0);
+        ck_assert_int_eq(hal_flash_erase_fail, 0);
+        check_recovery(type, tok, what[c]);
+    }
+}
+END_TEST
+
+/* A destination program that fails part-way, leaving the start of the sector
+ * programmed, fails the close, and the vault recovers as above. A partly
+ * programmed sector must not pass for a good one: a header whose magic is
+ * programmed but whose bitmap is not reads as a vault with no free slot. */
+START_TEST(test_partial_destination_write_recovered)
+{
+    const int type = DYNAMIC_TYPE_RSA;
+    const CK_ULONG tok = 130;
+    static const int cut[] = { 4, 16, STORE_PRIV_HDR_OFFSET + 8,
+                               WOLFBOOT_SECTOR_SIZE / 2,
+                               WOLFBOOT_SECTOR_SIZE - 4 };
+    char what[64];
+    void *store;
+    int c;
+    int i;
+    int ret;
+
+    ret = mmap_file(vault_path, vault_base, keyvault_size, NULL);
+    ck_assert_int_eq(ret, 0);
+
+    for (c = 0; c < 2; c++) {
+        for (i = 0; i < (int)(sizeof(cut) / sizeof(cut[0])); i++) {
+            snprintf(what, sizeof(what), "%s program cut at %d",
+                (c == 0) ? "payload" : "header", cut[i]);
+            store = setup_rewrite(type, tok);
+            hal_flash_write_fail = (c == 0) ? CLOSE_OP_PAYLOAD_DEST :
+                CLOSE_OP_HEADER_DEST;
+            hal_flash_write_fail_len = cut[i];
+            ck_assert_msg(
+                wolfPKCS11_Store_CloseCommit(store, 1) == STORE_FLASH_E,
+                "%s: close did not fail", what);
+            ck_assert_int_eq(hal_flash_write_fail, 0);
+            check_recovery(type, tok, what);
+        }
+    }
+}
+END_TEST
+
 
 Suite *wolfboot_suite(void)
 {
@@ -1304,6 +1458,8 @@ Suite *wolfboot_suite(void)
     tcase_add_test(tcase_flash_fail, test_remove_reports_flash_failure);
     tcase_add_test(tcase_flash_fail, test_vault_check_failure_reported);
     tcase_add_test(tcase_flash_fail, test_open_reports_failed_payload_restore);
+    tcase_add_test(tcase_flash_fail, test_destination_failure_recovered);
+    tcase_add_test(tcase_flash_fail, test_partial_destination_write_recovered);
     suite_add_tcase(s, tcase_store_and_load_objs);
     suite_add_tcase(s, tcase_cross_sector_write);
     suite_add_tcase(s, tcase_close);

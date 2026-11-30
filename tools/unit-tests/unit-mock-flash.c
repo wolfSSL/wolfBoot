@@ -156,6 +156,11 @@ static int vault_powerfail_at = -1;
 static int vault_flash_ops;
 static jmp_buf vault_powerfail_jmp;
 
+/* A keyvault write failed with hal_flash_write_fail first programs this many
+ * bytes from its start, like a HAL that stops at the unit that set an error
+ * flag. 0, the default, programs nothing. The hook clears itself. */
+static int hal_flash_write_fail_len;
+
 /* Stale-cache model (MOCK_STALE_CACHE).
  *
  * Models a part that caches flash reads, such as the STM32 ICACHE: flash
@@ -263,6 +268,19 @@ int hal_flash_write(haladdr_t address, const uint8_t *data, int len)
     a += skip;
     /* hal_flash_write_fail = n fails the n-th write from now */
     if ((hal_flash_write_fail > 0) && (--hal_flash_write_fail == 0)) {
+#ifdef MOCK_KEYVAULT
+        if ((hal_flash_write_fail_len > 0) &&
+                (address >= (const uintptr_t)vault_base) &&
+                (address < (const uintptr_t)vault_base + keyvault_size)) {
+            int n = (hal_flash_write_fail_len < len) ?
+                hal_flash_write_fail_len : len;
+#ifdef MOCK_STALE_CACHE
+            a = vault_flash_at(address);
+#endif
+            memcpy(a, data, n);
+        }
+        hal_flash_write_fail_len = 0;
+#endif
         i = hal_flash_write_fail_ret;
         hal_flash_write_fail_ret = -1;
         return i;
