@@ -155,8 +155,9 @@ static struct cache_entry store_cache[WOLFBOOT_PKCS11_STORE_CACHE_SECTORS];
 static uint32_t cache_lru_tick;
 
 /*
- * Count of flash erase and program failures. A store window (Store_Open to
- * Store_Close) and a Store_Remove fail when the count changed while they ran.
+ * Count of flash erase and program failures. A Store_Open, a store window
+ * (Store_Open to Store_Close) and a Store_Remove fail when the count changed
+ * while they ran.
  * The cache is shared, so a window may commit, and fail on, another window's
  * sectors: every window open at the time reports the failure. Reporting a
  * window that lost nothing only makes wolfPKCS11 write all records again.
@@ -711,7 +712,8 @@ int wolfPKCS11_Store_Open(int type, CK_ULONG id1, CK_ULONG id2, int read,
     struct store_handle *handle;
     uint8_t *buf;
     int is_new = 0;
-    /* Flash failures from here on, Open included, belong to the window. */
+    /* Flash failures from here on belong to the window. Those while checking
+     * the vault and finding the object fail the Open, the rest its close. */
     uint32_t flash_failures = store_flash_failures;
 
     /* Check if there is one handle available to open the slot */
@@ -724,6 +726,14 @@ int wolfPKCS11_Store_Open(int type, CK_ULONG id1, CK_ULONG id2, int read,
     /* Check if the target object exists */
     check_vault();
     buf = find_object_buffer(type, id1, id2);
+    /* Restoring the header or the object from the backup sector failed, or
+     * committing another window's sectors did. A read window is closed with
+     * the void Store_Close(), so report it here, before a lost header reads
+     * as a missing object or a lost payload sector as the object's data. */
+    if (store_flash_failures != flash_failures) {
+        *store = NULL;
+        return STORE_FLASH_E;
+    }
     if ((buf == NULL) && read) {
         *store = NULL;
         return NOT_AVAILABLE_E;
