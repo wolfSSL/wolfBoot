@@ -204,6 +204,7 @@ uint16_t spi_flash_probe(void)
     spi_cs_on(SPI_CS_PIO_BASE, SPI_CS_FLASH);
     spi_write(MDID);
     notused = spi_read();
+    (void)notused;
 
     spi_write(0xFF);
     manuf = spi_read();
