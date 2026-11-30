@@ -282,21 +282,32 @@ static void store_flash_result(int ret)
     }
 }
 
+/*
+ * Erase and program one sector. When either fails, count the failure and
+ * erase the sector again, without programming over a failed erase. A sector
+ * programmed only part of the way can still carry a valid header magic or
+ * object ids over missing data, and would be trusted. An erased one is not:
+ * the header is restored from the backup sector, or the vault formatted,
+ * and an object whose payload sector is erased is dropped.
+ */
+static void store_flash_sector(uintptr_t address, const uint8_t *data)
+{
+    if ((hal_flash_erase(address, WOLFBOOT_SECTOR_SIZE) != 0) ||
+            (hal_flash_write(address, data, WOLFBOOT_SECTOR_SIZE) != 0)) {
+        store_flash_failures++;
+        (void)hal_flash_erase(address, WOLFBOOT_SECTOR_SIZE);
+    }
+}
+
 static void cache_commit_entry(struct cache_entry *entry)
 {
     hal_flash_unlock();
 
     /* Write backup sector first */
-    store_flash_result(hal_flash_erase((uintptr_t)BACKUP_SECTOR_ADDRESS,
-        WOLFBOOT_SECTOR_SIZE));
-    store_flash_result(hal_flash_write((uintptr_t)BACKUP_SECTOR_ADDRESS,
-        entry->sector, WOLFBOOT_SECTOR_SIZE));
+    store_flash_sector((uintptr_t)BACKUP_SECTOR_ADDRESS, entry->sector);
 
     /* Erase + write actual destination sector */
-    store_flash_result(hal_flash_erase((uintptr_t)vault_base + entry->offset,
-        WOLFBOOT_SECTOR_SIZE));
-    store_flash_result(hal_flash_write((uintptr_t)vault_base + entry->offset,
-        entry->sector, WOLFBOOT_SECTOR_SIZE));
+    store_flash_sector((uintptr_t)vault_base + entry->offset, entry->sector);
 
     store_flash_lock();
 #ifdef PKCS11_STORE_STATS
@@ -443,10 +454,7 @@ static void restore_backup(uint32_t offset)
 {
     hal_flash_unlock();
     /* Erase + copy from backup */
-    store_flash_result(hal_flash_erase((uintptr_t)vault_base + offset,
-        WOLFBOOT_SECTOR_SIZE));
-    store_flash_result(hal_flash_write((uintptr_t)vault_base + offset,
-        BACKUP_SECTOR_ADDRESS, WOLFBOOT_SECTOR_SIZE));
+    store_flash_sector((uintptr_t)vault_base + offset, BACKUP_SECTOR_ADDRESS);
     store_flash_lock();
 #ifdef PKCS11_STORE_STATS
     stats_erases++;
