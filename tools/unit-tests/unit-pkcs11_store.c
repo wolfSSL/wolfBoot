@@ -1156,12 +1156,15 @@ START_TEST(test_remove_reports_flash_failure)
 }
 END_TEST
 
-/* Failures while Store_Open checks the vault, formatting a blank one or
- * restoring the header from the backup sector, belong to the window opened. */
+/* Store_Open fails when checking the vault, formatting a blank one or
+ * restoring the header from the backup sector, hits a flash failure. A read
+ * window is closed with the void Store_Close(), so its close could not report
+ * it, and a lost header would otherwise read as a missing object. */
 START_TEST(test_vault_check_failure_reported)
 {
     const int type = DYNAMIC_TYPE_RSA;
     const CK_ULONG id_tok = 110;
+    char rd[64];
     void *store;
     int ret;
 
@@ -1171,9 +1174,11 @@ START_TEST(test_vault_check_failure_reported)
 
     /* Blank vault: the format fails to erase the backup sector. */
     hal_flash_erase_fail = 1;
-    store = open_window_and_write(type, id_tok, 1, "formatted");
+    store = (void *)1;
+    ret = wolfPKCS11_Store_Open(type, id_tok, 1, 0, &store);
+    ck_assert_int_eq(ret, STORE_FLASH_E);
+    ck_assert_ptr_null(store);
     ck_assert_int_eq(hal_flash_erase_fail, 0);
-    ck_assert_int_eq(wolfPKCS11_Store_CloseCommit(store, 1), STORE_FLASH_E);
 
     /* A close commits the header sector last, so the backup sector holds the
      * header. With the header's magic gone, the next Open restores it. */
@@ -1184,10 +1189,75 @@ START_TEST(test_vault_check_failure_reported)
     *(uint32_t *)vault_flash_at((uintptr_t)vault_base) = 0;
 #endif
     hal_flash_erase_fail = 1;
+    store = (void *)1;
+    ret = wolfPKCS11_Store_Open(type, id_tok, 1, 1, &store);
+    ck_assert_int_eq(ret, STORE_FLASH_E);
+    ck_assert_ptr_null(store);
+    ck_assert_int_eq(hal_flash_erase_fail, 0);
+
+    /* The backup sector still holds the header, so the next Open restores
+     * it. */
     ret = wolfPKCS11_Store_Open(type, id_tok, 1, 1, &store);
     ck_assert_int_eq(ret, 0);
-    ck_assert_int_eq(hal_flash_erase_fail, 0);
-    ck_assert_int_eq(wolfPKCS11_Store_CloseCommit(store, 1), STORE_FLASH_E);
+    ret = wolfPKCS11_Store_Read(store, (unsigned char *)rd, (int)sizeof(rd));
+    ck_assert_int_eq(ret, (int)strlen("formatted") + 1);
+    ck_assert_str_eq(rd, "formatted");
+    ck_assert_int_eq(wolfPKCS11_Store_CloseCommit(store, 1), 0);
+}
+END_TEST
+
+/* Write bytes straight into the mock flash, bypassing the HAL: the CPU view
+ * and, with MOCK_STALE_CACHE, the flash array behind it. */
+static void vault_poke(uint32_t off, const void *data, int len)
+{
+#ifdef MOCK_STALE_CACHE
+    memcpy(vault_flash_at((uintptr_t)vault_base + off), data, len);
+#endif
+    memmove(vault_base + off, data, len);
+}
+
+/* Store_Open fails when restoring an object's payload sector from the backup
+ * sector fails, instead of handing out a read handle on a sector that does
+ * not hold the object. */
+START_TEST(test_open_reports_failed_payload_restore)
+{
+    const int type = DYNAMIC_TYPE_RSA;
+    const CK_ULONG id_tok = 115;
+    struct obj_hdr *hdr;
+    uint32_t off;
+    uint32_t bad_id = 0;
+    char rd[64];
+    void *store;
+    int ret;
+
+    ret = mmap_file(vault_path, vault_base, keyvault_size, NULL);
+    ck_assert_int_eq(ret, 0);
+    memset(vault_base, 0xEE, keyvault_size);
+
+    store = open_window_and_write(type, id_tok, 1, "restore me");
+    ck_assert_int_eq(wolfPKCS11_Store_CloseCommit(store, 1), 0);
+
+    /* As after a commit lost at the destination: the backup sector holds the
+     * object's first payload sector, and the destination does not. */
+    hdr = find_object_header(type, id_tok, 1);
+    ck_assert_ptr_nonnull(hdr);
+    off = 2 * WOLFBOOT_SECTOR_SIZE + hdr->pos * KEYVAULT_OBJ_SIZE;
+    vault_poke(WOLFBOOT_SECTOR_SIZE, vault_base + off, WOLFBOOT_SECTOR_SIZE);
+    vault_poke(off, &bad_id, sizeof(bad_id));
+
+    hal_flash_write_fail = 1;
+    store = (void *)1;
+    ret = wolfPKCS11_Store_Open(type, id_tok, 1, 1, &store);
+    ck_assert_int_eq(ret, STORE_FLASH_E);
+    ck_assert_ptr_null(store);
+    ck_assert_int_eq(hal_flash_write_fail, 0);
+
+    ret = wolfPKCS11_Store_Open(type, id_tok, 1, 1, &store);
+    ck_assert_int_eq(ret, 0);
+    ret = wolfPKCS11_Store_Read(store, (unsigned char *)rd, (int)sizeof(rd));
+    ck_assert_int_eq(ret, (int)strlen("restore me") + 1);
+    ck_assert_str_eq(rd, "restore me");
+    ck_assert_int_eq(wolfPKCS11_Store_CloseCommit(store, 1), 0);
 }
 END_TEST
 
@@ -1233,6 +1303,7 @@ Suite *wolfboot_suite(void)
         test_flash_failure_reported_to_open_windows);
     tcase_add_test(tcase_flash_fail, test_remove_reports_flash_failure);
     tcase_add_test(tcase_flash_fail, test_vault_check_failure_reported);
+    tcase_add_test(tcase_flash_fail, test_open_reports_failed_payload_restore);
     suite_add_tcase(s, tcase_store_and_load_objs);
     suite_add_tcase(s, tcase_cross_sector_write);
     suite_add_tcase(s, tcase_close);
