@@ -244,6 +244,9 @@ add `DEBUG_UART=1` to enable UART debug output.
   fully inside a BOOT, UPDATE or SWAP partition that is in the external
   flash (`PART_BOOT_EXT`, `PART_UPDATE_EXT`, `PART_SWAP_EXT`), so other
   data there (for example an earlier boot stage's image) is never changed.
+  With `SPI_FLASH=1`, `QSPI_FLASH=1`, `OCTOSPI_FLASH=1` or `UART_FLASH=1`
+  wolfBoot's own flash driver provides `ext_flash_*` and this handle is not
+  used.
   `tools/unit-tests/unit-wolfhal-ext-flash.c` tests this code.
 - `BOARD_FLASH_DEV`: leave it undefined on a board with no internal flash.
   `hal_flash_write` and `hal_flash_erase` then fail, and all partitions must

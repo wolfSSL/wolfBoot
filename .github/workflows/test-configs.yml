@@ -1469,6 +1469,15 @@ jobs:
       config-file: ./config/examples/stm32wb.config
       make-args: WOLFHAL=1 BOARD=stm32wb_nucleo
 
+  # UART_FLASH=1 variant: src/uart_flash.c provides ext_flash_*, so
+  # hal/wolfhal.c must not build its own on a board with no external flash.
+  stm32wb_wolfhal_uart_flash_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/stm32wb.config
+      make-args: WOLFHAL=1 BOARD=stm32wb_nucleo UART_FLASH=1
+
   stm32wba_wolfhal_test:
     uses: ./.github/workflows/test-build.yml
     with:

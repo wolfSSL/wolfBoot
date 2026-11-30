@@ -9,7 +9,8 @@
  *     not define it, and hal_flash_write/erase then fail.
  *   - BOARD_EXT_FLASH_DEV: external flash, with EXT_FLASH=1. Program and
  *     erase are refused outside the wolfBoot BOOT, UPDATE and SWAP
- *     partitions.
+ *     partitions. Not used with SPI_FLASH, QSPI_FLASH, OCTOSPI_FLASH
+ *     or UART_FLASH: a wolfBoot driver then provides ext_flash_*.
  *   - BOARD_UART_DEV: console, with DEBUG_UART=1. With WOLFHAL_UART_CRLF
  *     (set in board.mk), '\n' is sent as "\r\n".
  *
@@ -84,6 +85,10 @@ int RAMFUNCTION hal_flash_erase(haladdr_t address, int len)
 #endif /* BOARD_FLASH_DEV */
 
 #ifdef EXT_FLASH
+/* ext_flash_* on the board's wolfHAL flash device. Left out when a
+ * wolfBoot flash driver (SPI, QSPI, OCTOSPI, UART) provides them. */
+#if defined(BOARD_EXT_FLASH_DEV) && !defined(SPI_FLASH) && \
+    !defined(QSPI_FLASH) && !defined(OCTOSPI_FLASH) && !defined(UART_FLASH)
 /* Program and erase must fit inside BOOT, UPDATE or SWAP, where that
  * partition is in the external flash. Anything else is refused. */
 #ifdef PART_SWAP_EXT
@@ -122,7 +127,13 @@ static int wolfhal_range_in_partition(uint32_t base, uint32_t size,
  * by the casts below and could then look like it is inside a partition. */
 static int wolfhal_addr_fits(uintptr_t address)
 {
-    return ((uint64_t)address <= 0xFFFFFFFFULL);
+#if UINTPTR_MAX > 0xFFFFFFFFULL
+    if (address > 0xFFFFFFFFULL) {
+        return 0;
+    }
+#endif
+    (void)address;
+    return 1;
 }
 
 /* A partition counts when its PART_*_EXT flag says it is in the external
@@ -214,6 +225,7 @@ void ext_flash_unlock(void)
 {
     (void)whal_Flash_Unlock(BOARD_EXT_FLASH_DEV, 0, 0);
 }
+#endif /* BOARD_EXT_FLASH_DEV */
 #endif /* EXT_FLASH */
 
 #ifdef DEBUG_UART
