@@ -1478,6 +1478,15 @@ jobs:
       config-file: ./config/examples/stm32wb.config
       make-args: WOLFHAL=1 BOARD=stm32wb_nucleo UART_FLASH=1
 
+  # SPI_FLASH=1 variant: ext_flash_* is mapped to src/spi_flash.c in
+  # include/hal.h, so hal/wolfhal.c must not build its own.
+  stm32wb_wolfhal_spi_flash_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/stm32wb.config
+      make-args: WOLFHAL=1 BOARD=stm32wb_nucleo SPI_FLASH=1
+
   stm32wba_wolfhal_test:
     uses: ./.github/workflows/test-build.yml
     with:
