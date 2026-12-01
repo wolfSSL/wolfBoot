@@ -42,3 +42,28 @@ jobs:
         run: |
           make -C tools/unit-tests run MCUXSDK="$GITHUB_WORKSPACE/mcuxsdk" \
             PSOC6_LIBS="$GITHUB_WORKSPACE/psoc6libs"
+
+  # DICE measurement of a wolfBoot region at address 0, as on targets whose
+  # flash starts at 0. Mapping page 0 needs vm.mmap_min_addr=0, which the
+  # container in the job above cannot set, so this runs on the host.
+  dice_measure_zero:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Install check
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y check libsubunit-dev
+
+      - name: Allow a mapping at address 0
+        run: sudo sysctl -w vm.mmap_min_addr=0
+
+      - name: Build and run unit-dice-measure-zero
+        run: |
+          make -C tools/unit-tests unit-dice-measure-zero
+          cd tools/unit-tests && DICE_MEASURE_ZERO_REQUIRED=1 ./unit-dice-measure-zero
