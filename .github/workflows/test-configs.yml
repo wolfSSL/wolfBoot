@@ -1256,6 +1256,18 @@ jobs:
       arch: arm
       config-file: ./config/examples/stm32h5-dualbank.config
 
+  stm32h5_dk_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/stm32h5-dk.config
+
+  stm32h5_dk_tz_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/stm32h5-dk-tz.config
+
   stm32n6_test:
     uses: ./.github/workflows/test-build.yml
     with:

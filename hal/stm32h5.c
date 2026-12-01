@@ -452,7 +452,7 @@ static void clock_pll_off(void)
 }
 
 /* If PLL_SRC_HSE is set then HSE (8MHz) is used otherwise HSI 64 MHz is used
- * and system clock is 250MHz */
+ * and system clock is 250MHz. The STM32H573I-DK HSE is 25MHz. */
 
 static void clock_pll_on(void)
 {
@@ -460,8 +460,13 @@ static void clock_pll_on(void)
     uint32_t plln, pllm, pllq, pllp, pllr, hpre, apb1pre, apb2pre, apb3pre, flash_waitstates;
 
 #if PLL_SRC_HSE
+#ifdef STM32H573I_DK
+    pllm = 5;
+    plln = 100;
+#else
     pllm = 1;
     plln = 62;
+#endif
     pllp = 2; /* 250Mhz */
     pllq = 5; /* 100Mhz */
     pllr = 2;
@@ -494,6 +499,10 @@ static void clock_pll_on(void)
 
 #if PLL_SRC_HSE
     /* PLL Oscillator configuration */
+#ifdef STM32H573I_DK
+    /* Digital clock on OSC_IN: select before turning HSE on */
+    RCC_CR |= RCC_CR_HSEBYP | RCC_CR_HSEEXT;
+#endif
     RCC_CR |= RCC_CR_HSEON | RCC_CR_HSEBYP;
 
     /* Wait until HSE is Ready */
@@ -546,7 +555,11 @@ static void clock_pll_on(void)
     DMB();
 
     /* Select PLL1 Input frequency range: VCI */
+#ifdef STM32H573I_DK
+    RCC_PLL1CFGR |= RCC_PLLCFGR_RGE_4_8 << RCC_PLLCFGR_PLLRGE_SHIFT;
+#else
     RCC_PLL1CFGR |= RCC_PLLCFGR_RGE_2_4 << RCC_PLLCFGR_PLLRGE_SHIFT;
+#endif
 
     /* Select PLL1 Output frequency range: VCO = 0 */
     RCC_PLL1CFGR &= ~RCC_PLLCFGR_PLLVCOSEL;
@@ -599,6 +612,7 @@ static void clock_pll_on(void)
 #define NVIC_ICER_BASE (0xE000E180)
 #define NVIC_IPRI_BASE (0xE000E400)
 #define NVIC_USART3_IRQ 60
+#define NVIC_USART1_IRQ 58
 
 /* Cortex M-33 has an extra register to set up non-secure interrupts */
 #define NVIC_ITNS_BASE (0xE000E380)
@@ -621,7 +635,7 @@ static void periph_unsecure(void)
     RCC_AHB2_CLOCK_ER |= GPIOD_AHB2_CLOCK_ER;
 
     /* Enable clock for LPUART1 */
-    RCC_APB2_CLOCK_ER |= UART1_APB2_CLOCK_ER_VAL;
+    RCC_APB3_CLOCK_ER |= UART1_APB3_CLOCK_ER_VAL;
 
     /* Enable clock for USART3 */
     RCC_APB1L_CLOCK_ER |= UART3_APB1L_CLOCK_ER_VAL;
@@ -629,9 +643,15 @@ static void periph_unsecure(void)
 
     PWR_CR2 |= PWR_CR2_IOSV;
     /* Un-secure User LED GPIO pins */
+#ifdef STM32H573I_DK
+    GPIO_SECCFGR(GPIOI_BASE) &= ~(1 << LED_BOOT_PIN);  /* PI8 - Discovery board - Orange Led */
+    GPIO_SECCFGR(GPIOI_BASE) &= ~(1 << LED_USR_PIN);   /* PI9 - Discovery board - Green Led */
+    GPIO_SECCFGR(GPIOF_BASE) &= ~(1 << LED_EXTRA_PIN); /* PF4 - Discovery board - Blue Led */
+#else
     GPIO_SECCFGR(GPIOG_BASE) &= ~(1 << LED_BOOT_PIN);  /* PG4 - Nucleo board - Orange Led */
     GPIO_SECCFGR(GPIOB_BASE) &= ~(1 << LED_USR_PIN);   /* PB0 - Nucleo board - Green Led */
     GPIO_SECCFGR(GPIOF_BASE) &= ~(1 << LED_EXTRA_PIN); /* PF4 - Nucleo board - Blue Led */
+#endif
 
     /* Unsecure LPUART1 */
     GPIO_SECCFGR(GPIOB_BASE) &= ~(1<<UART1_TX_PIN);
@@ -658,6 +678,25 @@ static void periph_unsecure(void)
     nvic_itns = ((volatile uint32_t *)(NVIC_ITNS_BASE + 4 * nvic_reg_pos));
     *nvic_itns |= (1 << nvic_reg_off);
 
+#ifdef STM32H573I_DK
+    /* Unsecure USART1 */
+    RCC_APB2_CLOCK_ER |= USART1_APB2_CLOCK_ER_VAL;
+    GPIO_SECCFGR(GPIOA_BASE) &= ~(1<<USART1_TX_PIN);
+    GPIO_SECCFGR(GPIOA_BASE) &= ~(1<<USART1_RX_PIN);
+    reg = TZSC_SECCFGR2;
+    if (reg & TZSC_SECCFGR2_USART1SEC) {
+        reg &= (~TZSC_SECCFGR2_USART1SEC);
+        DMB();
+        TZSC_SECCFGR2 = reg;
+    }
+
+    /* Set USART1 interrupt as non-secure */
+    nvic_reg_pos = NVIC_USART1_IRQ / 32;
+    nvic_reg_off = NVIC_USART1_IRQ % 32;
+    nvic_itns = ((volatile uint32_t *)(NVIC_ITNS_BASE + 4 * nvic_reg_pos));
+    *nvic_itns |= (1 << nvic_reg_off);
+#endif
+
     /* H5 product state with TZEN=1 defaults every GPIO pin to secure
      * via GPIOx_SECCFGR (offset 0x30 in each GPIO block, all 16 bits
      * = 0xFFFF at reset). Until those bits are cleared, NS code can't
@@ -674,6 +713,10 @@ static void periph_unsecure(void)
     GPIO_SECCFGR(GPIOD_BASE) = 0u;
     GPIO_SECCFGR(GPIOG_BASE) = 0u;
     RCC_AHB2_CLOCK_ER |= GPIOG_AHB2_CLOCK_ER;
+#ifdef STM32H573I_DK
+    GPIO_SECCFGR(GPIOF_BASE) = 0u;
+    GPIO_SECCFGR(GPIOI_BASE) = 0u;
+#endif
 }
 #endif /* TZ_SECURE() */
 
@@ -795,6 +838,10 @@ void hal_prepare_boot(void)
 #endif
 #else
     #ifdef WOLFBOOT_RESTORE_CLOCK
+    #ifdef DEBUG_UART
+    while ((UART_ISR(USE_UART) & UART_ISR_TC) == 0)
+        ;
+    #endif
     clock_pll_off();
     #endif
 #endif

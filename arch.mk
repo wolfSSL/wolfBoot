@@ -958,6 +958,9 @@ ifeq ($(ARCH),ARM)
       $(call LSCRIPT_IN_DEFAULT,hal/$(TARGET)-ns.ld)
     endif
     SPI_TARGET=stm32
+    ifeq ($(STM32H5_BOARD),h573i_dk)
+      CFLAGS+=-DSTM32H573I_DK
+    endif
     ifneq ($(DEBUG),0)
         CFLAGS+=-DPKCS11_SMALL
     endif

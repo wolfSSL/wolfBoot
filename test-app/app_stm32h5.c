@@ -75,9 +75,11 @@ static uint32_t uart_processed = 0;
 static int uart_rx_isr(unsigned char *c, int len);
 static int uart_poll(void);
 
+#ifndef STM32H573I_DK
 #define LED_BOOT_PIN  (4) /* PG4 - Nucleo - Red Led */
 #define LED_USR_PIN   (0) /* PB0 - Nucleo - Green Led */
 #define LED_EXTRA_PIN (4) /* PF4 - Nucleo - Orange Led */
+#endif
 #define BOOT_TIME_PIN (13) /* PA13 - scope trigger */
 
 #ifdef WOLFBOOT_TEST_FILLER
@@ -85,7 +87,11 @@ static int uart_poll(void);
 static volatile uint8_t filler_data[FILLER_SIZE] = { 0x01, 0x02, 0x03 };
 #endif
 
-#define NVIC_USART3_IRQN (60)
+#ifdef STM32H573I_DK
+#define NVIC_UART_IRQN (58) /* USART1 */
+#else
+#define NVIC_UART_IRQN (60) /* USART3 */
+#endif
 
 #ifndef GPIOA_MODER
 #define GPIOA_MODER (*(volatile uint32_t *)(GPIOA_BASE + 0x00))
@@ -94,7 +100,7 @@ static volatile uint8_t filler_data[FILLER_SIZE] = { 0x01, 0x02, 0x03 };
 #endif
 
 /* SysTick */
-static uint32_t cpu_freq = 250000000;
+extern uint32_t stm32h5_get_hclk(void);
 
 
 int clock_gettime (clockid_t clock_id, struct timespec *tp)
@@ -107,7 +113,7 @@ int clock_gettime (clockid_t clock_id, struct timespec *tp)
 
 static void systick_enable(void)
 {
-    SYSTICK_RVR = ((cpu_freq / 1000) - 1);
+    SYSTICK_RVR = ((stm32h5_get_hclk() / 1000) - 1);
     SYSTICK_CVR = 0;
     SYSTICK_CSR |= 0x07;
 }
@@ -117,6 +123,27 @@ void isr_systick(void)
     jiffies++;
 }
 
+#ifdef STM32H573I_DK
+/* Discovery LEDs are active low */
+static void dk_led_on(volatile uint32_t *gpio, uint32_t clk, uint32_t pin)
+{
+    uint32_t reg;
+
+    RCC_AHB2ENR_CLOCK_ER |= clk;
+    /* Delay after an RCC peripheral clock enabling */
+    reg = RCC_AHB2ENR_CLOCK_ER;
+
+    gpio[6] = (1 << (pin + 16)); /* BSRR */
+    reg = gpio[0] & ~(0x03 << (pin * 2)); /* MODER */
+    gpio[0] = reg | (1 << (pin * 2));
+    gpio[3] &= ~(0x03 << (pin * 2)); /* PUPDR */
+}
+
+static void boot_led_on(void)
+{
+    dk_led_on(&GPIOI_MODER, GPIOI_AHB2ENR1_CLOCK_ER, LED_BOOT_PIN);
+}
+#else
 static void boot_led_on(void)
 {
     uint32_t reg;
@@ -131,6 +158,7 @@ static void boot_led_on(void)
     GPIOG_PUPDR &= ~(0x03 << (pin * 2));
     GPIOG_BSRR |= (1 << (pin));
 }
+#endif /* STM32H573I_DK */
 
 void boot_time_pin_on_early(void)
 {
@@ -147,6 +175,32 @@ void boot_time_pin_on_early(void)
     GPIOA_BSRR = (1 << (pin));
 }
 
+#ifdef STM32H573I_DK
+static void boot_led_off(void)
+{
+    GPIOI_BSRR = (1 << LED_BOOT_PIN);
+}
+
+void usr_led_on(void)
+{
+    dk_led_on(&GPIOI_MODER, GPIOI_AHB2ENR1_CLOCK_ER, LED_USR_PIN);
+}
+
+void usr_led_off(void)
+{
+    GPIOI_BSRR = (1 << LED_USR_PIN);
+}
+
+void extra_led_on(void)
+{
+    dk_led_on(&GPIOF_MODER, GPIOF_AHB2ENR1_CLOCK_ER, LED_EXTRA_PIN);
+}
+
+void extra_led_off(void)
+{
+    GPIOF_BSRR = (1 << LED_EXTRA_PIN);
+}
+#else
 static void boot_led_off(void)
 {
     GPIOG_BSRR |= (1 << (LED_BOOT_PIN + 16));
@@ -191,6 +245,7 @@ void extra_led_off(void)
 {
     GPIOF_BSRR |= (1 << (LED_EXTRA_PIN + 16));
 }
+#endif /* STM32H573I_DK */
 
 /* Command line commands */
 static int cmd_help(const char *args);
@@ -1420,23 +1475,29 @@ static void console_loop(void)
     }
 }
 
+#ifdef STM32H573I_DK
+void isr_usart1(void)
+#else
 void isr_usart3(void)
+#endif
 {
     volatile uint32_t reg;
     usr_led_on();
-    reg = UART_ISR(UART3);
+    reg = UART_ISR(USE_UART);
+    if (reg & UART_ORE)
+        UART_ICR(USE_UART) = UART_ORE;
     if (reg & UART_ISR_RX_NOTEMPTY) {
         if (uart_rx_bytes >= 1023)
-            reg = UART_RDR(UART3);
+            reg = UART_RDR(USE_UART);
         else
-            uart_buf_rx[uart_rx_bytes++] = (unsigned char)(UART_RDR(UART3) & 0xFF);
+            uart_buf_rx[uart_rx_bytes++] = (unsigned char)(UART_RDR(USE_UART) & 0xFF);
     }
 }
 
 static int uart_rx_isr(unsigned char *c, int len)
 {
     uint32_t avail;
-    UART_CR1(UART3) &= ~UART_ISR_RX_NOTEMPTY;
+    UART_CR1(USE_UART) &= ~UART_ISR_RX_NOTEMPTY;
     if (len < 0) {
         len = 0;
     }
@@ -1453,7 +1514,7 @@ static int uart_rx_isr(unsigned char *c, int len)
             usr_led_off();
         }
     }
-    UART_CR1(UART3) |= UART_ISR_RX_NOTEMPTY;
+    UART_CR1(USE_UART) |= UART_ISR_RX_NOTEMPTY;
     return len;
 }
 
@@ -1483,12 +1544,18 @@ void main(void)
     app_version = wolfBoot_current_firmware_version();
 #endif
 
-    nvic_irq_setprio(NVIC_USART3_IRQN, 0);
-    nvic_irq_enable(NVIC_USART3_IRQN);
+#ifndef TZEN
+    /* wolfBoot leaves interrupts masked when it is not staging through
+     * TrustZone */
+    asm volatile("cpsie i");
+#endif
+
+    nvic_irq_setprio(NVIC_UART_IRQN, 0);
+    nvic_irq_enable(NVIC_UART_IRQN);
 
     uart_init(115200, 8, 'N', 1);
-    UART_CR1(UART3) |= UART_ISR_RX_NOTEMPTY;
-    UART_CR3(UART3) |= UART_CR3_RXFTIE;
+    UART_CR1(USE_UART) |= UART_ISR_RX_NOTEMPTY;
+    UART_CR3(USE_UART) |= UART_CR3_RXFTIE;
 
     printf("========================\r\n");
     printf("STM32H5 wolfBoot demo Application\r\n");
