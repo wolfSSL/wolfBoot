@@ -7929,10 +7929,8 @@ apply to the MCXE247, with these differences:
 The test application can run a wolfIP throughput test or a DHCP and TFTP test
 over the board's Ethernet port. This is optional and needs a wolfIP checkout
 with the `nxp_mcxe_enet` port, a standalone ENET driver with a generic
-clause-22 PHY bring-up (no vendor SDK). The port is not in a wolfIP release
-yet: it is in [wolfIP pull request 196](https://github.com/wolfSSL/wolfip/pull/196),
-tested at commit `e139371`. Check that out in `lib/wolfip`, or point
-`WOLFBOOT_LIB_WOLFIP` at it.
+clause-22 PHY bring-up (no vendor SDK). The port requires wolfIP.
+Check that out in `lib/wolfip`, or point `WOLFBOOT_LIB_WOLFIP` at it.
 The test app builds it interrupt driven (`NXP_MCXE_ENET_IRQ=1`, with the ENET
 receive and error IRQs, 74 and 75, routed in `test-app/startup_arm.c`). The wolfIP stack state, with 9 KB
 TCP receive and transmit buffers per socket, is placed in SRAM_L by
