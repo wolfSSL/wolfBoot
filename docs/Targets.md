@@ -7694,10 +7694,10 @@ The following build options are available for the S32K1xx HAL:
 | `WOLFBOOT_DISABLE_WATCHDOG_ON_BOOT` | Keep watchdog disabled when jumping to application. By default, the watchdog is re-enabled before boot since it is enabled out of reset. |
 | `WATCHDOG` | Enable the watchdog during wolfBoot operation. wolfBoot calls `wolfBoot_watchdog_feed()` from its hash and copy/erase loops -- a weak no-op a port overrides to service its watchdog (e.g. external MAX6316-MAX6322, see `hal/renesas-rx.c`). |
 | `WATCHDOG_TIMEOUT_MS` | Watchdog timeout in milliseconds when `WATCHDOG` is enabled (default: 1000ms). |
-| `S32K1XX_CLOCK_HSRUN` | Enable HSRUN mode (112 MHz). Requires external crystal and SPLL (not fully implemented). |
-| `S32K1XX_CLOCK_80MHZ` | Run wolfBoot at 80 MHz (RUN mode) from the external crystal through the SPLL, instead of the 48 MHz FIRC. The crystal frequency is `S32K1XX_SOSC_FREQ` (default 8 MHz). The clock is switched back before the application starts; the s32k1xx test-app switches to 80 MHz again with `s32k1xx_clock_80mhz()`. Tested on the MCXE247 only. |
+| `S32K1XX_CLOCK_HSRUN` | Removed: the build stops with an error. wolfBoot does not run in HSRUN, because flash cannot be programmed or erased there. An application enters HSRUN at 112 MHz with `s32k1xx_clock_hsrun()` (see `S32K1XX_HSRUN_SPEED_TEST`). |
+| `S32K1XX_CLOCK_80MHZ` | Run wolfBoot at 80 MHz (RUN mode) from the external crystal through the SPLL, instead of the 48 MHz FIRC. The crystal frequency is `S32K1XX_SOSC_FREQ` (default 8 MHz). The clock is switched back before the application starts; the s32k1xx test-app switches to 80 MHz again with `s32k1xx_clock_80mhz()`. Each wait for the crystal, the SPLL lock, the clock switch and the power mode is bounded (`S32K1XX_WAIT_LOOPS` status reads, at least about 60 ms); if one times out, wolfBoot prints a message and carries on at 48 MHz on the FIRC, and the clock functions return an error. Tested on the MCXE247 only. |
 | `S32K1XX_HSRUN_SPEED_TEST` | With `S32K1XX_CLOCK_80MHZ` and the wolfIP speed test, the test-app `network` command runs in HSRUN at 112 MHz (bus 56 MHz, flash 28 MHz) with `s32k1xx_clock_hsrun()` and returns to RUN at 80 MHz with `s32k1xx_clock_run()` when the server stops, so flash writes from the console still work. Tested on the MCXE247 only. |
-| `S32K1XX_CODE_CACHE` | Enable the 4 KB LMEM code cache for flash while wolfBoot runs. It is invalidated after every flash erase and program command, and disabled before the application starts; the s32k1xx test-app enables it again with `s32k1xx_code_cache_enable()`. Tested on the MCXE247 only. |
+| `S32K1XX_CODE_CACHE` | Enable the 4 KB LMEM code cache for flash while wolfBoot runs. It is invalidated after every flash erase and program command, and disabled before the application starts; the s32k1xx test-app enables it again with `s32k1xx_code_cache_enable()`. The waits for the cache commands are bounded like the clock waits: a cache that does not finish its invalidate stays off at start-up, and fails the flash command that needed it. Tested on the MCXE247 only. |
 | `DEBUG_UART` | Enable LPUART debug output. |
 | `DEBUG_HARDFAULT` | Enable detailed hard fault debugging output. |
 | `S32K144`, `S32K146`, `S32K148` | Select variant (default is S32K142). Affects flash/SRAM size definitions. |
@@ -7905,8 +7905,8 @@ apply to the MCXE247, with these differences:
   clears the SRAM it uses (the S32K142 layout of `hal/s32k1xx.ld`) at reset,
   so the ECC of that RAM is valid. It does not clear
   the rest of the 252 KB, so an application that enables ERM interrupts must
-  write its RAM before reading it. The network test app clears all of SRAM_U at
-  reset (`APP_RAM_ECC_INIT`).
+  write its RAM before reading it. The network test app clears all of SRAM_L
+  and SRAM_U at reset (`APP_RAM_ECC_INIT`).
 - `mcxe247.config` sets `IMAGE_HEADER_SIZE=1024`, so the application starts
   1 KB into the boot partition. The application's vector table is used in place,
   and with 163 interrupts it must be 1 KB aligned: with the default 256-byte
@@ -7926,10 +7926,14 @@ apply to the MCXE247, with these differences:
 ### NXP MCXE247: Network test
 
 The test application can run a wolfIP throughput test or a DHCP and TFTP test
-over the board's Ethernet port. This is optional and needs a wolfIP checkout, whose
-`nxp_mcxe_enet` port is a standalone ENET and LAN8741 driver (no vendor SDK).
-The test app builds it interrupt driven (`NXP_MCXE_ENET_IRQ=1`, with ENET IRQs
-73-75 routed in `test-app/startup_arm.c`). The wolfIP stack state, with 9 KB
+over the board's Ethernet port. This is optional and needs a wolfIP checkout
+with the `nxp_mcxe_enet` port, a standalone ENET driver with a generic
+clause-22 PHY bring-up (no vendor SDK). The port is not in a wolfIP release
+yet: it is in [wolfIP pull request 196](https://github.com/wolfSSL/wolfip/pull/196),
+tested at commit `e139371`. Check that out in `lib/wolfip`, or point
+`WOLFBOOT_LIB_WOLFIP` at it.
+The test app builds it interrupt driven (`NXP_MCXE_ENET_IRQ=1`, with the ENET
+receive and error IRQs, 74 and 75, routed in `test-app/startup_arm.c`). The wolfIP stack state, with 9 KB
 TCP receive and transmit buffers per socket, is placed in SRAM_L by
 `test-app/ARM-s32k1xx-wolfip.ld`, together with the hottest code (`memcpy` and
 wolfIP's checksum loop), which the core then fetches over its code bus in
@@ -7957,6 +7961,12 @@ python3 tools/scripts/wolfip_speed.py <ip>
 
 The script runs six tests of 10 s each: TCP and UDP, each with the board
 only receiving (`rx`), only sending (`tx`) and both at once (`bidir`).
+Each UDP test starts with an open request carrying a session id the host
+picks; the board only counts data of the open session, so datagrams still on
+the way from an earlier test cannot start or disturb another one. The board
+limits a UDP test to 60 s (`--time` at most 60) and ends one the host
+abandons 2 s after its duration. The server has no authentication and sends
+to whoever opens a test, so run it on a trusted network only.
 It prints a table of the rates and UDP loss. With this build the driver also
 counts its own core cycles (`NXP_MCXE_ENET_STATS=1`), so the table also shows
 how the CPU time divides between the driver, the frame copies, wolfIP and the
@@ -7969,8 +7979,11 @@ the same counters on the console after each test.
 `mcxe247.config` sets `S32K1XX_HSRUN_SPEED_TEST`, so the server runs in
 HSRUN at 112 MHz and the console returns to RUN at 80 MHz when it stops.
 Plain `nc <ip> 9` still works as a bidirectional TCP test; if `nc` sends
-nothing, the board starts sending 0.5 s after it connects. TCP clients are
-refused while a UDP test runs.
+nothing, the board starts sending 0.5 s after it connects. A TCP test ends
+when the client closes, or after 5 s with no data either way, so a client
+that disappears without closing does not block the server. TCP clients are
+refused while a UDP test runs. `tools/unit-tests/unit-wolfip-speed` tests the
+server's protocol handling on the host.
 
 Press Ctrl-C on the console to stop the server and return to the `cmd>` prompt.
 
@@ -7988,6 +8001,21 @@ The `network` command then acquires a DHCP lease, fetches the file into RAM
 priority: with both options set to 1, the command runs the TFTP fetch and the
 speed server is never started. With both set to 0 it only acquires a DHCP
 lease.
+
+### NXP MCXE247: Programming with pyOCD
+
+The onboard MCU-Link (JP4 open) programs the board with
+[pyOCD](https://pyocd.io):
+
+```sh
+pyocd pack install mcxe247vlq
+pyocd flash -t mcxe247vlq --base-address 0 factory.bin
+```
+
+`pyocd flash` erases only the sectors it programs. Do not use
+`pyocd erase --chip` on its own: it also erases the Flash Configuration
+Field, so the part comes back secured after the next reset (see the security
+byte below). Program `factory.bin` after a chip erase, before any reset.
 
 ### NXP MCXE247: Programming with Lauterbach TRACE32
 

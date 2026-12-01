@@ -191,6 +191,33 @@ static void clock_restore_sirc(void)
 }
 #endif /* WOLFBOOT_RESTORE_CLOCK */
 
+#if defined(S32K1XX_CLOCK_80MHZ) || defined(S32K1XX_CODE_CACHE)
+/* Bound for the SOSC, SPLL, system clock, power mode and code cache waits,
+ * in reads of the status register: at least about 60 ms at 112 MHz, where
+ * the slowest of them, the crystal start, takes a few ms. */
+#ifndef S32K1XX_WAIT_LOOPS
+#define S32K1XX_WAIT_LOOPS 1000000UL
+#endif
+
+/* Wait until (*reg & mask) == val. Returns 0, or -1 after
+ * S32K1XX_WAIT_LOOPS reads. In RAM, as the cache helpers run during flash
+ * commands. */
+static int RAMFUNCTION reg_wait(volatile uint32_t *reg, uint32_t mask,
+    uint32_t val)
+{
+    uint32_t n;
+    int ret = -1;
+
+    for (n = 0; n < S32K1XX_WAIT_LOOPS; n++) {
+        if ((*reg & mask) == val) {
+            ret = 0;
+            break;
+        }
+    }
+    return ret;
+}
+#endif
+
 static void clock_init_firc(void)
 {
     /* Enable FIRC (48 MHz) */
@@ -202,10 +229,13 @@ static void clock_init_firc(void)
     while (!(SCG_FIRCCSR & SCG_FIRCCSR_FIRCVLD)) {}
 }
 
-#ifdef S32K1XX_CLOCK_80MHZ
-#if defined(S32K1XX_CLOCK_HSRUN)
-#error "S32K1XX_CLOCK_80MHZ and S32K1XX_CLOCK_HSRUN are mutually exclusive"
+/* wolfBoot never runs in HSRUN, where flash cannot be programmed or erased.
+ * An application enters it with s32k1xx_clock_hsrun() (S32K1XX_CLOCK_80MHZ). */
+#ifdef S32K1XX_CLOCK_HSRUN
+#error "S32K1XX_CLOCK_HSRUN is removed: use s32k1xx_clock_hsrun()"
 #endif
+
+#ifdef S32K1XX_CLOCK_80MHZ
 
 /* Crystal on the SOSC (EXTAL/XTAL) pins */
 #ifndef S32K1XX_SOSC_FREQ
@@ -239,26 +269,35 @@ static void clock_init_firc(void)
                                  (0UL << SCG_xCCR_DIVBUS_SHIFT) | \
                                  (1UL << SCG_xCCR_DIVSLOW_SHIFT))
 
-static void sysclk_wait(uint32_t scs)
+/* Wait for the system clock switch to scs. Returns 0, or -1 on timeout. */
+static int sysclk_wait(uint32_t scs)
 {
-    while ((SCG_CSR & SCG_CSR_SCS_MASK) != scs) {}
+    return reg_wait(&SCG_CSR, SCG_CSR_SCS_MASK, scs);
 }
 
-/* SOSC: crystal, high range (required when it feeds the SPLL) */
-static void sosc_start(void)
+/* Wait for the power mode in SMC_PMSTAT. Returns 0, or -1 on timeout. */
+static int pmstat_wait(uint32_t mode)
+{
+    return reg_wait(&SMC_PMSTAT, 0xFFUL, mode);
+}
+
+/* SOSC: crystal, high range (required when it feeds the SPLL). Returns 0,
+ * or -1 when the crystal does not start. */
+static int sosc_start(void)
 {
     if ((SCG_SOSCCSR & SCG_SOSCCSR_SOSCVLD) != 0U)
-        return;
+        return 0;
     SCG_SOSCCSR = 0;
     SCG_SOSCDIV = (1UL << 8) | (1UL << 0);  /* SOSCDIV1=/1, SOSCDIV2=/1 */
     SCG_SOSCCFG = SCG_SOSCCFG_RANGE_HIGH | SCG_SOSCCFG_EREFS;
     SCG_SOSCCSR = SCG_SOSCCSR_SOSCEN;
-    while (!(SCG_SOSCCSR & SCG_SOSCCSR_SOSCVLD)) {}
+    return reg_wait(&SCG_SOSCCSR, SCG_SOSCCSR_SOSCVLD, SCG_SOSCCSR_SOSCVLD);
 }
 
 /* Program and lock the SPLL. SPLLCFG can only be written while the SPLL is
- * disabled, so the system clock must not be running from it. */
-static void spll_start(uint32_t mult, uint32_t div1, uint32_t div2)
+ * disabled, so the system clock must not be running from it. Returns 0, or
+ * -1 when the SPLL does not lock. */
+static int spll_start(uint32_t mult, uint32_t div1, uint32_t div2)
 {
     SCG_SPLLCSR = 0;
     SCG_SPLLDIV = (div1 << SCG_SPLLDIV_SPLLDIV1_SHIFT) |
@@ -266,24 +305,7 @@ static void spll_start(uint32_t mult, uint32_t div1, uint32_t div2)
     SCG_SPLLCFG = (mult << SCG_SPLLCFG_MULT_SHIFT) |
                   (0UL << SCG_SPLLCFG_PREDIV_SHIFT);
     SCG_SPLLCSR = SCG_SPLLCSR_SPLLEN;
-    while (!(SCG_SPLLCSR & SCG_SPLLCSR_SPLLVLD)) {}
-}
-
-/* RUN mode at 80 MHz (reference manual "Normal RUN" example):
- * SOSC -> SPLL 160 MHz -> CORE/SYS 80 MHz (/2), BUS 40 MHz (/2 of core),
- * FLASH 26.67 MHz (/3 of core, the RUN mode maximum).
- */
-static void clock_init_spll(void)
-{
-    sosc_start();
-    spll_start(SPLL_MULT, 2UL, 3UL);    /* SPLLDIV1 /2: 80, SPLLDIV2 /4: 40 */
-
-    /* Switch the system clock to the SPLL */
-    SCG_RCCR = SCG_xCCR_SCS_SPLL |
-               (1UL << SCG_xCCR_DIVCORE_SHIFT) |
-               (1UL << SCG_xCCR_DIVBUS_SHIFT) |
-               (2UL << SCG_xCCR_DIVSLOW_SHIFT);
-    sysclk_wait(SCG_CSR_SCS_SPLL);
+    return reg_wait(&SCG_SPLLCSR, SCG_SPLLCSR_SPLLVLD, SCG_SPLLCSR_SPLLVLD);
 }
 
 /* Stop the SPLL and SOSC once the system clock no longer uses them */
@@ -293,10 +315,74 @@ static void clock_stop_spll(void)
     SCG_SOSCCSR = 0;
 }
 
-void s32k1xx_clock_80mhz(void)
+/* Fall back to RUN mode on the FIRC at 48 MHz, from RUN or HSRUN on any
+ * clock, and stop the SPLL. The FIRC is started first if it is off (wolfBoot
+ * stops it before the application with WOLFBOOT_RESTORE_CLOCK). Returns 0,
+ * or -1 when the FIRC, the clock or the power mode does not switch; the SPLL
+ * then stays on. */
+static int clock_run_firc(void)
 {
-    if ((SCG_CSR & SCG_CSR_SCS_MASK) != SCG_CSR_SCS_SPLL)
-        clock_init_spll();
+    int ret = 0;
+
+    if ((SCG_FIRCCSR & SCG_FIRCCSR_FIRCVLD) == 0U) {
+        SCG_FIRCDIV = (1UL << 8) | (1UL << 0);  /* FIRCDIV1=/1, FIRCDIV2=/1 */
+        SCG_FIRCCFG = 0;  /* Range 0: 48 MHz */
+        SCG_FIRCCSR = SCG_FIRCCSR_FIRCEN;
+        ret = reg_wait(&SCG_FIRCCSR, SCG_FIRCCSR_FIRCVLD,
+            SCG_FIRCCSR_FIRCVLD);
+    }
+    if (ret == 0) {
+        /* HSRUN takes HCCR and RUN takes RCCR: put both on the FIRC */
+        SCG_HCCR = SCG_xCCR_FIRC_48MHZ;
+        SCG_RCCR = SCG_xCCR_FIRC_48MHZ;
+        ret = sysclk_wait(SCG_CSR_SCS_FIRC);
+    }
+    if (ret == 0 && (SMC_PMSTAT & 0xFFUL) != SMC_PMSTAT_RUN) {
+        SMC_PMCTRL = (SMC_PMCTRL & ~(3UL << SMC_PMCTRL_RUNM_SHIFT)) |
+                     SMC_PMCTRL_RUNM_RUN;
+        ret = pmstat_wait(SMC_PMSTAT_RUN);
+    }
+    if (ret == 0)
+        clock_stop_spll();
+    return ret;
+}
+
+/* RUN mode at 80 MHz (reference manual "Normal RUN" example):
+ * SOSC -> SPLL 160 MHz -> CORE/SYS 80 MHz (/2), BUS 40 MHz (/2 of core),
+ * FLASH 26.67 MHz (/3 of core, the RUN mode maximum). Called in RUN mode.
+ * Returns 0; -1 when the crystal, the SPLL or the switch fails, with the
+ * core back on the FIRC at 48 MHz; or -2 when even that switch fails.
+ */
+static int clock_init_spll(void)
+{
+    int ret;
+
+    ret = sosc_start();
+    if (ret == 0)
+        ret = spll_start(SPLL_MULT, 2UL, 3UL); /* DIV1 /2: 80, DIV2 /4: 40 */
+    if (ret == 0) {
+        /* Switch the system clock to the SPLL */
+        SCG_RCCR = SCG_xCCR_SCS_SPLL |
+                   (1UL << SCG_xCCR_DIVCORE_SHIFT) |
+                   (1UL << SCG_xCCR_DIVBUS_SHIFT) |
+                   (2UL << SCG_xCCR_DIVSLOW_SHIFT);
+        ret = sysclk_wait(SCG_CSR_SCS_SPLL);
+    }
+    if (ret != 0 && clock_run_firc() != 0)
+        ret = -2;
+    return ret;
+}
+
+int s32k1xx_clock_80mhz(void)
+{
+    int ret = 0;
+
+    /* The SPLL also runs the core in HSRUN at 112 MHz: leave HSRUN first */
+    if ((SMC_PMSTAT & 0xFFUL) != SMC_PMSTAT_RUN && clock_run_firc() != 0)
+        ret = -2;
+    else if ((SCG_CSR & SCG_CSR_SCS_MASK) != SCG_CSR_SCS_SPLL)
+        ret = clock_init_spll();
+    return ret;
 }
 
 /* HSRUN at 112 MHz: SOSC -> SPLL 112 MHz -> CORE/SYS 112 MHz (/1), BUS
@@ -305,6 +391,8 @@ void s32k1xx_clock_80mhz(void)
  * HSRUN; call s32k1xx_clock_run() first. */
 int s32k1xx_clock_hsrun(void)
 {
+    int ret;
+
     if ((SMC_PMSTAT & 0xFFUL) == SMC_PMSTAT_HSRUN)
         return 0;
     /* PMPROT can be written once after reset: allow HSRUN unless already
@@ -316,38 +404,43 @@ int s32k1xx_clock_hsrun(void)
 
     /* Leave the SPLL while its VCO changes */
     SCG_RCCR = SCG_xCCR_FIRC_48MHZ;
-    sysclk_wait(SCG_CSR_SCS_FIRC);
-    sosc_start();
-    spll_start(SPLL_MULT_HSRUN, 1UL, 2UL);  /* SPLLDIV1 /1: 112, DIV2 /2: 56 */
-
-    SCG_HCCR = SCG_xCCR_FIRC_48MHZ;
-    SMC_PMCTRL = (SMC_PMCTRL & ~(3UL << SMC_PMCTRL_RUNM_SHIFT)) |
-                 SMC_PMCTRL_RUNM_HSRUN;
-    while ((SMC_PMSTAT & 0xFFUL) != SMC_PMSTAT_HSRUN) {}
-
-    SCG_HCCR = SCG_xCCR_SCS_SPLL |
-               (0UL << SCG_xCCR_DIVCORE_SHIFT) |
-               (1UL << SCG_xCCR_DIVBUS_SHIFT) |
-               (3UL << SCG_xCCR_DIVSLOW_SHIFT);
-    sysclk_wait(SCG_CSR_SCS_SPLL);
-    return 0;
+    ret = sysclk_wait(SCG_CSR_SCS_FIRC);
+    if (ret == 0)
+        ret = sosc_start();
+    if (ret == 0)
+        ret = spll_start(SPLL_MULT_HSRUN, 1UL, 2UL); /* /1: 112, /2: 56 */
+    if (ret == 0) {
+        SCG_HCCR = SCG_xCCR_FIRC_48MHZ;
+        SMC_PMCTRL = (SMC_PMCTRL & ~(3UL << SMC_PMCTRL_RUNM_SHIFT)) |
+                     SMC_PMCTRL_RUNM_HSRUN;
+        ret = pmstat_wait(SMC_PMSTAT_HSRUN);
+    }
+    if (ret == 0) {
+        SCG_HCCR = SCG_xCCR_SCS_SPLL |
+                   (0UL << SCG_xCCR_DIVCORE_SHIFT) |
+                   (1UL << SCG_xCCR_DIVBUS_SHIFT) |
+                   (3UL << SCG_xCCR_DIVSLOW_SHIFT);
+        ret = sysclk_wait(SCG_CSR_SCS_SPLL);
+    }
+    if (ret != 0 && clock_run_firc() != 0)
+        ret = -2;
+    return ret;
 }
 
 /* Back from HSRUN to RUN at 80 MHz */
-void s32k1xx_clock_run(void)
+int s32k1xx_clock_run(void)
 {
-    if ((SMC_PMSTAT & 0xFFUL) == SMC_PMSTAT_HSRUN) {
-        /* Drop to the FIRC before leaving HSRUN; RUN then takes RCCR,
-         * which s32k1xx_clock_hsrun() left on the FIRC */
-        SCG_HCCR = SCG_xCCR_FIRC_48MHZ;
-        sysclk_wait(SCG_CSR_SCS_FIRC);
-        SMC_PMCTRL = (SMC_PMCTRL & ~(3UL << SMC_PMCTRL_RUNM_SHIFT)) |
-                     SMC_PMCTRL_RUNM_RUN;
-        while ((SMC_PMSTAT & 0xFFUL) != SMC_PMSTAT_RUN) {}
-    }
-    s32k1xx_clock_80mhz();
+    /* s32k1xx_clock_80mhz() drops to RUN on the FIRC first */
+    return s32k1xx_clock_80mhz();
 }
 #endif /* S32K1XX_CLOCK_80MHZ */
+
+#ifdef S32K1XX_CLOCK_80MHZ
+static int clock_err;
+#endif
+#ifdef S32K1XX_CODE_CACHE
+static int cache_err;
+#endif
 
 static void clock_init(void)
 {
@@ -369,29 +462,8 @@ static void clock_init(void)
     while ((SCG_CSR & SCG_CSR_SCS_MASK) != SCG_CSR_SCS_FIRC) {}
 
 #ifdef S32K1XX_CLOCK_80MHZ
-    clock_init_spll();
-#endif
-
-#ifdef S32K1XX_CLOCK_HSRUN
-    /* HSRUN mode (112 MHz) - requires SOSC + SPLL (not fully implemented yet)
-     * TODO: Add SOSC initialization and SPLL configuration for true 112 MHz
-     * Currently this enters HSRUN mode but still uses FIRC at 48 MHz
-     */
-
-    /* Enable HSRUN mode */
-    SMC_PMPROT = SMC_PMPROT_AHSRUN;
-
-    /* Configure HSRUN clock control (same as RUN for now with FIRC) */
-    SCG_HCCR = SCG_xCCR_SCS_FIRC |
-               (0UL << SCG_xCCR_DIVCORE_SHIFT) |
-               (0UL << SCG_xCCR_DIVBUS_SHIFT) |
-               (1UL << SCG_xCCR_DIVSLOW_SHIFT);
-
-    /* Enter HSRUN mode */
-    SMC_PMCTRL = (SMC_PMCTRL & ~(3UL << SMC_PMCTRL_RUNM_SHIFT)) | SMC_PMCTRL_RUNM_HSRUN;
-
-    /* Wait for HSRUN */
-    while ((SMC_PMSTAT & 0xFF) != SMC_PMSTAT_HSRUN) {}
+    /* On failure wolfBoot carries on at 48 MHz on the FIRC */
+    clock_err = clock_init_spll();
 #endif
 }
 
@@ -400,44 +472,60 @@ static void clock_init(void)
 #ifdef S32K1XX_CODE_CACHE
 /* The cache is write-through for Program Flash (region 0). Flash erase and
  * program commands bypass it, so it is invalidated after each command. */
-static void RAMFUNCTION cache_invalidate(void)
+/* Returns 0, or -1 when the invalidate does not finish. PCCCR must not be
+ * written while a command runs: on the MCXE247 that stalls the code bus
+ * (flash and SRAM_L) until reset. */
+static int RAMFUNCTION cache_invalidate(void)
 {
+    int ret = 0;
+
     if (LMEM_PCCCR & LMEM_PCCCR_ENCACHE) {
         LMEM_PCCCR |= LMEM_PCCCR_INVW0 | LMEM_PCCCR_INVW1 | LMEM_PCCCR_GO;
-        while (LMEM_PCCCR & LMEM_PCCCR_GO) {}
+        ret = reg_wait(&LMEM_PCCCR, LMEM_PCCCR_GO, 0U);
     }
+    return ret;
 }
 
-static void cache_enable(void)
+/* Returns 0, or -1 with the cache left off when the invalidate does not
+ * finish */
+static int cache_enable(void)
 {
+    int ret;
+
     /* FlexNVM (region 2) must not be cached on MCXE247. A region can only
      * be demoted, until the next reset. */
     LMEM_PCCRMR &= ~LMEM_PCCRMR_R2_MASK;
 
     /* The tags are not cleared at reset: invalidate, then enable */
     LMEM_PCCCR = LMEM_PCCCR_INVW0 | LMEM_PCCCR_INVW1 | LMEM_PCCCR_GO;
-    while (LMEM_PCCCR & LMEM_PCCCR_GO) {}
-    LMEM_PCCCR = LMEM_PCCCR_ENCACHE;
+    ret = reg_wait(&LMEM_PCCCR, LMEM_PCCCR_GO, 0U);
+    if (ret == 0)
+        LMEM_PCCCR = LMEM_PCCCR_ENCACHE;
     DSB();
     ISB();
+    return ret;
 }
 
+/* Leaves the cache on when its invalidate does not finish (see
+ * cache_invalidate()) */
 static void cache_disable(void)
 {
-    cache_invalidate();
-    LMEM_PCCCR = 0;
-    DSB();
-    ISB();
+    if (cache_invalidate() == 0) {
+        LMEM_PCCCR = 0;
+        DSB();
+        ISB();
+    }
 }
 #else
-#define cache_invalidate() do {} while (0)
+#define cache_invalidate() (0)
 #endif /* S32K1XX_CODE_CACHE */
 
 #ifdef S32K1XX_CODE_CACHE
-void s32k1xx_code_cache_enable(void)
+int s32k1xx_code_cache_enable(void)
 {
-    if ((LMEM_PCCCR & LMEM_PCCCR_ENCACHE) == 0U)
-        cache_enable();
+    if ((LMEM_PCCCR & LMEM_PCCCR_ENCACHE) != 0U)
+        return 0;
+    return cache_enable();
 }
 #endif
 
@@ -552,6 +640,8 @@ static void RAMFUNCTION flash_clear_errors(void)
 
 static int RAMFUNCTION flash_program_phrase(uint32_t address, const uint8_t *data)
 {
+    int ret;
+
     /* Skip if phrase is all 0xFF (erased) */
     if (data[0] == 0xFF && data[1] == 0xFF && data[2] == 0xFF && data[3] == 0xFF &&
         data[4] == 0xFF && data[5] == 0xFF && data[6] == 0xFF && data[7] == 0xFF) {
@@ -586,7 +676,7 @@ static int RAMFUNCTION flash_program_phrase(uint32_t address, const uint8_t *dat
 
     /* Wait for completion */
     flash_wait_complete();
-    cache_invalidate();
+    ret = cache_invalidate();
 
 #ifdef WATCHDOG
     /* Refresh watchdog after flash operation */
@@ -595,15 +685,16 @@ static int RAMFUNCTION flash_program_phrase(uint32_t address, const uint8_t *dat
 
     /* Check for errors */
     if (FTFC_FSTAT & (FTFC_FSTAT_ACCERR | FTFC_FSTAT_FPVIOL | FTFC_FSTAT_MGSTAT0)) {
-        return -1;
+        ret = -1;
     }
 
-    return 0;
+    return ret;
 }
 
 static int RAMFUNCTION flash_erase_sector_internal(uint32_t address)
 {
     uint32_t primask;
+    int ret;
 
     /* Wait for previous command to complete */
     flash_wait_complete();
@@ -627,7 +718,7 @@ static int RAMFUNCTION flash_erase_sector_internal(uint32_t address)
 
     /* Wait for completion */
     flash_wait_complete();
-    cache_invalidate();
+    ret = cache_invalidate();
 
     /* Re-enable interrupts */
     __set_PRIMASK(primask);
@@ -639,10 +730,10 @@ static int RAMFUNCTION flash_erase_sector_internal(uint32_t address)
 
     /* Check for errors */
     if (FTFC_FSTAT & (FTFC_FSTAT_ACCERR | FTFC_FSTAT_FPVIOL | FTFC_FSTAT_MGSTAT0)) {
-        return -1;
+        ret = -1;
     }
 
-    return 0;
+    return ret;
 }
 
 /* ============== HAL Interface Functions ============== */
@@ -656,7 +747,7 @@ void hal_init(void)
     clock_init();
 
 #ifdef S32K1XX_CODE_CACHE
-    cache_enable();
+    cache_err = cache_enable();
 #endif
 
     /* Enable clock to flash controller */
@@ -671,6 +762,14 @@ void hal_init(void)
 #else
     wolfBoot_printf("wolfBoot Version: %s (%s %s)\n",
         LIBWOLFBOOT_VERSION_STRING,__DATE__, __TIME__);
+#endif
+#ifdef S32K1XX_CLOCK_80MHZ
+    if (clock_err != 0)
+        wolfBoot_printf("SPLL failed (%d), running at 48 MHz\n", clock_err);
+#endif
+#ifdef S32K1XX_CODE_CACHE
+    if (cache_err != 0)
+        wolfBoot_printf("Code cache invalidate failed, cache off\n");
 #endif
 #endif
 #endif
@@ -703,16 +802,14 @@ void hal_prepare_boot(void)
      * This gives the application a known clock state to start from.
      */
     clock_restore_sirc();
-#elif defined(S32K1XX_CLOCK_80MHZ)
-    /* Return to the default FIRC 48 MHz RUN configuration */
-    SCG_RCCR = SCG_xCCR_SCS_FIRC |
-               (0UL << SCG_xCCR_DIVCORE_SHIFT) |
-               (0UL << SCG_xCCR_DIVBUS_SHIFT) |
-               (1UL << SCG_xCCR_DIVSLOW_SHIFT);
-    while ((SCG_CSR & SCG_CSR_SCS_MASK) != SCG_CSR_SCS_FIRC) {}
-#endif
 #ifdef S32K1XX_CLOCK_80MHZ
     clock_stop_spll();
+#endif
+#elif defined(S32K1XX_CLOCK_80MHZ)
+    /* Return to the default FIRC 48 MHz RUN configuration and stop the
+     * SPLL. If the clock does not switch, nothing more can be done here:
+     * the SPLL stays on and the application starts on it. */
+    (void)clock_run_firc();
 #endif
 
     /* Re-enable watchdog before booting application.

@@ -36,13 +36,13 @@
  *
  * Run modes:
  *   - RUN: Up to 80 MHz core clock (requires SOSC + SPLL)
- *   - HSRUN: Up to 112 MHz core clock (requires SOSC + SPLL, not implemented yet)
+ *   - HSRUN: Up to 112 MHz core clock (requires SOSC + SPLL); no flash
+ *     program or erase. s32k1xx_clock_hsrun() enters it from an application.
  *
  * Default: RUN mode with FIRC at 48 MHz (no external crystal required)
  * S32K1XX_CLOCK_80MHZ: RUN mode at 80 MHz from SOSC + SPLL. The crystal
  *   frequency is S32K1XX_SOSC_FREQ (default 8 MHz).
  * S32K1XX_CODE_CACHE: enable the LMEM code cache for flash.
- * To enable HSRUN mode (112 MHz), define S32K1XX_CLOCK_HSRUN (requires SOSC + SPLL)
  */
 
 /* ============== ARM Cortex-M4 System Registers ============== */
@@ -689,21 +689,30 @@
  */
 
 #ifdef S32K1XX_CLOCK_80MHZ
-/* Switch the core to 80 MHz (SOSC + SPLL). For an application started by
- * wolfBoot, which hands over on the SIRC or FIRC. The LPUART keeps its FIRC
- * clock. */
-void s32k1xx_clock_80mhz(void);
+/* Switch the core to RUN at 80 MHz (SOSC + SPLL), from RUN on any clock or
+ * from HSRUN. For an application started by wolfBoot, which hands over on
+ * the SIRC or FIRC. The LPUART keeps its FIRC clock.
+ *
+ * These calls bound each wait for the crystal, the SPLL, the clock switch
+ * and the power mode (S32K1XX_WAIT_LOOPS). They return 0 on success; -1
+ * when a step fails, with the core back in RUN on the FIRC at
+ * S32K1XX_FIRC_CLOCK_SPEED (started if it was off); or -2 when even that
+ * fallback fails and the clock is unknown. s32k1xx_clock_hsrun() also
+ * returns -1, with the clock unchanged, if HSRUN cannot be allowed
+ * (SMC_PMPROT already written without AHSRUN). */
+#define S32K1XX_FIRC_CLOCK_SPEED  48000000UL
+int s32k1xx_clock_80mhz(void);
 /* Switch between HSRUN at 112 MHz and RUN at 80 MHz. Flash cannot be
- * programmed or erased in HSRUN. s32k1xx_clock_hsrun() returns -1 if HSRUN
- * cannot be allowed (SMC_PMPROT already written without AHSRUN). */
+ * programmed or erased in HSRUN. */
 #define S32K1XX_HSRUN_CLOCK_SPEED 112000000UL
 int s32k1xx_clock_hsrun(void);
-void s32k1xx_clock_run(void);
+int s32k1xx_clock_run(void);
 #endif
 #ifdef S32K1XX_CODE_CACHE
 /* Enable the LMEM code cache for flash. The HAL flash erase and program
- * functions invalidate it. */
-void s32k1xx_code_cache_enable(void);
+ * functions invalidate it. Returns 0, or -1 with the cache off when its
+ * invalidate does not finish. */
+int s32k1xx_code_cache_enable(void);
 #endif
 
 #ifdef DEBUG_UART

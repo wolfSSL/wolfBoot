@@ -16,6 +16,8 @@ Reported rates: "rx" is what the board received, timed by the board; "tx"
 is what this host received from the board, timed by the host. UDP loss is
 datagrams sent but not received, per direction.
 
+The board's server has no authentication; use it on a trusted network.
+
 Standard library only; runs on Linux, macOS and Windows.
 """
 
@@ -35,6 +37,8 @@ REPLY_LEN = 108
 # datagram costs on the wire beyond its payload
 WIRE_OVERHEAD = 8 + 14 + 4 + 12 + 20 + 8
 TESTS = ["tcp-rx", "tcp-tx", "tcp-bidir", "udp-rx", "udp-tx", "udp-bidir"]
+MAX_SECS = 60.0         # longest UDP test the board runs (SPEED_MAX_MS)
+GRACE_SECS = 2.0        # an abandoned UDP test ends this long after it
 
 
 class Stats:
@@ -79,12 +83,13 @@ def udp_socket():
     return s
 
 
-def query(sock, addr, want_proto, timeout=5.0):
-    """Send 'q' until the board reports the finished test of want_proto."""
+def query(sock, addr, want_proto, session=0, timeout=5.0):
+    """Send 'q' until the board reports the finished test of want_proto.
+    The 'q' also ends the UDP test of session, if it still runs."""
     deadline = time.monotonic() + timeout
     sock.settimeout(0.3)
     while time.monotonic() < deadline:
-        sock.sendto(HDR.pack(MAGIC, ord("q"), 0, 0, 0, 0), addr)
+        sock.sendto(HDR.pack(MAGIC, ord("q"), 0, 0, 0, session), addr)
         end = time.monotonic() + 0.3
         while time.monotonic() < end:
             try:
@@ -96,6 +101,47 @@ def query(sock, addr, want_proto, timeout=5.0):
                 if st.active == 0 and st.proto == want_proto:
                     return st
     raise RuntimeError("no stats reply from the board")
+
+
+def open_test(sock, addr, mode, size, dur_ms, session, on_data):
+    """Send 'o' until the board opens the UDP test. on_data gets the
+    board's datagrams that arrive meanwhile (a tx test starts at the 'o').
+    While the board is busy with another test, keep asking until that one
+    must have ended."""
+    start = time.monotonic()
+    deadline = start + 5.0
+    waiting = False
+    sock.settimeout(0.3)
+    while time.monotonic() < deadline:
+        sock.sendto(HDR.pack(MAGIC, ord("o"), size, ord(mode), dur_ms,
+                             session), addr)
+        end = time.monotonic() + 0.3
+        busy = False
+        while time.monotonic() < end and not busy:
+            try:
+                data, _ = sock.recvfrom(2048)
+            except socket.timeout:
+                break
+            if len(data) < HDR.size or data[0] != MAGIC:
+                continue
+            fields = HDR.unpack_from(data)
+            if fields[5] != session:
+                continue
+            if fields[1] == ord("O"):
+                return
+            if fields[1] == ord("B"):
+                busy = True
+            else:
+                on_data(data)
+        if busy:
+            if not waiting:
+                print("  the board runs another test, waiting for it to end",
+                      file=sys.stderr, flush=True)
+                waiting = True
+            deadline = min(time.monotonic() + 5.0,
+                           start + MAX_SECS + GRACE_SECS + 5.0)
+            time.sleep(0.5)
+    raise RuntimeError("the board did not open the test")
 
 
 def drain(sock):
@@ -178,10 +224,9 @@ def tcp_test(ip, port, mode, secs):
     return sent[0], recvd[0], elapsed
 
 
-def udp_test(sock, addr, mode, secs, size, rate):
+def udp_test(sock, addr, mode, secs, size, rate, session):
     """Returns (datagrams sent, datagrams received, bytes received, secs)."""
     dur_ms = int(secs * 1000)
-    session = random.randint(1, 0xFFFFFFFF)
     sent = [0]
     got = [0, 0]                        # datagrams, bytes
     first = [None]
@@ -221,17 +266,12 @@ def udp_test(sock, addr, mode, secs, size, rate):
             pass
 
     payload = bytearray(size)
-    t0 = time.monotonic()
     rx = None
+    open_test(sock, addr, mode, size, dur_ms, session, count)
+    t0 = time.monotonic()   # after any wait for a busy board
     if mode == "t":
         rx = threading.Thread(target=receiver)
         rx.start()
-    if mode == "t":
-        sock.sendto(HDR.pack(MAGIC, ord("t"), size, 0, dur_ms, session), addr)
-        time.sleep(1.0)
-        if got[0] == 0:                 # start lost: try once more
-            sock.sendto(HDR.pack(MAGIC, ord("t"), size, 0, dur_ms, session),
-                        addr)
     else:
         # bidir receives in this thread, between sends: a receiver thread
         # would wait for the GIL after every recvfrom() while the pacer
@@ -267,12 +307,10 @@ def run_test(name, args):
     proto, direction = name.split("-")
     mode = {"rx": "r", "tx": "t", "bidir": "b"}[direction]
     addr = (args.ip, args.port)
+    session = random.randint(1, 0xFFFFFFFF)
     ctl = udp_socket()
+    done = False
     try:
-        # End any UDP test left running, so this one starts fresh (the
-        # board refuses TCP clients while a UDP test runs)
-        ctl.sendto(HDR.pack(MAGIC, ord("q"), 0, 0, 0, 0), addr)
-        time.sleep(0.3)
         drain(ctl)
         if proto == "tcp":
             h_sent, h_recv, h_secs = tcp_test(args.ip, args.port, mode, args.time)
@@ -281,12 +319,20 @@ def run_test(name, args):
             loss_rx = loss_tx = None
         else:
             sent, got, got_bytes, span = udp_test(ctl, addr, mode, args.time,
-                                                  args.size, args.rate)
-            st = query(ctl, addr, 2)
+                                                  args.size, args.rate,
+                                                  session)
+            st = query(ctl, addr, 2, session)
             host_tx = mbps(got_bytes, span)
             loss_rx = (100.0 * (sent - st.rx_pkts) / sent) if sent else None
             loss_tx = (100.0 * (st.tx_pkts - got) / st.tx_pkts) if st.tx_pkts else None
+        done = True
     finally:
+        if not done and proto == "udp":
+            # End the board's test now rather than at its deadline
+            try:
+                ctl.sendto(HDR.pack(MAGIC, ord("q"), 0, 0, 0, session), addr)
+            except OSError:
+                pass
         ctl.close()
     board_secs = st.ms / 1000.0
     return {
@@ -357,6 +403,8 @@ def main():
                    help="seconds between tests")
     args = p.parse_args()
 
+    if not 0 < args.time <= MAX_SECS:
+        p.error("--time must be more than 0 and at most {:g}".format(MAX_SECS))
     if not HDR.size <= args.size <= 1472:
         p.error("--size must be {}..1472".format(HDR.size))
     names = [t.strip() for t in args.tests.split(",") if t.strip()]

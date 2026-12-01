@@ -1822,7 +1822,7 @@ ifeq ($(ENABLE_WOLFIP),1)
     WOLFIP_PORT:=nxp_mcxe_enet
     WOLFIP_PORT_OBJ:=nxp_mcxe_enet.o
     LSCRIPT_TEMPLATE=ARM-s32k1xx-wolfip.ld
-    # Clear all of SRAM_U at reset, before the stack is used (ECC)
+    # Clear all of SRAM_L and SRAM_U at reset, before the stack is used (ECC)
     CFLAGS+=-DAPP_RAM_ECC_INIT
     # Hot code in SRAM_L (.ramcode_l in ARM-s32k1xx-wolfip.ld)
     CFLAGS+=-DAPP_RAMCODE_L

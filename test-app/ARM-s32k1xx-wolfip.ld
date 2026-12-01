@@ -4,8 +4,8 @@
  * The application runs from the boot partition after the wolfBoot header.
  * RAM is SRAM_U. The wolfIP stack state (wolfip.o .bss: sockets and their
  * buffers) goes in SRAM_L, which the ENET DMA and eDMA reach through its
- * backdoor port. Both are outside the code cache while it is disabled (the
- * default); enabling the cache for SRAM_L would break the DMA coherency.
+ * backdoor port. Neither is cached, even with the LMEM code cache on: it
+ * caches only Program Flash (region 0), so the DMA stays coherent.
  * The hottest code (memcpy and wolfIP's checksum loop) runs from SRAM_L too
  * (.ramcode_l), so the core fetches it over the code bus while its data
  * accesses use the system bus.

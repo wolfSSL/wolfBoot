@@ -61,14 +61,13 @@ extern void isr_debug_uart(void);
 #define isr_lpuart1 isr_debug_uart
 #define isr_lpuart2 isr_empty
 #endif
-/* MCXE247 ENET transmit, receive and error interrupts (IRQ 73-75) */
+/* MCXE247 ENET receive and error interrupts (IRQ 74 and 75); the driver
+ * does not use the transmit interrupt (73) */
 #if defined(MCXE247) && defined(NXP_MCXE_ENET_IRQ) && (NXP_MCXE_ENET_IRQ == 1)
 extern void nxp_mcxe_enet_irq_handler(void);
-#define isr_irq73 nxp_mcxe_enet_irq_handler
 #define isr_irq74 nxp_mcxe_enet_irq_handler
 #define isr_irq75 nxp_mcxe_enet_irq_handler
 #else
-#define isr_irq73 isr_empty
 #define isr_irq74 isr_empty
 #define isr_irq75 isr_empty
 #endif
@@ -586,7 +585,7 @@ void (* const IV[])(void) =
     isr_empty,              // CAN0_MB16_31 70
     isr_empty,              // FTM0_Ch0_Ch1 71
     isr_empty,              // FTM0_Ch2_Ch3 72
-    isr_irq73,              // FTM0_Ch4_Ch5 73 (MCXE247: ENET_Transmit)
+    isr_empty,              // FTM0_Ch4_Ch5 73 (MCXE247: ENET_Transmit)
     isr_irq74,              // FTM0_Ch6_Ch7 74 (MCXE247: ENET_Receive)
     isr_irq75,              // FTM0_Fault 75 (MCXE247: ENET_Error)
     isr_empty,              // FTM0_Ovf_Reload 76

@@ -450,23 +450,37 @@ out:
  * TCP: the first byte the client sends picks the direction: 'r' rx,
  * 't' tx, anything else bidir. A client that sends nothing for
  * SPEED_TCP_MODE_MS gets bidir, so plain "nc <ip> 9" works whether or not
- * it sends. The test ends when the client closes. TCP clients are refused
- * while a UDP test runs.
+ * it sends. The test ends when the client closes, or when no data moves
+ * either way for SPEED_TCP_IDLE_MS (a client gone without a FIN or RST).
+ * TCP clients are refused while a UDP test runs.
  *
  * UDP: each datagram starts with a SPEED_HDR_LEN byte header, big-endian:
  *   [0] SPEED_MAGIC  [1] command  [2..3] board datagram size
- *   [4..7] sequence  [8..11] board send duration in ms
- *   [12..15] session: a non-zero id the host picks for each test. Data of
- *            a test that has ended is ignored, so datagrams still queued
- *            on the way cannot start a new test.
+ *   [4..7] sequence, or the test mode for 'o'
+ *   [8..11] test duration in ms, at most SPEED_MAX_MS
+ *   [12..15] session: a non-zero id the host picks for each test
  * Commands to the board:
- *   'r'  data to count (starts an rx test)
- *   'b'  data to count; the first one starts a bidir test and the board
- *        sends to the client for the given duration, which also ends
- *        the test
- *   't'  start a tx test: the board sends to the client for the duration
- *   'q'  end the current UDP test and reply with an 'S' stats datagram
+ *   'o'  open a test of mode [7] ('r' rx, 't' tx, 'b' bidir). The board
+ *        replies 'O' (also to a repeated 'o' of the open test), or 'B'
+ *        while another test runs. A tx test starts here: the board sends
+ *        to the client for the duration, which ends the test.
+ *   'r'  rx data to count; the first one starts the test window
+ *   'b'  bidir data to count; the first one starts the test window and
+ *        the board sends to the client for the duration, which ends the
+ *        test
+ *   'q'  reply with an 'S' stats datagram, after ending the UDP test of
+ *        this session if it runs (session 0 ends nothing)
  * The board's own datagrams carry command 'd'.
+ *
+ * Only an 'o' starts a test, and data and 'q' only act on the test of
+ * their session, so datagrams still queued from an earlier test cannot
+ * start, end or feed another one. An 'o' of one of the last
+ * SPEED_ENDED_NUM tests is ignored too. A test the host abandons ends
+ * SPEED_GRACE_MS after its duration.
+ *
+ * The server has no authentication: anyone who reaches port 9 can start
+ * a test, and a tx or bidir test sends to the address the 'o' came from
+ * for up to SPEED_MAX_MS. Run it on a trusted lab network only.
  *
  * The 'S' reply describes the last test, TCP or UDP, so the host can fetch
  * the board's counters after a TCP test too. Each finished test is also
@@ -480,9 +494,18 @@ out:
 #define SPEED_PROTO_TCP     1U
 #define SPEED_PROTO_UDP     2U
 #define SPEED_REPLY_LEN     108
+/* Longest UDP test the board runs, whatever the host asks for */
+#define SPEED_MAX_MS        60000U
+/* A UDP test whose host stops sending or asking ends this long after its
+ * duration */
+#define SPEED_GRACE_MS      2000U
+/* Finished UDP sessions whose late 'o' is ignored */
+#define SPEED_ENDED_NUM     4
 /* A TCP client that sends no direction byte this long after it connects
  * gets a bidir test */
 #define SPEED_TCP_MODE_MS   500U
+/* A TCP test in which no data moves either way for this long ends */
+#define SPEED_TCP_IDLE_MS   5000U
 
 /* How often the server checks for Ctrl-C on the console */
 #define SPEED_ABORT_POLL_MS 100U
@@ -509,6 +532,9 @@ struct speed_state {
     uint64_t start_ms;
     uint64_t end_ms;
     uint64_t stream_end_ms;
+    uint64_t deadline_ms;   /* a UDP test ends here at the latest */
+    uint64_t last_io_ms;    /* a TCP test last moved data here */
+    uint32_t dur_ms;        /* UDP test duration */
     uint32_t rx_pkts;
     uint32_t tx_pkts;
     uint32_t tx_seq;
@@ -518,6 +544,7 @@ struct speed_state {
     uint8_t  proto;
     uint8_t  mode;          /* 'r', 't', 'b'; 0 until a TCP client sends */
     uint8_t  active;
+    uint8_t  started;       /* the test window runs */
     uint8_t  streaming;
 };
 
@@ -525,7 +552,8 @@ static int speed_listen_fd = -1;
 static int speed_client_fd = -1;
 static int speed_udp_fd = -1;
 static struct speed_state speed;
-static uint32_t speed_ended_session;    /* last UDP test that ended */
+static uint32_t speed_ended[SPEED_ENDED_NUM];  /* last UDP tests that ended */
+static uint32_t speed_ended_idx;
 static struct wolfIP_sockaddr_in speed_peer;
 static uint8_t speed_rxbuf[SPEED_UDP_MAX];
 static uint8_t speed_txbuf[SPEED_UDP_MAX];
@@ -627,16 +655,38 @@ static void speed_print(void)
 #endif
 }
 
+/* Start the test window: TCP and UDP tx tests when they open, UDP rx and
+ * bidir tests at their first data. */
+static void speed_window_start(uint64_t now)
+{
+    speed.start_ms = now;
+    speed.started = 1U;
+#if SPEED_PROFILE
+    nxp_mcxe_enet_stats_reset();
+#endif
+}
+
 static void speed_start(uint8_t proto, uint8_t mode, uint64_t now)
 {
     zmem(&speed, sizeof(speed));
     speed.proto = proto;
     speed.mode = mode;
     speed.start_ms = now;
+    speed.last_io_ms = now;
     speed.active = 1U;
-#if SPEED_PROFILE
-    nxp_mcxe_enet_stats_reset();
-#endif
+    if (proto == SPEED_PROTO_TCP || mode == 't')
+        speed_window_start(now);
+}
+
+static int speed_session_ended(uint32_t session)
+{
+    int i;
+
+    for (i = 0; i < SPEED_ENDED_NUM; i++) {
+        if (speed_ended[i] == session)
+            return 1;
+    }
+    return 0;
 }
 
 static void speed_stop(uint64_t now)
@@ -646,7 +696,10 @@ static void speed_stop(uint64_t now)
     speed.active = 0U;
     speed.streaming = 0U;
     speed.end_ms = now;
-    speed_ended_session = speed.session;
+    if (speed.proto == SPEED_PROTO_UDP) {
+        speed_ended[speed_ended_idx] = speed.session;
+        speed_ended_idx = (speed_ended_idx + 1U) % SPEED_ENDED_NUM;
+    }
 #if SPEED_PROFILE
     nxp_mcxe_enet_stats_get(&speed_drv);
 #endif
@@ -725,9 +778,19 @@ static void speed_tcp_pump(struct wolfIP *s, uint64_t now)
 {
     int n;
     int k;
+    int fd;
 
     if (speed_client_fd < 0)
         return;
+    if (now >= speed.last_io_ms + SPEED_TCP_IDLE_MS) {
+        /* the client is gone: wolfIP has no keepalive, and an rx test
+         * never sends, so no retransmission timeout would end it */
+        fd = speed_client_fd;
+        speed_client_fd = -1;
+        speed_stop(speed.last_io_ms);
+        (void)wolfIP_sock_close(s, fd);
+        return;
+    }
     for (k = 0; k < SPEED_BURST; k++) {
         n = wolfIP_sock_recvfrom(s, speed_client_fd, speed_rxbuf,
             SPEED_TCP_CHUNK, 0, NULL, NULL);
@@ -743,6 +806,7 @@ static void speed_tcp_pump(struct wolfIP *s, uint64_t now)
             }
         }
         speed.rx_bytes += (uint32_t)n;
+        speed.last_io_ms = now;
     }
     if (speed.mode == 0U && now >= speed.start_ms + SPEED_TCP_MODE_MS)
         speed.mode = 'b';
@@ -754,14 +818,69 @@ static void speed_tcp_pump(struct wolfIP *s, uint64_t now)
         if (n <= 0)
             break;
         speed.tx_bytes += (uint32_t)n;
+        speed.last_io_ms = now;
     }
+}
+
+/* Answer an 'o' or a refused one with a header-only datagram */
+static void speed_ack(struct wolfIP *s, const struct wolfIP_sockaddr_in *to,
+                      uint8_t cmd, uint32_t session)
+{
+    uint8_t r[SPEED_HDR_LEN];
+
+    zmem(r, sizeof(r));
+    r[0] = SPEED_MAGIC;
+    r[1] = cmd;
+    r[2] = (uint8_t)(speed.stream_len >> 8);
+    r[3] = (uint8_t)speed.stream_len;
+    speed_put32(r + 8, speed.dur_ms);
+    speed_put32(r + 12, session);
+    (void)wolfIP_sock_sendto(s, speed_udp_fd, r, sizeof(r), 0,
+        (const struct wolfIP_sockaddr *)to, sizeof(*to));
+}
+
+/* 'o': open a UDP test, unless one runs */
+static void speed_udp_open(struct wolfIP *s,
+                           const struct wolfIP_sockaddr_in *from,
+                           uint32_t session, uint64_t now)
+{
+    uint8_t mode = speed_rxbuf[7];
+    uint8_t reply = 'O';
+    uint32_t len;
+    uint32_t dur;
+
+    if (session == 0U || (mode != 'r' && mode != 't' && mode != 'b') ||
+            speed_session_ended(session))
+        return;                 /* invalid, or a late copy of an old 'o' */
+    if (speed.active != 0U) {
+        if (speed.proto != SPEED_PROTO_UDP || session != speed.session)
+            reply = 'B';        /* another test runs */
+    }
+    else {
+        dur = speed_get32(speed_rxbuf + 8);
+        if (dur > SPEED_MAX_MS)
+            dur = SPEED_MAX_MS;
+        len = ((uint32_t)speed_rxbuf[2] << 8) | speed_rxbuf[3];
+        if (len < (uint32_t)SPEED_HDR_LEN || len > SPEED_UDP_MAX)
+            len = SPEED_UDP_MAX;
+        speed_start(SPEED_PROTO_UDP, mode, now);
+        speed.session = session;
+        speed.dur_ms = dur;
+        speed.stream_len = len;
+        speed.deadline_ms = now + dur + SPEED_GRACE_MS;
+        speed_peer = *from;
+        if (mode == 't') {
+            speed.stream_end_ms = now + dur;
+            speed.streaming = 1U;
+        }
+    }
+    speed_ack(s, from, reply, session);
 }
 
 static void speed_udp_recv(struct wolfIP *s, uint64_t now)
 {
     struct wolfIP_sockaddr_in from;
     socklen_t from_len;
-    uint32_t len;
     uint32_t session;
     uint8_t cmd;
     int n;
@@ -777,38 +896,32 @@ static void speed_udp_recv(struct wolfIP *s, uint64_t now)
         if (n < SPEED_HDR_LEN || speed_rxbuf[0] != SPEED_MAGIC)
             continue;
         cmd = speed_rxbuf[1];
+        session = speed_get32(speed_rxbuf + 12);
         if (cmd == 'q') {
-            if (speed.proto == SPEED_PROTO_UDP)
+            if (speed.active != 0U && speed.proto == SPEED_PROTO_UDP &&
+                    session == speed.session)
                 speed_stop(now);
             speed_reply(s, &from, now);
             continue;
         }
-        if (cmd != 'r' && cmd != 'b' && cmd != 't')
+        if (cmd == 'o') {
+            speed_udp_open(s, &from, session, now);
             continue;
-        if (speed.active != 0U && speed.proto == SPEED_PROTO_TCP)
-            continue;           /* a TCP test is running */
-        session = speed_get32(speed_rxbuf + 12);
-        if (session == 0U || session == speed_ended_session)
-            continue;           /* left over from a finished test */
-        if (speed.active != 0U && session != speed.session)
-            speed_stop(now);    /* the host started a new test */
-        if (speed.active == 0U) {
-            speed_start(SPEED_PROTO_UDP, cmd, now);
-            speed.session = session;
-            speed_peer = from;
-            if (cmd != 'r') {
-                len = ((uint32_t)speed_rxbuf[2] << 8) | speed_rxbuf[3];
-                if (len < (uint32_t)SPEED_HDR_LEN || len > SPEED_UDP_MAX)
-                    len = SPEED_UDP_MAX;
-                speed.stream_len = len;
-                speed.stream_end_ms = now + speed_get32(speed_rxbuf + 8);
+        }
+        if ((cmd != 'r' && cmd != 'b') || speed.active == 0U ||
+                speed.proto != SPEED_PROTO_UDP || session != speed.session ||
+                cmd != speed.mode)
+            continue;           /* not data of the running test */
+        if (speed.started == 0U) {
+            speed_window_start(now);
+            speed.deadline_ms = now + speed.dur_ms + SPEED_GRACE_MS;
+            if (cmd == 'b') {
+                speed.stream_end_ms = now + speed.dur_ms;
                 speed.streaming = 1U;
             }
         }
-        if (cmd != 't') {
-            speed.rx_bytes += (uint32_t)n;
-            speed.rx_pkts++;
-        }
+        speed.rx_bytes += (uint32_t)n;
+        speed.rx_pkts++;
     }
 }
 
@@ -817,6 +930,11 @@ static void speed_udp_send(struct wolfIP *s, uint64_t now)
     int n;
     int k;
 
+    if (speed.active != 0U && speed.proto == SPEED_PROTO_UDP &&
+            now >= speed.deadline_ms) {
+        speed_stop(now);        /* the host stopped sending and asking */
+        return;
+    }
     if (speed.streaming == 0U)
         return;
     if (now >= speed.stream_end_ms) {
@@ -917,7 +1035,7 @@ static int run_speed_server(struct wolfIP *s)
         speed_udp_recv(s, now);
         speed_udp_send(s, now);
         c_done = SPEED_CYCLES();
-        if (speed.active != 0U) {
+        if (speed.started != 0U && speed.active != 0U) {
             speed.cyc_busy += c_done - c_poll;
             speed.cyc_total += c_done - c_prev;
             speed.polls++;
