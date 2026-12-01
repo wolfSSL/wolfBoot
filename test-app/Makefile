@@ -684,6 +684,9 @@ endif
 
 ifeq ($(TARGET),stm32h7)
   LSCRIPT_TEMPLATE=ARM-stm32h7.ld
+  ifeq ($(WOLFCRYPT_SUPPORT),1)
+    CFLAGS+=-DAPP_HAS_SYSTICK
+  endif
 endif
 
 ifeq ($(TARGET),stm32c0)

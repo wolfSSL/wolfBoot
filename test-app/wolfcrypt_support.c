@@ -194,6 +194,69 @@
     }
 #elif defined(TARGET_ti_am64x_r5)
     extern uint64_t ClockP_getTimeUsec(void);
+#elif defined(TARGET_stm32h7)
+    /* 1ms SysTick. The core clock is read back from the PLL1 registers
+     * rather than assumed. */
+    #define H7_SYST_CSR     (*(volatile uint32_t *)(0xE000E010))
+    #define H7_SYST_RVR     (*(volatile uint32_t *)(0xE000E014))
+    #define H7_SYST_CVR     (*(volatile uint32_t *)(0xE000E018))
+    #define H7_RCC_CR       (*(volatile uint32_t *)(0x58024400))
+    #define H7_RCC_CFGR     (*(volatile uint32_t *)(0x58024410))
+    #define H7_RCC_D1CFGR   (*(volatile uint32_t *)(0x58024418))
+    #define H7_RCC_PLLCKSELR (*(volatile uint32_t *)(0x58024428))
+    #define H7_RCC_PLL1DIVR (*(volatile uint32_t *)(0x58024430))
+    #ifndef STM32H7_HSE_HZ
+    #define STM32H7_HSE_HZ  8000000ULL
+    #endif
+    #define STM32H7_HSI_HZ  64000000ULL
+    #define STM32H7_CSI_HZ  4000000ULL
+
+    static volatile uint32_t h7_time_ms = 0;
+    static uint32_t h7_start_ms = 0;
+    static int h7_tick_on = 0;
+
+    void isr_systick(void)
+    {
+        h7_time_ms++;
+    }
+
+    static uint64_t h7_get_hz(void)
+    {
+        uint64_t hz = STM32H7_HSI_HZ >> ((H7_RCC_CR >> 3) & 0x3);
+        uint64_t src;
+        uint32_t divm, d1cpre;
+
+        if (((H7_RCC_CFGR >> 3) & 0x7) == 0x3) {
+            switch (H7_RCC_PLLCKSELR & 0x3) {
+                case 1:  src = STM32H7_CSI_HZ; break;
+                case 2:  src = STM32H7_HSE_HZ; break;
+                default: src = hz; break;
+            }
+            divm = (H7_RCC_PLLCKSELR >> 4) & 0x3F;
+            if (divm != 0) {
+                hz = (src / divm) *
+                    ((H7_RCC_PLL1DIVR & 0x1FF) + 1) /
+                    (((H7_RCC_PLL1DIVR >> 9) & 0x7F) + 1);
+            }
+        }
+        d1cpre = (H7_RCC_D1CFGR >> 8) & 0xF;
+        if (d1cpre >= 12)
+            hz >>= (d1cpre - 6);
+        else if (d1cpre >= 8)
+            hz >>= (d1cpre - 7);
+        return hz;
+    }
+
+    static uint32_t h7_get_ms(void)
+    {
+        if (!h7_tick_on) {
+            H7_SYST_RVR = (uint32_t)(h7_get_hz() / 1000) - 1;
+            H7_SYST_CVR = 0;
+            H7_SYST_CSR = 0x7; /* processor clock, interrupt, enable */
+            h7_tick_on = 1;
+        }
+        return h7_time_ms;
+    }
 #else
     /* Simple tick counter fallback */
     static volatile unsigned int tick_counter = 0;
@@ -252,6 +315,10 @@ unsigned long my_time(unsigned long* timer)
     unsigned long t = (unsigned long)(ClockP_getTimeUsec() / 1000000);
     if (timer) *timer = t;
     return t;
+#elif defined(TARGET_stm32h7)
+    unsigned long t = (unsigned long)(h7_get_ms() / 1000);
+    if (timer) *timer = t;
+    return t;
 #else
     /* Simple incrementing counter */
     tick_counter++;
@@ -307,6 +374,11 @@ double current_time(int reset)
 #elif defined(TARGET_ti_am64x_r5)
     (void)reset;
     return (double)(ClockP_getTimeUsec()) / 1000000.0;
+#elif defined(TARGET_stm32h7)
+    uint32_t ms = h7_get_ms();
+    if (reset)
+        h7_start_ms = ms;
+    return (double)(ms - h7_start_ms) / 1000.0;
 #else
     /* Simple counter-based timing */
     if (reset)

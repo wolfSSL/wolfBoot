@@ -1316,6 +1316,12 @@ jobs:
       arch: arm
       config-file: ./config/examples/stm32h7.config
 
+  stm32h755_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/stm32h755.config
+
   stm32h7_qspi_test:
     uses: ./.github/workflows/test-build.yml
     with:

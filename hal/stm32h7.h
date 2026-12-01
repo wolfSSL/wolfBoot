@@ -72,6 +72,7 @@
 #define RCC_PLLCFGR_PLL1VCOSEL     (1 << 1)
 
 #define RCC_PLLCFGR_PLL1RGE_2_4    0x1
+#define RCC_PLLCFGR_PLL1RGE_8_16   0x3
 #define RCC_PLLCFGR_PLL1RGE_SHIFT  0x2
 
 #define RCC_PLLCKSELR_DIVM1         (1 << 4)
@@ -106,6 +107,10 @@
 #define PWR_CR3              (*(volatile uint32_t *)(PWR_BASE + 0x0C))  /* RM0433 - 5.8.4 */
 #define PWR_CR3_SCUEN        (1 << 2)
 #define PWR_CR3_LDOEN        (1 << 1)
+#define PWR_CR3_SDEN         (1 << 2)   /* RM0399 name for bit 2 on parts with SMPS */
+#define PWR_CR3_BYPASS       (1 << 0)
+#define PWR_CR3_SUPPLY_MASK  (PWR_CR3_SDEN | PWR_CR3_LDOEN | PWR_CR3_BYPASS)
+#define PWR_CR3_SUPPLY_UNSET (PWR_CR3_SDEN | PWR_CR3_LDOEN)
 #define PWR_D3CR             (*(volatile uint32_t *)(PWR_BASE + 0x18))  /* RM0433 - 5.8.6 */
 #define PWR_D3CR_VOSRDY      (1 << 13)
 #define PWR_D3CR_VOS_SHIFT   (14)
