@@ -533,6 +533,10 @@ ifeq ($(ARCH),AARCH64)
   ifneq ($(NO_ARM_ASM),1)
     ARCH_FLAGS=-mstrict-align
     CFLAGS+=$(ARCH_FLAGS) -DWOLFSSL_ARMASM -DWOLFSSL_ARMASM_INLINE -DWC_HASH_DATA_ALIGNMENT=8 -DWOLFSSL_AARCH64_PRIVILEGE_MODE
+    # SQRDMLSH is ARMv8.1: keep wolfSSL's ML-DSA assembly off it on ARMv8.0
+    ifneq ($(findstring -march=armv8-a,$(CFLAGS)),)
+      CFLAGS+=-DWOLFSSL_AARCH64_NO_SQRDMLSH
+    endif
     WOLFCRYPT_OBJS += $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/cpuid.o \
                       $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/port/arm/armv8-sha512-asm_c.o \
                       $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/port/arm/armv8-sha3-asm_c.o \
