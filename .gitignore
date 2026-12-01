@@ -693,6 +693,8 @@ tools/unit-tests/unit-secure-handoff
 tools/unit-tests/unit-stm32c0-write
 tools/unit-tests/unit-stm32g4-write
 tools/unit-tests/unit-stm32h7-flash-write
+tools/unit-tests/unit-stm32h7-trailer
+tools/unit-tests/unit-stm32h7-trailer-journal
 tools/unit-tests/unit-stm32l4-write
 tools/unit-tests/unit-stm32u3-flash-write
 tools/unit-tests/unit-stm32wb-write
@@ -733,6 +735,7 @@ tools/unit-tests/rp2350_flash_write_extract.h
 tools/unit-tests/stm32c0_write_extract.h
 tools/unit-tests/stm32g4_write_extract.h
 tools/unit-tests/stm32h7_flash_write_extract.h
+tools/unit-tests/stm32h7_trailer_extract.h
 tools/unit-tests/stm32l4_write_extract.h
 tools/unit-tests/stm32u3_flash_write_extract.h
 tools/unit-tests/stm32wb_write_extract.h

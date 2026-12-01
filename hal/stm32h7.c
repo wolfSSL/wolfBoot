@@ -153,7 +153,7 @@ static int RAMFUNCTION hal_flash_write_part(uint32_t address, const uint8_t *dat
             for (ii = 0; ii < 8; ii++) {
                 stm32h7_cache[ii] = dst[ii];
             }
-            /* Check if flags page */
+#ifndef NVM_FLASH_JOURNAL
             if (STM32H7_BOOT_FLAGS_PAGE(address)) {
                 if (base_addr != STM32H7_PART_BOOT_END - STM32H7_WORD_SIZE)
                     return -1;
@@ -166,6 +166,7 @@ static int RAMFUNCTION hal_flash_write_part(uint32_t address, const uint8_t *dat
                 hal_flash_erase(STM32H7_PART_UPDATE_FLAGS_PAGE_ADDRESS,
                     STM32H7_SECTOR_SIZE);
             }
+#endif
             /* Replace bytes in cache */
             while ((off < STM32H7_WORD_SIZE) && (i < len)) {
                 vbytes[off++] = data[i++];

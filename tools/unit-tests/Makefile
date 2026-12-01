@@ -153,6 +153,7 @@ TESTS+=unit-nrf54l-flash
 TESTS+=unit-nrf54lm20-flash
 TESTS+=unit-x86-uart
 TESTS+=unit-stm32h7-flash-write
+TESTS+=unit-stm32h7-trailer unit-stm32h7-trailer-journal
 TESTS+=unit-stm32u3-flash-write
 TESTS+=unit-elf-phentsize
 TESTS+=unit-image-elf-scatter
@@ -2301,6 +2302,20 @@ stm32h7_flash_write_extract.h: ../../hal/stm32h7.c
 unit-stm32h7-flash-write: unit-stm32h7-flash-write.c stm32h7_flash_write_extract.h
 	gcc -o $@ unit-stm32h7-flash-write.c $(CFLAGS) $(LDFLAGS)
 
+# unit-stm32h7-trailer runs the real hal_flash_write() from hal/stm32h7.c on
+# the flags page, with and without NVM_FLASH_JOURNAL (issue #1007).
+stm32h7_trailer_extract.h: ../../hal/stm32h7.h ../../hal/stm32h7.c
+	sed -n '/^#define FLASH_BASE /,/^#endif \/\* HAL_STM32H7_H/p' \
+		../../hal/stm32h7.h | sed '$$d' > $@
+	sed -n '/^static uint32_t stm32h7_cache/,/^void RAMFUNCTION hal_flash_unlock/p' \
+		../../hal/stm32h7.c | sed '$$d' >> $@
+
+unit-stm32h7-trailer-journal:CFLAGS+=-DNVM_FLASH_JOURNAL \
+	-DWOLFBOOT_FLASH_WRITE_UNIT=32
+unit-stm32h7-trailer unit-stm32h7-trailer-journal: unit-stm32h7-trailer.c \
+	stm32h7_trailer_extract.h
+	gcc -o $@ unit-stm32h7-trailer.c $(CFLAGS) $(LDFLAGS)
+
 # unit-stm32u3-flash-write: post-program status must be checked and
 # misaligned addresses rejected (F-12106); flash registers are stubbed.
 stm32u3_flash_write_extract.h: ../../hal/stm32u3.c
@@ -3014,7 +3029,7 @@ GENERATED_SRC:=aurix_erased_extract.h elf_store_extract.h \
 	rp2350_flash_write_extract.h \
 	sdhci_host.c \
 	stm32c0_write_extract.h stm32g0_write_extract.h stm32g4_write_extract.h stm32l4_write_extract.h \
-	stm32h7s_write_extract.h \
+	stm32h7s_write_extract.h stm32h7_trailer_extract.h \
 	stm32l5_write_extract.h stm32u5_write_extract.h stm32wb_write_extract.h \
 	t10xx_flash_status_extract.h t10xx_qe_firmware_extract.h \
 	t2080_fman_extract.h \
