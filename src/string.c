@@ -302,13 +302,16 @@ size_t strlen(const char *s)
  #undef  RAMFUNCTION
  #define RAMFUNCTION
 #endif
-/* Word copies from unaligned sources: M-profile only. Its cores load words
- * from any Normal memory address (CCR.UNALIGN_TRP clear at reset); an
- * A-profile core with the MMU off faults on any unaligned access, and
- * AArch64 defines __ARM_FEATURE_UNALIGNED without -mstrict-align. */
-#if defined(FAST_MEMCPY) && defined(__GNUC__) && \
-    defined(__ARM_FEATURE_UNALIGNED) && defined(__ARM_ARCH_PROFILE) && \
-    (__ARM_ARCH_PROFILE == 'M')
+/* Word copies from unaligned sources, opt-in with FAST_MEMCPY_UNALIGNED and
+ * M-profile only. Its cores load words from any Normal memory address
+ * (CCR.UNALIGN_TRP clear at reset); an A-profile core with the MMU off
+ * faults on any unaligned access, and AArch64 defines
+ * __ARM_FEATURE_UNALIGNED without -mstrict-align. Unaligned loads from
+ * Device memory (peripheral registers) are not allowed either, so a port
+ * that copies from peripherals with memcpy must not set it. */
+#if defined(FAST_MEMCPY) && defined(FAST_MEMCPY_UNALIGNED) && \
+    defined(__GNUC__) && defined(__ARM_FEATURE_UNALIGNED) && \
+    defined(__ARM_ARCH_PROFILE) && (__ARM_ARCH_PROFILE == 'M')
  #define WOLFBOOT_MEMCPY_UNALIGNED
 #endif
 #ifdef WOLFBOOT_MEMCPY_UNALIGNED

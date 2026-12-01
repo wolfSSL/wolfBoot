@@ -627,11 +627,15 @@ static void speed_print(void)
 
     if (ms == 0U)
         ms = 1U;
-    wolfBoot_printf("SPEED %s %s: %u ms  rx %u B %u kbit/s  tx %u B %u kbit/s\r\n",
+    /* KiB: a long TCP test passes 4 GiB */
+    wolfBoot_printf("SPEED %s %s: %u ms  rx %u KiB %u kbit/s  "
+        "tx %u KiB %u kbit/s\r\n",
         (speed.proto == SPEED_PROTO_TCP) ? "tcp" : "udp",
         speed_mode_name(speed.mode), (unsigned)ms,
-        (unsigned)speed.rx_bytes, (unsigned)speed_kbps(speed.rx_bytes, ms),
-        (unsigned)speed.tx_bytes, (unsigned)speed_kbps(speed.tx_bytes, ms));
+        (unsigned)(speed.rx_bytes >> 10),
+        (unsigned)speed_kbps(speed.rx_bytes, ms),
+        (unsigned)(speed.tx_bytes >> 10),
+        (unsigned)speed_kbps(speed.tx_bytes, ms));
     if (speed.proto == SPEED_PROTO_UDP) {
         wolfBoot_printf("  datagrams rx %u tx %u\r\n",
             (unsigned)speed.rx_pkts, (unsigned)speed.tx_pkts);
