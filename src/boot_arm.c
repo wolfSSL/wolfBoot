@@ -213,6 +213,11 @@ asm(
         );
 #endif
 
+#if defined(TARGET_stm32h7) && defined(PWR_SUPPLY_CONFIG) && \
+    defined(WOLFBOOT_RAM_ECC_INIT)
+#error "PWR_SUPPLY_CONFIG and WOLFBOOT_RAM_ECC_INIT both replace isr_reset"
+#endif
+
 #if defined(TARGET_stm32n6)
 /* Naked Reset entry: STM32N6 Boot ROM jumps to FSBL without re-loading MSP
  * from the FSBL vector table. We'd run on Boot ROM's tiny stack (around
@@ -260,6 +265,10 @@ void isr_reset(void)
         "b isr_reset_c\n\t"
         );
 }
+void isr_reset_c(void)
+#elif defined(TARGET_stm32h7) && defined(PWR_SUPPLY_CONFIG)
+/* isr_reset in hal/stm32h7.c selects the supply, then branches here */
+void isr_reset(void);
 void isr_reset_c(void)
 #else
 void isr_reset(void)

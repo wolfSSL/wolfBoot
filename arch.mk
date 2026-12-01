@@ -763,6 +763,11 @@ ifeq ($(ARCH),ARM)
     CORTEX_M7=1
     ARCH_FLASH_OFFSET=0x08000000
     SPI_TARGET=stm32
+    # Set in CFLAGS, not the config's CFLAGS_EXTRA, so a command-line
+    # CFLAGS_EXTRA= cannot drop the supply selection.
+    ifeq ($(STM32H7_SMPS_ONLY),1)
+      CFLAGS+=-DPWR_SUPPLY_CONFIG=PWR_CR3_SDEN -DSTM32H7_SMPS_ONLY
+    endif
   endif
 
   # STM32H7S/H7R: wolfBoot runs from the 64 KB internal flash and keeps

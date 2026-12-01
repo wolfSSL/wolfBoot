@@ -395,6 +395,36 @@ static void clock_pll_off(void)
     DMB();
 }
 
+#if defined(PWR_SUPPLY_CONFIG) && defined(__WOLFBOOT)
+#define H7_STR2(x) #x
+#define H7_STR(x) H7_STR2(x)
+extern void isr_reset_c(void);
+/* Reset entry: RAM writes are not permitted until the supply is selected and
+ * ACTVOSRDY is set (RM0399 7.4.1), so registers only and no stack. The
+ * selection can be written once per power-on reset. */
+__attribute__((naked, used, noreturn))
+void isr_reset(void)
+{
+    __asm__ volatile(
+        "ldr r0, =" H7_STR(PWR_BASE + 0x0C) "\n\t"   /* PWR_CR3 */
+        "ldr r1, [r0]\n\t"
+        "and r2, r1, #" H7_STR(PWR_CR3_SUPPLY_MASK) "\n\t"
+        "cmp r2, #" H7_STR(PWR_CR3_SUPPLY_UNSET) "\n\t"
+        "bne 1f\n\t"
+        "bic r1, r1, #" H7_STR(PWR_CR3_SUPPLY_MASK) "\n\t"
+        "orr r1, r1, #" H7_STR(PWR_SUPPLY_CONFIG) "\n\t"
+        "str r1, [r0]\n\t"
+        "1:\n\t"
+        "ldr r0, =" H7_STR(PWR_BASE + 0x04) "\n\t"   /* PWR_CSR1 */
+        "2:\n\t"
+        "ldr r1, [r0]\n\t"
+        "tst r1, #" H7_STR(PWR_CSR1_ACTVOSRDY) "\n\t"
+        "beq 2b\n\t"
+        "b isr_reset_c\n\t"
+        );
+}
+#endif
+
 /* This implementation will setup HSI RC 16 MHz as PLL Source Mux, PLLCLK
  * as System Clock Source */
 static void clock_pll_on(int powersave)
@@ -403,20 +433,29 @@ static void clock_pll_on(int powersave)
     uint32_t plln, pllm, pllq, pllp, pllr, hpre, d1cpre, d1ppre;
     uint32_t d2ppre1, d2ppre2, d3ppre, flash_waitstates;
 
+#ifndef PWR_SUPPLY_CONFIG
     PWR_CR3 |= PWR_CR3_LDOEN;
+#endif
     while ((PWR_CSR1 & PWR_CSR1_ACTVOSRDY) == 0) {};
 
     PWR_D3CR |= (PWR_D3CR_VOS_SCALE_1 << PWR_D3CR_VOS_SHIFT);
     /* Delay after setting the voltage scaling */
     reg32 = PWR_D3CR;
+#ifndef STM32H7_SMPS_ONLY
     SYSCFG_PWRCR |= SYSCFG_PWRCR_ODEN;
     /* Delay after setting the voltage scaling */
     reg32 = PWR_D3CR;
+#endif
     while ((PWR_D3CR & PWR_D3CR_VOSRDY) == 0) {};
 
-    /* Select clock parameters (CPU Speed = 480MHz) */
+    /* Select clock parameters (CPU Speed = 480MHz, 400MHz if SMPS only) */
     pllm = 1;
+#ifdef STM32H7_SMPS_ONLY
+    /* VOS0 needs the LDO, which leaves VOS1 and 400MHz */
+    plln = 100;
+#else
     plln = 120;
+#endif
     pllp = 2;
     pllq = 20;
     pllr = 2;
@@ -491,12 +530,18 @@ static void clock_pll_on(int powersave)
 
     /* PLL Clock source selection + DIVM1 */
     reg32 = RCC_PLLCKSELR;
+#ifdef STM32H7_SMPS_ONLY
+    reg32 &= ~((0x3F << 4) | 0x3);
+#endif
     reg32 |= RCC_PLLCKSELR_PLLSRC_HSE;
     reg32 |= ((pllm) << 4);
     RCC_PLLCKSELR = reg32;
     DMB();
 
     reg32 = RCC_PLL1DIVR;
+#ifdef STM32H7_SMPS_ONLY
+    reg32 &= ~((0x7F << 24) | (0x7F << 16) | (0x7F << 9) | 0x1FF);
+#endif
     reg32 |= (plln -1);
     reg32 |= ((pllp - 1) << 9);
     reg32 |= ((pllq - 1) << 16);
@@ -504,7 +549,11 @@ static void clock_pll_on(int powersave)
     RCC_PLL1DIVR = reg32;
     DMB();
 
+#ifdef STM32H7_SMPS_ONLY
+    RCC_PLLCFGR |= (RCC_PLLCFGR_PLL1RGE_8_16 << RCC_PLLCFGR_PLL1RGE_SHIFT);
+#else
     RCC_PLLCFGR |= (RCC_PLLCFGR_PLL1RGE_2_4 << RCC_PLLCFGR_PLL1RGE_SHIFT);
+#endif
     RCC_PLLCFGR |= RCC_PLLCFGR_DIVP1EN;
     RCC_PLLCFGR |= RCC_PLLCFGR_DIVQ1EN;
     RCC_PLLCFGR |= RCC_PLLCFGR_DIVR1EN;

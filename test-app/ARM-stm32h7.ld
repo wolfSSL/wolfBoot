@@ -1,3 +1,5 @@
+_Min_Heap_Size = 0x00002000; /* newlib stdio, wolfCrypt test and benchmark */
+
 MEMORY
 {
     FLASH (rx) : ORIGIN = @WOLFBOOT_TEST_APP_ADDRESS@, LENGTH = @WOLFBOOT_TEST_APP_SIZE@

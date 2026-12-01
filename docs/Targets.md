@@ -1851,6 +1851,23 @@ make TARGET=stm32h7 SIGN=ECC256
 
 The STM32H7 also supports using the QSPI for external flash. To enable use `QSPI_FLASH=1` in your configuration. The pins are defined in `hal/spi/spi_drv_stm32.h`. A built-in alternate pin configuration can be used with `QSPI_ALT_CONFIGURATION`. The flash and QSPI parameters are defined in `src/qspi_flash.c` and can be overridden at build time.
 
+### STM32H7 with SMPS supply (NUCLEO-H755ZI-Q)
+
+Use `cp ./config/examples/stm32h755.config .config`. It is the `stm32h7.config` layout plus `STM32H7_SMPS_ONLY=1`, which `arch.mk` turns into two defines (so a `CFLAGS_EXTRA=` on the make command line does not drop them):
+
+- `PWR_SUPPLY_CONFIG=PWR_CR3_SDEN` selects the supply written to `PWR_CR3`. The selection can be written once per power-on reset, so it is only written while the register still holds its reset value. wolfBoot writes it and waits for `ACTVOSRDY` in an assembly reset stub that touches only the PWR registers, since RAM writes are not permitted before `ACTVOSRDY` is set (RM0399 7.4.1). CI checks the stub with `tools/scripts/check-reset-entry.py`. Without the define the HAL enables the LDO, which suits boards such as the NUCLEO-H753ZI.
+- `STM32H7_SMPS_ONLY` keeps the core at VOS1 and sets PLL1 for 400MHz from the 8MHz HSE bypass clock. VOS0 and 480MHz need the LDO.
+
+On dual-core parts the HAL runs on the Cortex-M7. The Cortex-M4 boots from `0x08100000` by default, which is the update partition in this layout. Disable it or move its boot address with the option bytes:
+
+```
+STM32_Programmer_CLI -c port=swd mode=UR -ob BCM4=0
+```
+
+The test application runs the wolfCrypt test or benchmark after the version banner when built with `WOLFCRYPT_TEST=1` or `WOLFCRYPT_BENCHMARK=1`.
+
+ML-DSA-87 (`SIGN=ML_DSA ML_DSA_LEVEL=5`) works with `IMAGE_HEADER_SIZE=12288` and `IMAGE_SIGNATURE_SIZE=4627`. The swap copies each 128KB sector in chunks of the header size, and the last chunk is cut at the sector end.
+
 ### STM32H7 Programming
 
 ST-Link Flash Tools:
