@@ -10151,6 +10151,8 @@ wolfBoot supports the Infineon AURIX TC3xx family and includes a demo applicatio
 
 Both cores build with `ARCH=AURIX`. `TARGET` selects the core: `aurix_tc3xx` for the TriCore application cores and `aurix_tc3xx_hsm` for the HSM core. Example configurations are in `config/examples/aurix-tc375-*.config`.
 
+The TC399 (KIT-A2G-TC399-5V-TRB TriBoard) has 16 MB of PFLASH (PF0-PF4 3 MB each, PF5 1 MB). `config/examples/aurix-tc399-*.config` use the TC375 flash layout unchanged: PF0 and PF1 have the same addresses and sizes on both parts, and PF2-PF5 stay free for the application. `TC3_BOARD` selects the board support from the TC3xx BSP `tc3/tc3_board.h` (default `TC375LITEKIT`).
+
 On AURIX TC3xx devices, wolfBoot can also integrate with [wolfHSM](https://www.wolfssl.com/products/wolfhsm/) to offload cryptographic operations and key management to the HSM core.
 
 Currently, wolfBoot for TC3xx is distributed as part of the wolfHSM TC3xx platform release bundle, not as a standalone package. This bundle is under NDA and is not publicly available.
