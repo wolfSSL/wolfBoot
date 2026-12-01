@@ -211,6 +211,14 @@ static int wolfboot_hash_region(uintptr_t address, uint32_t size, uint8_t *out)
         }
     }
 
+#if defined(WOLFBOOT_HASH_SHA256)
+    wc_Sha256Free(&hash);
+#elif defined(WOLFBOOT_HASH_SHA384)
+    wc_Sha384Free(&hash);
+#elif defined(WOLFBOOT_HASH_SHA3_384)
+    wc_Sha3_384_Free(&hash);
+#endif
+
     return ret;
 }
 
