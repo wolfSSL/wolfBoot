@@ -712,6 +712,11 @@ static int pci_program_bridge(uint8_t bus, uint8_t dev, uint8_t fun,
                            prefetch_start >> 16);
         pci_config_write16(bus, dev, fun, PCI_PREFETCH_LIMIT_OFF,
                            (info->mem_pf - 1) >> 16);
+        /* the upper halves keep their reset or previous-OS value otherwise */
+        pci_config_write32(bus, dev, fun, PCI_PREFETCH_BASE_UPPER32_OFF,
+                           (uint32_t)(prefetch_start >> 32));
+        pci_config_write32(bus, dev, fun, PCI_PREFETCH_LIMIT_UPPER32_OFF,
+                           (uint32_t)((info->mem_pf - 1) >> 32));
         new_cmd |= PCI_COMMAND_MEM_SPACE;
     } else {
         /* disable prefetch */
@@ -719,6 +724,8 @@ static int pci_program_bridge(uint8_t bus, uint8_t dev, uint8_t fun,
                            0xffff);
         pci_config_write16(bus, dev, fun, PCI_PREFETCH_LIMIT_OFF,
                            0x0);
+        pci_config_write32(bus, dev, fun, PCI_PREFETCH_BASE_UPPER32_OFF, 0x0);
+        pci_config_write32(bus, dev, fun, PCI_PREFETCH_LIMIT_UPPER32_OFF, 0x0);
     }
 
     /* upate mem range */
@@ -777,6 +784,8 @@ static int pci_program_bridge(uint8_t bus, uint8_t dev, uint8_t fun,
      * not keep decoding the returned address ranges. */
     pci_config_write16(bus, dev, fun, PCI_PREFETCH_BASE_OFF, 0xffff);
     pci_config_write16(bus, dev, fun, PCI_PREFETCH_LIMIT_OFF, 0x0);
+    pci_config_write32(bus, dev, fun, PCI_PREFETCH_BASE_UPPER32_OFF, 0x0);
+    pci_config_write32(bus, dev, fun, PCI_PREFETCH_LIMIT_UPPER32_OFF, 0x0);
     pci_config_write16(bus, dev, fun, PCI_MMIO_BASE_OFF, 0xffff);
     pci_config_write16(bus, dev, fun, PCI_MMIO_LIMIT_OFF, 0x0);
     pci_config_write8(bus, dev, fun, PCI_IO_BASE_OFF, 0xff);

@@ -1312,6 +1312,8 @@ START_TEST(test_program_bridge)
                                      tc->bars[i].size, tc->bars[i].type);
         }
         test_pci_commit(&t);
+        /* power-on value seen on some PCIe switch ports */
+        memset(&t.nodes[br].cfg[PCI_PREFETCH_BASE_UPPER32_OFF], 0xFF, 8);
 
         memset(&info, 0, sizeof(info));
         info.mem = 0x80000000;
@@ -1348,6 +1350,10 @@ START_TEST(test_program_bridge)
                       == tc->exp_pfbase, "%s: pfbase", tc->label);
         ck_assert_msg(pci_config_read16(0, 1, 0, PCI_PREFETCH_LIMIT_OFF)
                       == tc->exp_pflimit, "%s: pflimit", tc->label);
+        ck_assert_msg(pci_config_read32(0, 1, 0, PCI_PREFETCH_BASE_UPPER32_OFF)
+                      == 0, "%s: pfbase upper", tc->label);
+        ck_assert_msg(pci_config_read32(0, 1, 0, PCI_PREFETCH_LIMIT_UPPER32_OFF)
+                      == 0, "%s: pflimit upper", tc->label);
         ck_assert_msg(pci_config_read8(0, 1, 0, PCI_IO_BASE_OFF)
                       == tc->exp_iobase, "%s: iobase", tc->label);
         ck_assert_msg(pci_config_read8(0, 1, 0, PCI_IO_LIMIT_OFF)
