@@ -28,6 +28,5 @@
 #endif
 
 #define TC3_CFG_HAVE_BOARD
-#define TC3_BOARD_TC375LITEKIT 1
 
 #endif /* TC3_CFG_H */

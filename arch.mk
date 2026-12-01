@@ -3145,6 +3145,10 @@ ifeq ($(ARCH), AURIX)
 
     CFLAGS += -I$(TC3_DIR) -Ihal
 
+    # Board support selected from the wolfLLD-tc3xx BSP (tc3/tc3_board.h)
+    TC3_BOARD?=TC375LITEKIT
+    CFLAGS += -DTC3_BOARD_$(TC3_BOARD)=1
+
     CFLAGS += -Werror
     CFLAGS += -Wall -Wdiv-by-zero -Warray-bounds -Wformat -Wformat-security \
               -Wignored-qualifiers -Wno-implicit-function-declaration \
