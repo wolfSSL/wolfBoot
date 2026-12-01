@@ -336,6 +336,37 @@ START_TEST(test_flash_write_failure)
 }
 END_TEST
 
+/* EOT before the image size in the header has been received is refused */
+START_TEST(test_early_eot)
+{
+    xmodem_state_t st;
+    uint32_t img = 3U * 128U - IMAGE_HEADER_SIZE;
+
+    setup();
+    send_block(1, img, 0);
+    send_block(2, img, 0);
+    send_eot();
+    ck_assert_int_eq(run(&st), -1);
+    ck_assert_uint_eq(st.dst_offset, 2U * 128U);
+    ck_assert_int_eq(count_out(XACK), 2);
+    ck_assert_int_eq(count_out(XCAN), 10);
+}
+END_TEST
+
+/* EOT before any block is refused */
+START_TEST(test_eot_without_blocks)
+{
+    xmodem_state_t st;
+
+    setup();
+    send_eot();
+    ck_assert_int_eq(run(&st), -1);
+    ck_assert_int_eq(mock_writes, 0);
+    ck_assert_int_eq(count_out(XACK), 0);
+    ck_assert_int_eq(count_out(XCAN), 10);
+}
+END_TEST
+
 static Suite *xmodem_suite(void)
 {
     Suite *s = suite_create("XMODEM receiver");
@@ -349,6 +380,8 @@ static Suite *xmodem_suite(void)
     tcase_add_test(tc, test_bad_crc_duplicate);
     tcase_add_test(tc, test_out_of_sequence);
     tcase_add_test(tc, test_flash_write_failure);
+    tcase_add_test(tc, test_early_eot);
+    tcase_add_test(tc, test_eot_without_blocks);
     suite_add_tcase(s, tc);
     return s;
 }

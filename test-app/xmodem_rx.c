@@ -141,8 +141,13 @@ static int APP_RAMFUNCTION xmodem_receive_ram(xmodem_state_t *state)
             }
         }
 
-        /* Check for EOT */
+        /* Check for EOT: refused until the whole image is in flash */
         if (xpkt[0] == XEOT) {
+            if (!eot_expected) {
+                xmodem_cancel();
+                ret = -1;
+                break;
+            }
             uart_tx(XACK);
             led_red_on();  /* Indicate transfer complete */
             ret = 0;
