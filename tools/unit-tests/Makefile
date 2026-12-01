@@ -154,6 +154,7 @@ TESTS+=unit-arm-tee-psa-ipc
 TESTS+=unit-dice-token-size
 TESTS+=unit-dice-token-nosign
 TESTS+=unit-dice-measure
+TESTS+=unit-dice-measure-zero
 TESTS+=unit-va416x0-fram
 TESTS+=unit-flash-write-cc26x2
 TESTS+=unit-p1021-fcm-bytes
@@ -965,6 +966,20 @@ unit-dice-measure: ../../include/target.h \
 	$(subst unit-dice-token-size.c,unit-dice-measure.c,$(DICE_TOKEN_TEST_SRC))
 	gcc -o $@ $(subst unit-dice-token-size.c,unit-dice-measure.c,$(DICE_TOKEN_TEST_SRC)) \
 		$(CFLAGS) $(LDFLAGS) -Wl,--gc-sections
+
+# The same test with the region at address 0, built at the size optimization
+# wolfBoot uses and without coverage instrumentation, so the compiler is free
+# to drop or trap a plain null dereference in the hashing loop.
+DICE_MEASURE_ZERO_CFLAGS=-I. -I../../src -I../../include \
+	-I$(WOLFBOOT_LIB_WOLFSSL) -Os -std=gnu17 \
+	-DUNIT_TEST -DWOLFSSL_USER_SETTINGS $(DICE_TOKEN_TEST_CFLAGS) \
+	-DDICE_MEASURE_AT_ZERO
+unit-dice-measure-zero: ../../include/target.h \
+	$(subst unit-dice-token-size.c,unit-dice-measure.c,$(DICE_TOKEN_TEST_SRC))
+	gcc -o $@ $(subst unit-dice-token-size.c,unit-dice-measure.c,$(DICE_TOKEN_TEST_SRC)) \
+		$(DICE_MEASURE_ZERO_CFLAGS) \
+		$(filter-out -fprofile-arcs -ftest-coverage,$(LDFLAGS)) \
+		-Wl,--gc-sections
 
 unit-va416x0-fram: unit-va416x0-fram.c ../../hal/va416x0.c
 	gcc -o $@ unit-va416x0-fram.c $(CFLAGS) $(LDFLAGS)
