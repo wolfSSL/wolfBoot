@@ -456,6 +456,38 @@ static int self_sha384(uint8_t *hash)
 
     return 0;
 }
+
+#elif defined(WOLFBOOT_HASH_SM3)
+#include <wolfssl/wolfcrypt/sm3.h>
+static int self_sm3(uint8_t *hash)
+{
+    uintptr_t p = SELF_HASH_ADDR;
+    uint32_t sz = SELF_HASH_SZ;
+    uint32_t blksz, position = 0;
+    wc_Sm3 sm3_ctx;
+
+    wc_InitSm3(&sm3_ctx, NULL, WOLFBOOT_DEVID_HASH);
+    do {
+        blksz = WOLFBOOT_SHA_BLOCK_SIZE;
+        if (position + blksz > sz)
+            blksz = sz - position;
+    #if defined(EXT_FLASH) && defined(NO_XIP) && \
+        defined(WOLFBOOT_MEASURED_BOOT_APP_PARTITION)
+        rc = ext_flash_read(p, ext_hash_block, WOLFBOOT_SHA_BLOCK_SIZE);
+        if (rc != WOLFBOOT_SHA_BLOCK_SIZE)
+            return -1;
+        wc_Sm3Update(&sm3_ctx, ext_hash_block, blksz);
+    #else
+        wc_Sm3Update(&sm3_ctx, (uint8_t*)p, blksz);
+    #endif
+        position += blksz;
+        p += blksz;
+    } while (position < sz);
+    wc_Sm3Final(&sm3_ctx, hash);
+    wc_Sm3Free(&sm3_ctx);
+
+    return 0;
+}
 #endif /* HASH type */
 #endif /* SELF_HASH_ADDR */
 

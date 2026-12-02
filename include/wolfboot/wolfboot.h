@@ -558,6 +558,8 @@ extern "C" {
         #define WOLFBOOT_TPM_HASH_ALG TPM_ALG_SHA256
     #elif defined(WOLFBOOT_HASH_SHA384)
         #define WOLFBOOT_TPM_HASH_ALG TPM_ALG_SHA384
+    #elif defined(WOLFBOOT_HASH_SM3)
+        #define WOLFBOOT_TPM_HASH_ALG TPM_ALG_SM3_256
     #else
         #error TPM does not support hash algorithm selection
     #endif

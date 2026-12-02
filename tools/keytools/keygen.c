@@ -776,6 +776,7 @@ cleanup:
         keystore_add(AUTH_KEY_ECC521, k_buffer, 2 * ecc_key_size, priv_fname, id_mask);
 }
 
+#ifdef WOLFSSL_SM2
 static void keygen_sm2(const char *priv_fname, uint32_t id_mask)
 {
     int ret;
@@ -895,6 +896,7 @@ cleanup:
 
     keystore_add(AUTH_KEY_SM2, k_buffer, 2 * SM2_KEY_SIZE, priv_fname, id_mask);
 }
+#endif /* WOLFSSL_SM2 */
 
 
 static void keygen_ed25519(const char *privkey, uint32_t id_mask)

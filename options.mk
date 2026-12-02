@@ -1043,6 +1043,15 @@ ifeq ($(SIGN),SM2)
 endif
 
 ifneq ($(SIGN_SECONDARY),)
+  # SM2 is primary-only: there is no secondary SM2 verifier in the bootloader
+  # and the shared signature-size constant cannot mix SM2 with a western
+  # secondary. Reject the combination at configuration time.
+  ifeq ($(SIGN),SM2)
+    $(error SIGN=SM2 does not support a secondary signature (SIGN_SECONDARY); SM2 is primary-only)
+  endif
+  ifeq ($(SIGN_SECONDARY),SM2)
+    $(error SIGN_SECONDARY=SM2 is not supported; SM2 is primary-only)
+  endif
   LOWERCASE_SECONDARY=$(shell echo $(SIGN_SECONDARY) | tr '[:upper:]' '[:lower:]')
   SECONDARY_KEYGEN_OPTIONS=--$(LOWERCASE_SECONDARY)
   SECONDARY_SIGN_OPTIONS=--$(LOWERCASE_SECONDARY)

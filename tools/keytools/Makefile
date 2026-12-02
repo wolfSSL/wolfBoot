@@ -13,6 +13,11 @@ WOLFBOOT_LIB_WOLFSM?=../../lib/wolfsm
 WOLFBOOT_LIB_WOLFSSL:=$(abspath $(WOLFBOOT_LIB_WOLFSSL))
 WOLFBOOT_LIB_WOLFSM:=$(abspath $(WOLFBOOT_LIB_WOLFSM))
 
+# SM support (SM2/SM3/SM4) is enabled only when the wolfsm submodule is
+# populated: a fresh clone leaves lib/wolfsm empty, so western-only users
+# never compile SM code. Detect via one file that must exist in the tree.
+WOLFSM_PRESENT:=$(wildcard $(WOLFBOOT_LIB_WOLFSM)/sm2.c)
+
 # Link against an already configured and installed wolfSSL instead of
 # compiling the wolfCrypt sources from $(WOLFBOOT_LIB_WOLFSSL):
 #
@@ -154,14 +159,19 @@ OBJS_REAL+=\
 	$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/wc_xmss_impl.o
 OBJS_REAL+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/wc_mldsa.o
 
-# SM2/SM3 (wolfsm). sp_sm2_c32.o matches the keytools SP math build, which
-# runs 32-bit SP words on 64-bit hosts (SP_WORD_SIZE 32, like sp_c32.o);
-# WOLFSSL_SP_SM2 is set in user_settings.h.
+# SM2/SM3/SM4 (wolfsm), only when the submodule is populated. sp_sm2_c32.o
+# matches the keytools SP math build, which runs 32-bit SP words on 64-bit
+# hosts (SP_WORD_SIZE 32, like sp_c32.o); WOLFSSL_SP_SM2 is set in
+# user_settings.h. WOLFBOOT_HAVE_WOLFSM gates the SM code in sign.c,
+# keygen.c and user_settings.h.
+ifneq ($(WOLFSM_PRESENT),)
+CFLAGS += -DWOLFBOOT_HAVE_WOLFSM
 OBJS_REAL+=\
 	$(WOLFBOOT_LIB_WOLFSM)/sm2.o \
 	$(WOLFBOOT_LIB_WOLFSM)/sm3.o \
 	$(WOLFBOOT_LIB_WOLFSM)/sm4.o \
 	$(WOLFBOOT_LIB_WOLFSM)/sp_sm2_c32.o
+endif
 endif
 
 OBJS_VIRT=$(addprefix $(OBJDIR), $(notdir $(OBJS_REAL)))
