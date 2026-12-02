@@ -171,6 +171,8 @@ OBJS_REAL+=\
 	$(WOLFBOOT_LIB_WOLFSM)/sm3.o \
 	$(WOLFBOOT_LIB_WOLFSM)/sm4.o \
 	$(WOLFBOOT_LIB_WOLFSM)/sp_sm2_c32.o
+WOLFSM_SHIM_HEADERS=$(WOLFSM_SHIM_DIR)/sm2.h $(WOLFSM_SHIM_DIR)/sm3.h \
+	$(WOLFSM_SHIM_DIR)/sm4.h
 endif
 endif
 
@@ -192,10 +194,15 @@ $(WOLFSM_SHIM_DIR)/%.h:
 
 all: sign keygen
 
+# Every object needs the symlinks before its first compile, not only sm*.o:
+# with WOLFSSL_SM2/SM3/SM4 defined, wolfSSL's own sources (hash.c, ecc.c,
+# asn.c, ...) and sign.c/keygen.c include <wolfssl/wolfcrypt/smX.h> too, and
+# without the shim they pick up the in-tree stubs that #error. Order-only, so
+# the symlinks' timestamps never force a rebuild.
 # Must stay after 'all': the first target in the file is the default goal.
-$(OBJDIR)/sm2.o: $(WOLFSM_SHIM_DIR)/sm2.h $(WOLFSM_SHIM_DIR)/sm3.h
-$(OBJDIR)/sm3.o: $(WOLFSM_SHIM_DIR)/sm3.h
-$(OBJDIR)/sm4.o: $(WOLFSM_SHIM_DIR)/sm4.h
+ifneq ($(WOLFSM_SHIM_HEADERS),)
+$(OBJS_VIRT) sign.o keygen.o: | $(WOLFSM_SHIM_HEADERS)
+endif
 
 debug: CFLAGS+=$(DEBUG_FLAGS)
 debug: all
