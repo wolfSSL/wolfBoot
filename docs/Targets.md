@@ -465,7 +465,7 @@ For more information, see [/docs/STM32-TZ.md](/docs/STM32-TZ.md).
 #### Example Description
 
 The implementation shows how to use STM32U5xx in DUAL_BANK mode, with TrustZone disabled.
-The DUAL_BANK option is only available on this target when TrustZone is disabled (TZEN = 0).
+For DUAL_BANK with TrustZone enabled see [Scenario 4](#scenario-4-trustzone-enabled-dual-bank-mode).
 
 The flash memory is segmented into two different banks:
 
@@ -485,6 +485,46 @@ Program each partition using:
     - `STM32_Programmer_CLI -c port=swd -d ./test-app/image_v1_signed.bin 0x08010000`
 
 RED LD9 will be on indicating successful boot ()
+
+### Scenario 4: TrustZone Enabled (DUAL BANK mode)
+
+`DUALBANK_SWAP=1` can be combined with `TZEN=1`. Both banks have the same layout: a secure area (wolfBoot, keyvault and non-secure callable area) from the start of the bank up to the offset of the BOOT partition, and a non-secure application partition above it. wolfBoot copies the secure area of bank 1 to bank 2 on the first boot. The update is stored in the bank that is not mapped at `0x08000000`, at the same offset as the BOOT partition. When it holds a valid image with a higher version, wolfBoot toggles the `SWAP_BANK` option bit and reboots; an image that fails verification is erased and the current one keeps booting.
+
+The secure watermark of both banks must cover the secure area and nothing else, so that the two banks are interchangeable. A secure access to a non-secure flash page reads as zero on this family, so wolfBoot maps the UPDATE partition, like the BOOT partition, as a non-secure SAU region. The application can program an update there through the non-secure flash interface.
+
+The example configuration [/config/examples/stm32u5a5-tz-dualbank.config](/config/examples/stm32u5a5-tz-dualbank.config) is for 4 MB devices (`STM32U5_FLASH_SIZE_MB=4`) and has been tested on the NUCLEO-U5A5ZJ-Q:
+
+| Area                         | Bank 1       | Bank 2       |
+|------------------------------|--------------|--------------|
+| wolfBoot (secure alias)      | `0x0C000000` | `0x0C200000` |
+| Application (BOOT / UPDATE)  | `0x08040000` | `0x08240000` |
+
+Option bytes (the secure area is 256 KB, pages 0 to 31 of each bank):
+
+```
+TZEN = 1
+SECWM1_PSTRT=0x0  SECWM1_PEND=0x1F
+SECWM2_PSTRT=0x0  SECWM2_PEND=0x1F
+SWAP_BANK = 0                     On the first boot
+```
+
+```
+cp config/examples/stm32u5a5-tz-dualbank.config .config
+make
+STM32_Programmer_CLI -c port=swd mode=UR -ob TZEN=1
+STM32_Programmer_CLI -c port=swd mode=UR -ob SECWM1_PSTRT=0x0 SECWM1_PEND=0x1F SECWM2_PSTRT=0x0 SECWM2_PEND=0x1F
+STM32_Programmer_CLI -c port=swd mode=UR -d ./wolfboot.bin 0x0C000000
+STM32_Programmer_CLI -c port=swd mode=UR -d ./test-app/image_v1_signed.bin 0x08040000
+```
+
+To update, sign a new version and program it to the UPDATE partition:
+
+```
+IMAGE_HEADER_SIZE=1024 ./tools/keytools/sign --ecc256 --sha256 test-app/image.bin wolfboot_signing_private_key.der 2
+STM32_Programmer_CLI -c port=swd mode=UR -d ./test-app/image_v2_signed.bin 0x08240000
+```
+
+On a 2 MB device (STM32U575/U585) bank 2 starts at `0x08100000` and each bank has `0xC0000` left after the secure area: set `STM32U5_FLASH_SIZE_MB=2` and `WOLFBOOT_PARTITION_SIZE=0xC0000` and place the UPDATE partition at `0x08140000`. The build stops with an error if the BOOT and UPDATE partitions are not at the same offset in their banks or do not fit in them. `WOLFCRYPT_TZ` is not supported with this layout.
 
 ### Debugging
 
@@ -515,6 +555,21 @@ ST-LINK_gdbserver -d -cp C:\ST\STM32CubeIDE_1.7.0\STM32CubeIDE\plugins\com.st.st
 wolfBoot has a .gdbinit to configure
 ```
 add-symbol-file test-app/image.elf
+```
+
+
+### 4 MB devices (STM32U59x/U5Ax/U5Fx/U5Gx)
+
+The HAL defaults to the 2 MB flash geometry of the STM32U575/U585 (bank 2 at `0x08100000`). For a 4 MB device set `STM32U5_FLASH_SIZE_MB=4`, which moves bank 2 to `0x08200000`, the end of flash to `0x083FFFFF` and doubles the number of secure block-based registers handled per bank. These devices are always dual-bank.
+
+The example configuration [/config/examples/stm32u5a5-nonsecure-dualbank.config](/config/examples/stm32u5a5-nonsecure-dualbank.config) uses `DUALBANK_SWAP=1` with TrustZone disabled: the bootloader at `0x08000000`, the application at `0x08010000` and the update at the same offset in bank 2, `0x08210000`. It has been tested on the NUCLEO-U5A5ZJ-Q.
+
+```
+cp config/examples/stm32u5a5-nonsecure-dualbank.config .config
+make
+STM32_Programmer_CLI -c port=swd -d ./factory.bin 0x08000000
+IMAGE_HEADER_SIZE=1024 ./tools/keytools/sign --ecc256 --sha256 test-app/image.bin wolfboot_signing_private_key.der 2
+STM32_Programmer_CLI -c port=swd -d ./test-app/image_v2_signed.bin 0x08210000
 ```
 
 

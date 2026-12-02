@@ -562,6 +562,8 @@ tools/unit-tests/unit-sdhci-uhs-recover
 tools/unit-tests/unit-sdhci-wait-busy
 tools/unit-tests/unit-stm32l5-write
 tools/unit-tests/unit-stm32u5-write
+tools/unit-tests/unit-stm32u5-tz-dualbank
+tools/unit-tests/unit-stm32u5-tz-dualbank-2mb
 tools/unit-tests/unit-t10xx-dts-memac
 tools/unit-tests/unit-t10xx-qe-firmware
 tools/unit-tests/unit-t2080-fman-loader
@@ -581,6 +583,8 @@ tools/unit-tests/unit-sama5d3-ext-read
 tools/unit-tests/aurix_erased_extract.h
 tools/unit-tests/nvm_cache_scrub_extract.h
 tools/unit-tests/imx95_ele_extract.h
+tools/unit-tests/stm32u5_tz_dualbank_extract.h
+tools/unit-tests/stm32u5_tz_dualbank_layout.h
 tools/unit-tests/imx95_disk_extract.h
 tools/unit-tests/nxp_ls1028a_host.c
 tools/unit-tests/nxp_p1021_host.c
