@@ -1361,7 +1361,10 @@ ifeq ($(EXT_FLASH),1)
   endif
   ifeq ($(UART_FLASH),1)
     CFLAGS+=-D"UART_FLASH=1"
-    OBJS+=src/uart_flash.o
+    # Override to replace the default UART-flash protocol with a project
+    # implementation
+    UART_FLASH_PROTOCOL_SRC?=src/uart_flash.c
+    OBJS+=$(patsubst %.c,%.o,$(UART_FLASH_PROTOCOL_SRC))
     ifneq ($(WOLFHAL),1)
       WOLFCRYPT_OBJS+=hal/uart/uart_drv_$(UART_TARGET).o
     endif
