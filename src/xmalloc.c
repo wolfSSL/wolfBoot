@@ -66,6 +66,9 @@ struct xmalloc_slot {
 #elif defined WOLFBOOT_HASH_SHA3_384
 #   include <wolfssl/wolfcrypt/sha3.h>
 #   define HASH_BLOCK_SIZE WC_SHA3_384_BLOCK_SIZE
+#elif defined WOLFBOOT_HASH_SM3
+#   include <wolfssl/wolfcrypt/sm3.h>
+#   define HASH_BLOCK_SIZE WC_SM3_BLOCK_SIZE
 #else
 #   error "No hash mechanism selected."
 #endif
@@ -360,6 +363,96 @@ static struct xmalloc_slot xmalloc_pool[] = {
 
 
 
+
+#elif defined(WOLFBOOT_SIGN_SM2)
+
+/* SM2 (wolfsm). Only the SP implementation has a bounded allocation
+ * pattern: the generic (FAST_MATH / SP_MATH_ALL) verifier allocates ECC
+ * points on the heap. */
+#ifndef WOLFSSL_SP_SM2
+    #error "WOLFBOOT_SMALL_STACK with SIGN=SM2 requires SPMATH=1"
+#endif
+
+/* Allocation sequence of one verification:
+ *  1. wc_ecc_sm2_create_digest(): wc_HashAlg + two (ordinate + 1) buffers,
+ *     all released before step 2.
+ *  2. sp_ecc_verify_sm2_256(): digits (20 * N) and two points, held while
+ *     - sp_256_ecc_mulmod_base_sm2: point table + scratch digits, then
+ *     - sp_256_ecc_mulmod_sm2: point table + scratch digits (+ one point
+ *       for the cache-resistant ladder on the 32-bit asm and RISC-V code).
+ * Step 1 reuses the step 2 slots. N is the number of sp_digit words of a
+ * 256-bit value in the selected SP implementation.
+ * The pattern and sizes were measured per SP implementation with a harness
+ * linking this allocator (QEMU mps2-an386/an385 for the Cortex-M4 and
+ * Thumb asm, host for C32/C64/ARM64). */
+#include <wolfssl/wolfcrypt/hash.h>
+
+#define MP_SCHEME "SP SM2"
+#if defined(WOLFSSL_SP_ARM_CORTEX_M_ASM) || \
+    defined(WOLFSSL_SP_ARM_THUMB_ASM) || defined(WOLFSSL_SP_ARM32_ASM)
+    #define SM2_SP_WORDS 8
+    #define SM2_SP_TABLE_POINTS (16 + 1)
+    #define SM2_SP_EXTRA_POINT
+#elif defined(WOLFSSL_SP_RISCV64_ASM)
+    #define SM2_SP_WORDS 4
+    #define SM2_SP_TABLE_POINTS (16 + 1)
+    #define SM2_SP_EXTRA_POINT
+#elif defined(WOLFSSL_SP_ARM64_ASM) || defined(WOLFSSL_SP_X86_64_ASM)
+    #define SM2_SP_WORDS 4
+    #define SM2_SP_TABLE_POINTS (33 + 2)
+#elif SP_WORD_SIZE == 64
+    /* sp_sm2_c64.c */
+    #define SM2_SP_WORDS 5
+    #define SM2_SP_TABLE_POINTS 3
+    #define SM2_SP_SMALL_TMP
+#else
+    /* sp_sm2_c32.c */
+    #define SM2_SP_WORDS 9
+    #define SM2_SP_TABLE_POINTS 3
+    #define SM2_SP_SMALL_TMP
+#endif
+/* sp_point_256: x, y, z (2 * N words each) and the infinity flag. */
+#define SM2_POINT_SIZE (MP_DIGIT_SIZE * (6 * SM2_SP_WORDS + 1))
+#define SM2_VERIFY_DIGITS_SIZE (MP_DIGIT_SIZE * 20 * SM2_SP_WORDS)
+#define SM2_MULMOD_TMP_SIZE (MP_DIGIT_SIZE * 2 * SM2_SP_WORDS * 6)
+#define SM2_SMALL_TMP_SIZE (MP_DIGIT_SIZE * (4 * SM2_SP_WORDS + 3))
+
+#if defined(WOLFSSL_SP_ARM_CORTEX_M_ASM) || \
+    defined(WOLFSSL_SP_ARM_THUMB_ASM) || defined(WOLFSSL_SP_ARM32_ASM)
+    #if SP_WORD_SIZE != 32
+        #error "SM2 xmalloc pool: unexpected SP word size"
+    #endif
+#endif
+
+static uint8_t sm2_verify_digits[SM2_VERIFY_DIGITS_SIZE];
+static uint8_t sm2_verify_points[SM2_POINT_SIZE * 2];
+static uint8_t sm2_table_points[SM2_POINT_SIZE * SM2_SP_TABLE_POINTS];
+static uint8_t sm2_mulmod_tmp[SM2_MULMOD_TMP_SIZE];
+#if defined(SM2_SP_EXTRA_POINT) && !defined(WC_NO_CACHE_RESISTANT)
+static uint8_t sm2_extra_point[SM2_POINT_SIZE];
+#endif
+#ifdef SM2_SP_SMALL_TMP
+static uint8_t sm2_small_tmp[SM2_SMALL_TMP_SIZE];
+#endif
+
+/* wc_ecc_sm2_create_digest() needs a wc_HashAlg and two 33-byte buffers at
+ * the same time; make sure the slots above can hold them. */
+typedef char sm2_hash_slot_check[
+    (SM2_VERIFY_DIGITS_SIZE >= sizeof(wc_HashAlg)) ? 1 : -1];
+
+static struct xmalloc_slot xmalloc_pool[] = {
+    { sm2_verify_digits, sizeof(sm2_verify_digits), 0 },
+    { sm2_verify_points, sizeof(sm2_verify_points), 0 },
+    { sm2_table_points, sizeof(sm2_table_points), 0 },
+    { sm2_mulmod_tmp, sizeof(sm2_mulmod_tmp), 0 },
+#if defined(SM2_SP_EXTRA_POINT) && !defined(WC_NO_CACHE_RESISTANT)
+    { sm2_extra_point, sizeof(sm2_extra_point), 0 },
+#endif
+#ifdef SM2_SP_SMALL_TMP
+    { sm2_small_tmp, sizeof(sm2_small_tmp), 0 },
+#endif
+    { NULL, 0, 0}
+};
 
 #elif defined(WOLFBOOT_SIGN_RSA2048) || defined(WOLFBOOT_SIGN_RSA4096) || \
       defined(WOLFBOOT_SIGN_RSA3072) || \

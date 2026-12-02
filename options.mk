@@ -1025,6 +1025,11 @@ ifeq ($(SIGN),SM2)
   WOLFCRYPT_OBJS+=$(SM2_SP_OBJS)
   CFLAGS+=-D"WOLFBOOT_SIGN_SM2"
   ifeq ($(WOLFBOOT_SMALL_STACK),1)
+    # The xmalloc pools cover the SP SM2 verifier only; the generic
+    # (FAST_MATH / SP_MATH_ALL) path allocates ECC points on the heap.
+    ifneq ($(SPMATH),1)
+      $(error WOLFBOOT_SMALL_STACK with SIGN=SM2 requires SPMATH=1)
+    endif
        STACK_USAGE=4096
   else
     ifeq ($(WOLFTPM),1)
