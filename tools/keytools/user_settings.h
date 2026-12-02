@@ -83,6 +83,11 @@
 #define WOLFSSL_SM3
 #define WOLFSSL_SP_SM2
 
+/* SM4 (wolfsm): image-encryption cipher, CTR mode. Pure block cipher - no
+ * SP math dependency. */
+#define WOLFSSL_SM4
+#define WOLFSSL_SM4_CTR
+
 /* Enable experimental PQ algos */
 #define WOLFSSL_EXPERIMENTAL_SETTINGS
 

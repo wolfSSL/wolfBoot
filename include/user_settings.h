@@ -273,6 +273,13 @@ extern int tolower(int c);
 #   define WOLFBOOT_ENABLE_HASH_SM3
 #endif
 
+/* SM4: image-encryption cipher (ENCRYPT_WITH_SM4). A pure block cipher in
+ * CTR mode - no SP math dependency, unlike SM2. */
+#if defined(ENCRYPT_WITH_SM4)
+#   define WOLFSSL_SM4
+#   define WOLFSSL_SM4_CTR
+#endif
+
 /* ED25519 and SHA512 */
 #ifdef WOLFBOOT_ENABLE_PK_ED25519
 #   define HAVE_ED25519

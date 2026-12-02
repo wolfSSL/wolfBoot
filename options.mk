@@ -1317,9 +1317,15 @@ ifeq ($(ENCRYPT),1)
         CFLAGS+=-DENCRYPT_WITH_AES256 -DWOLFSSL_AES_256
         WOLFCRYPT_OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/aes.o
       else
-        ENCRYPT_WITH_CHACHA=1
-        WOLFCRYPT_OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/chacha.o
-        CFLAGS+=-DENCRYPT_WITH_CHACHA -DHAVE_CHACHA
+        ifeq ($(ENCRYPT_WITH_SM4),1)
+          CFLAGS+=-DENCRYPT_WITH_SM4
+          WOLFSM_SHIM_NEEDED=1
+          WOLFCRYPT_OBJS+=$(WOLFBOOT_LIB_WOLFSM)/sm4.o
+        else
+          ENCRYPT_WITH_CHACHA=1
+          WOLFCRYPT_OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/chacha.o
+          CFLAGS+=-DENCRYPT_WITH_CHACHA -DHAVE_CHACHA
+        endif
       endif
     endif
   endif

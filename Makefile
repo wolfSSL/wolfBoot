@@ -623,11 +623,13 @@ ASFLAGS:=$(CFLAGS)
 
 all: $(SECONDARY_PRIVATE_KEY) $(MAIN_TARGET)
 
-# SM objects include <wolfssl/wolfcrypt/smX.h>; build the symlinks first.
-# Order-only: the generic %.o rule compiles with $^, so the headers must not
-# become regular prerequisites. Must stay after 'all' (default goal).
+# Every object (including the wolfBoot sources that include smX.h via
+# encrypt.h/wolfboot.h) needs the symlinks before the first compile. An
+# EXPLICIT order-only rule on $(OBJS) merges with the %.o: %.c recipe; a
+# pattern-rule prereq loses to make's built-in %.o: %.c rule.
+# Must stay after 'all' (default goal).
 ifeq ($(WOLFSM_SHIM_NEEDED),1)
-$(SM_OBJS): | $(WOLFSM_SHIM_HEADERS)
+$(OBJS): | $(WOLFSM_SHIM_HEADERS)
 endif
 
 stage1: stage1/loader_stage1.bin

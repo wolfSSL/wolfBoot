@@ -160,6 +160,7 @@ OBJS_REAL+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/wc_mldsa.o
 OBJS_REAL+=\
 	$(WOLFBOOT_LIB_WOLFSM)/sm2.o \
 	$(WOLFBOOT_LIB_WOLFSM)/sm3.o \
+	$(WOLFBOOT_LIB_WOLFSM)/sm4.o \
 	$(WOLFBOOT_LIB_WOLFSM)/sp_sm2_c32.o
 endif
 
@@ -184,6 +185,7 @@ all: sign keygen
 # Must stay after 'all': the first target in the file is the default goal.
 $(OBJDIR)/sm2.o: $(WOLFSM_SHIM_DIR)/sm2.h $(WOLFSM_SHIM_DIR)/sm3.h
 $(OBJDIR)/sm3.o: $(WOLFSM_SHIM_DIR)/sm3.h
+$(OBJDIR)/sm4.o: $(WOLFSM_SHIM_DIR)/sm4.h
 
 debug: CFLAGS+=$(DEBUG_FLAGS)
 debug: all

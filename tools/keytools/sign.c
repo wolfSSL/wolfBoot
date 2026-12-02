@@ -90,6 +90,7 @@ static inline int fp_truncate(FILE *f, size_t len)
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/asn.h>
 #include <wolfssl/wolfcrypt/aes.h>
+#include <wolfssl/wolfcrypt/sm4.h>
 
 #ifdef HAVE_CHACHA
 #include <wolfssl/wolfcrypt/chacha.h>
@@ -239,6 +240,7 @@ static inline int fp_truncate(FILE *f, size_t len)
 #define ENC_CHACHA 1
 #define ENC_AES128 2
 #define ENC_AES256 3
+#define ENC_SM4 4
 
 /* Use algorithm-specific constants from wolfboot.h */
 #define ENC_MAX_BLOCK_SZ ENCRYPT_BLOCK_SIZE_CHACHA  /* 64 - largest block size */
@@ -2826,6 +2828,11 @@ static int make_header_ex(int is_diff, uint8_t *pubkey, uint32_t pubkey_sz,
                 keySz = ENCRYPT_KEY_SIZE_AES256;
                 encBlockSz = ENCRYPT_BLOCK_SIZE_AES;
                 break;
+            case ENC_SM4:
+                ivSz = ENCRYPT_NONCE_SIZE_SM4;
+                keySz = ENCRYPT_KEY_SIZE_SM4;
+                encBlockSz = ENCRYPT_BLOCK_SIZE_SM4;
+                break;
             default:
                 printf("No valid encryption mode selected\n");
                 goto failure;
@@ -2899,6 +2906,24 @@ static int make_header_ex(int is_diff, uint8_t *pubkey, uint32_t pubkey_sz,
                     buf[fread_retval++] = 0xFF;
                 }
                 wc_AesCtrEncrypt(&aes_e, enc_buf, buf, fread_retval);
+                fwrite(enc_buf, 1, fread_retval, fef);
+            }
+        } else if (CMD.encrypt == ENC_SM4) {
+            wc_Sm4 sm4_e;
+            wc_Sm4Init(&sm4_e, NULL, 0);
+            wc_Sm4SetKey(&sm4_e, key, keySz);
+            wc_Sm4SetIV(&sm4_e, iv);
+            for (pos = 0; pos < fsize; pos += encBlockSz) {
+                int fread_retval;
+                fread_retval = (int)fread(buf, 1, encBlockSz, f);
+                if ((fread_retval == 0) && feof(f)) {
+                    break;
+                }
+                /* Pad with FF if input is too short */
+                while((fread_retval % encBlockSz) != 0) {
+                    buf[fread_retval++] = 0xFF;
+                }
+                wc_Sm4CtrEncrypt(&sm4_e, enc_buf, buf, fread_retval);
                 fwrite(enc_buf, 1, fread_retval, fef);
             }
         }
@@ -3999,6 +4024,9 @@ int main(int argc, char** argv)
         }
         else if (strcmp(argv[i], "--chacha") == 0) {
             CMD.encrypt = ENC_CHACHA;
+        }
+        else if (strcmp(argv[i], "--sm4") == 0) {
+            CMD.encrypt = ENC_SM4;
         }
         else if (strcmp(argv[i], "--delta") == 0) {
             if (argc <= (i + 1)) {
