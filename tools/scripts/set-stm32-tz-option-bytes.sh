@@ -65,8 +65,14 @@ elif [ "$TARGET" = stm32u5 ]; then
     add_ob SECBOOTADD0  0xC0000
     add_ob SECWM1_PSTRT 0x0
     add_ob SECWM1_PEND  $last_wolfboot_sector_hex
-    add_ob SECWM2_PSTRT 0x7f
-    add_ob SECWM2_PEND  0x0
+    if [ "$DUALBANK_SWAP" = 1 ]; then
+        # The bank 2 copy of wolfBoot is secure too, so it can boot swapped
+        add_ob SECWM2_PSTRT 0x0
+        add_ob SECWM2_PEND  $last_wolfboot_sector_hex
+    else
+        add_ob SECWM2_PSTRT 0x7f
+        add_ob SECWM2_PEND  0x0
+    fi
 elif [ "$TARGET" = stm32l5 ]; then
     add_ob DBANK        0x1
     add_ob nSWBOOT0     0x0

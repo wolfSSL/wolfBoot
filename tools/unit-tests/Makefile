@@ -228,6 +228,7 @@ TESTS+=unit-stm32l4-write
 TESTS+=unit-stm32wb-write
 TESTS+=unit-stm32l5-write
 TESTS+=unit-stm32u5-write
+TESTS+=unit-stm32u5-tz-dualbank unit-stm32u5-tz-dualbank-2mb
 TESTS+=unit-stm32c0-write
 TESTS+=unit-stm32h7s-write
 TESTS+=unit-nvm-cache-scrub
@@ -2762,6 +2763,38 @@ stm32u5_write_extract.h: ../../hal/stm32u5.c
 unit-stm32u5-write: unit-stm32u5-write.c stm32u5_write_extract.h
 	gcc -o $@ unit-stm32u5-write.c $(CFLAGS) $(LDFLAGS)
 
+# unit-stm32u5-tz-dualbank runs the real flash_addr_unalias(),
+# flash_addr_is_secure(), hal_flash_write() and hal_flash_erase() from
+# hal/stm32u5.c with TZ_SECURE() true and DUALBANK_SWAP: the area below
+# the BOOT offset in either bank goes through FLASH_CR at the 0x0C
+# alias, the partitions through FLASH_NS_CR at 0x08. The DUALBANK_SWAP
+# layout guards are extracted too, so each layout is checked by them.
+stm32u5_tz_dualbank_extract.h: ../../hal/stm32u5.c
+	sed -n '/^void RAMFUNCTION hal_flash_clear_errors/,/^}/p' $< > $@
+	sed -n '/^static uint32_t RAMFUNCTION flash_addr_unalias(/,/^}/p' $< >> $@
+	sed -n '/^static int RAMFUNCTION flash_addr_is_secure(/,/^}/p' $< >> $@
+	sed -n '/^#if (WOLFBOOT_PARTITION_BOOT_ADDRESS + WOLFBOOT_PARTITION_SIZE) > FLASH_BANK2_BASE/,/^#endif/p' $< >> $@
+	sed -n '/^#if (WOLFBOOT_PARTITION_UPDATE_ADDRESS - FLASH_BANK2_BASE)/,/^#endif/p' $< >> $@
+	sed -n '/^#if (WOLFBOOT_PARTITION_UPDATE_ADDRESS + WOLFBOOT_PARTITION_SIZE - 1) > FLASH_TOP/,/^#endif/p' $< >> $@
+	sed -n '/^int RAMFUNCTION hal_flash_write/,/^}/p' $< >> $@
+	sed -n '/^int RAMFUNCTION hal_flash_erase/,/^}/p' $< >> $@
+
+stm32u5_tz_dualbank_layout.h: ../../hal/stm32u5.h
+	sed -n '/^#define FLASH_BANK2_BASE/,/[^\\]$$/p' $< > $@
+	sed -n '/^#define FLASH_TOP/,/[^\\]$$/p' $< >> $@
+
+unit-stm32u5-tz-dualbank: unit-stm32u5-tz-dualbank.c stm32u5_tz_dualbank_extract.h stm32u5_tz_dualbank_layout.h
+	gcc -o $@ unit-stm32u5-tz-dualbank.c -DSTM32U5_FLASH_SIZE_MB=4 \
+		-DWOLFBOOT_PARTITION_BOOT_ADDRESS=0x08040000 \
+		-DWOLFBOOT_PARTITION_UPDATE_ADDRESS=0x08240000 \
+		-DWOLFBOOT_PARTITION_SIZE=0x100000 $(CFLAGS) $(LDFLAGS)
+
+unit-stm32u5-tz-dualbank-2mb: unit-stm32u5-tz-dualbank.c stm32u5_tz_dualbank_extract.h stm32u5_tz_dualbank_layout.h
+	gcc -o $@ unit-stm32u5-tz-dualbank.c -DSTM32U5_FLASH_SIZE_MB=2 \
+		-DWOLFBOOT_PARTITION_BOOT_ADDRESS=0x08040000 \
+		-DWOLFBOOT_PARTITION_UPDATE_ADDRESS=0x08140000 \
+		-DWOLFBOOT_PARTITION_SIZE=0xC0000 $(CFLAGS) $(LDFLAGS)
+
 # unit-nvm-cache-scrub runs the real trailer_write() and
 # partition_magic_write() from src/libwolfboot.c (under
 # NVM_FLASH_WRITEONCE the staged sector can hold the firmware
@@ -3061,6 +3094,7 @@ GENERATED_SRC:=aurix_erased_extract.h elf_store_extract.h \
 	stm32c0_write_extract.h stm32g0_write_extract.h stm32g4_write_extract.h stm32l4_write_extract.h \
 	stm32h7s_write_extract.h stm32h7_trailer_extract.h \
 	stm32l5_write_extract.h stm32u5_write_extract.h stm32wb_write_extract.h \
+	stm32u5_tz_dualbank_extract.h stm32u5_tz_dualbank_layout.h \
 	t10xx_flash_status_extract.h t10xx_qe_firmware_extract.h \
 	t2080_fman_extract.h \
 	ti_hercules_write_extract.h versal_ext_write_extract.h versal_host.c \
