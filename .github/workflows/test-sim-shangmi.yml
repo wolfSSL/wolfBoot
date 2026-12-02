@@ -1,0 +1,86 @@
+name: Simulator tests with ShangMi (SM2/SM3/SM4)
+
+on:
+  push:
+    branches: [ 'master', 'main', 'release/**' ]
+  pull_request:
+    branches: [ '*' ]
+
+jobs:
+  sim_shangmi_tests:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/wolfssl/wolfboot-ci-sim:v1.0
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Trust workspace
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Check wolfsm submodule
+        run: |
+          test -f lib/wolfsm/sm2.c
+
+      # keytools must build from a tree without build-wolfsm/ (header shim)
+      - name: Build tools from a clean tree
+        run: |
+          rm -rf build-wolfsm
+          make -C tools/keytools -j && make -C tools/bin-assemble
+
+      - name: SM2/SM3 update and rollback
+        run: |
+          cp config/examples/sim-shangmi.config .config
+          make keysclean && make clean
+          make test-sim-update-flash
+          make test-sim-rollback-flash
+
+      - name: SM2/SM3 with WOLFBOOT_SMALL_STACK
+        run: |
+          cp config/examples/sim-shangmi.config .config
+          make keysclean && make clean
+          make test-sim-update-flash WOLFBOOT_SMALL_STACK=1
+
+      - name: SM2/SM3 with generic math (FAST_MATH)
+        run: |
+          cp config/examples/sim-shangmi.config .config
+          make keysclean && make clean
+          make test-sim-update-flash SPMATH=0
+
+      - name: SM2 with SHA256, ED25519 with SM3
+        run: |
+          cp config/examples/sim-shangmi.config .config
+          make keysclean && make clean
+          make test-sim-update-flash HASH=SHA256
+          make keysclean && make clean
+          make test-sim-update-flash SIGN=ED25519 HASH=SM3
+
+      - name: SM2/SM3 on the 32-bit simulator (sp_sm2_c32), WOLFBOOT_SMALL_STACK
+        run: |
+          cp config/examples/sim32.config .config
+          make keysclean && make clean
+          make test-sim-update-flash SIGN=SM2 HASH=SM3 SPMATH=1 WOLFBOOT_SMALL_STACK=1
+
+      - name: Invalid configurations are rejected
+        run: |
+          cp config/examples/sim-shangmi.config .config
+          make clean
+          if make wolfboot.elf SIGN_SECONDARY=ECC256; then exit 1; fi
+          if make wolfboot.elf WOLFBOOT_SMALL_STACK=1 SPMATH=0; then exit 1; fi
+
+      - name: SM4-CTR encrypted update (SM2/SM3, external flash)
+        run: |
+          cp config/examples/sim-shangmi-encrypt-update.config .config
+          make keysclean && make clean
+          make test-sim-external-flash-with-enc-sm4-update
+          tools/scripts/sim-sunnyday-update.sh
+
+      - name: SM4-CTR encrypted update (ED25519)
+        run: |
+          cp config/examples/sim-shangmi-encrypt-update.config .config
+          make keysclean && make clean
+          make test-sim-external-flash-with-enc-sm4-update SIGN=ED25519 HASH=SHA256
+          tools/scripts/sim-sunnyday-update.sh

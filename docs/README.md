@@ -35,6 +35,7 @@ See also: [wolfBoot Product Overview](https://www.wolfssl.com/products/wolfboot/
 - [**SBOM.md**](./SBOM.md) - Generating CycloneDX 1.6 and SPDX 2.3 SBOMs for every configuration and build system.
 - [**secure_app_handoff.md**](./secure_app_handoff.md) - WOLFBOOT_SECURE_APP: booting a signed Secure-state runtime (e.g. wolfTrust) with measured-boot handoff.
 - [**Signing.md**](./Signing.md) - Keys, signatures, and the image signing workflow.
+- [**SM.md**](./SM.md) - ShangMi algorithms: SM2 signatures, SM3 image hash and SM4 encrypted updates (wolfSM).
 - [**STM32-TZ.md**](./STM32-TZ.md) - STM32 TrustZone (Armv8-M) setup and usage with wolfBoot.
 - [**Targets.md**](./Targets.md) - Supported targets and platform-specific configuration.
 - [**TPM.md**](./TPM.md) - TPM integration, measured boot, and attestation flows.

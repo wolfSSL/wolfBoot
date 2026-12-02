@@ -132,6 +132,10 @@ file is in this format.
   * `--rsa4096` Use rsa4096 for signing the firmware. Assume that the given KEY.DER
 file is in this format.
 
+  * `--sm2` Use SM2 (ShangMi, GB/T 32918.2) for signing the firmware. Assume
+that the given KEY.DER file is in this format. Requires the `lib/wolfsm`
+submodule, see [SM.md](SM.md).
+
   * `--lms` Use LMS/HSS for signing the firmware. Assume that the given KEY.DER
 file is in this format. Stateful scheme, see "Stateful signatures" below.
 
@@ -178,6 +182,9 @@ If none of the following is used, '--sha256' is assumed by default.
   * `--sha348` Use sha384 for digest calculation on binary images and public keys.
 
   * `--sha3` Use sha3-384 for digest calculation on binary images and public keys.
+
+  * `--sm3` Use SM3 (ShangMi, GB/T 32905) for digest calculation on binary images
+and public keys. Requires the `lib/wolfsm` submodule, see [SM.md](SM.md).
 
 #### Certificate Chain Options
 
@@ -280,6 +287,11 @@ be used for the key, 16 for the initialization of the IV.
   * `--aes256` Use AES-256 algorithm in counter mode for encrypting the image. The file
     SHAREDKEY.BIN is expected to be exactly 48 bytes in size, of which 32 will
 be used for the key, 16 for the initialization of the IV.
+
+  * `--sm4` Use SM4 (ShangMi, GB/T 32907) algorithm in counter mode for
+    encrypting the image. The file SHAREDKEY.BIN is expected to be 32 bytes in
+size, of which 16 will be used for the key, 16 for the initialization of the
+IV. Requires the `lib/wolfsm` submodule, see [SM.md](SM.md).
 
 #### Delta updates (incremental updates from a known version)
 
