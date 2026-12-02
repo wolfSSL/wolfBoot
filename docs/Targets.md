@@ -5064,6 +5064,15 @@ The QSPI flash is not memory mapped, so wolfBoot reads the ciphertext of the sel
 
 The platform supplies the image key through the `CUSTOM_ENCRYPT_KEY` hooks. `hal/versal.c` has weak defaults that fail, so an encrypted image does not boot until `wolfBoot_get_encrypt_key()` is provided, for example from eFuse, BBRAM or a PUF-wrapped store; link it with `OBJS_EXTRA=<file>.o`.
 
+Images are signed and encrypted in one step. `enc_key.der` holds the 32-byte AES key followed by the 16-byte IV, the same values `wolfBoot_get_encrypt_key()` returns on the device (see [encrypted_partitions.md](encrypted_partitions.md)):
+
+```sh
+ML_DSA_LEVEL=5 IMAGE_HEADER_SIZE=12288 ./tools/keytools/sign --ml_dsa --sha384 --aes256 \
+    --encrypt enc_key.der app.bin wolfboot_signing_private_key.der 2
+```
+
+Write the resulting `app_v2_signed_and_encrypted.bin` to the slot.
+
 With `DUALBOOT_ROLLBACK_UNCONFIRMED=1` (see [compile.md](compile.md#roll-back-an-unconfirmed-image-in-dual-boot-mode)) wolfBoot reports the slot it booted to the application in the device tree as `/chosen/wolfboot,boot-part` (0 = boot slot, 1 = update slot), so a bare-metal application can confirm its own slot with `wolfBoot_success_part()`, write an update to the other one and arm it with `wolfBoot_update_trigger_part()`. ML-DSA-87 verification needs a deep stack; the EL2 stack in `hal/versal.ld` is sized for it.
 
 ### SD Card Boot (MBR + A/B)
