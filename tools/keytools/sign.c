@@ -117,6 +117,12 @@ static inline int fp_truncate(FILE *f, size_t len)
 #ifdef WOLFSSL_SHA3
     #include <wolfssl/wolfcrypt/sha3.h>
 #endif
+#ifdef WOLFSSL_SM3
+#include <wolfssl/wolfcrypt/sm3.h>
+#endif
+#ifdef WOLFSSL_SM2
+#include <wolfssl/wolfcrypt/sm2.h>
+#endif
 #include <wolfssl/wolfcrypt/random.h>
 #include <wolfssl/wolfcrypt/error-crypt.h>
 
@@ -169,6 +175,7 @@ static inline int fp_truncate(FILE *f, size_t len)
 #define HDR_SECONDARY_PUBKEY    0x12
 #define HDR_SHA3_384            0x13
 #define HDR_SHA384              0x14
+#define HDR_SM3                 0x17
 #define HDR_SIGNATURE           0x20
 #define HDR_POLICY_SIGNATURE    0x21
 #define HDR_SECONDARY_SIGNATURE 0x22
@@ -180,6 +187,7 @@ static inline int fp_truncate(FILE *f, size_t len)
 #define HDR_SHA256_LEN    32
 #define HDR_SHA384_LEN    48
 
+#define HDR_SM3_LEN       32
 #define HDR_SHA3_384_LEN  48
 #define HDR_VERSION_LEN   4
 #define HDR_TIMESTAMP_LEN 8
@@ -206,6 +214,7 @@ static inline int fp_truncate(FILE *f, size_t len)
 #define HASH_SHA256    HDR_SHA256
 #define HASH_SHA384    HDR_SHA384
 #define HASH_SHA3      HDR_SHA3_384
+#define HASH_SM3       HDR_SM3
 
 #define SIGN_AUTO      0
 #define NO_SIGN        HDR_IMG_TYPE_AUTH_NONE
@@ -223,6 +232,7 @@ static inline int fp_truncate(FILE *f, size_t len)
 #define SIGN_LMS       HDR_IMG_TYPE_AUTH_LMS
 #define SIGN_XMSS      HDR_IMG_TYPE_AUTH_XMSS
 #define SIGN_ML_DSA    HDR_IMG_TYPE_AUTH_ML_DSA
+#define SIGN_SM2       HDR_IMG_TYPE_AUTH_SM2
 
 
 #define ENC_OFF 0
@@ -386,7 +396,8 @@ static void free_key(int sign, int secondary)
     }
     else if (sign == SIGN_ECC256 ||
              sign == SIGN_ECC384 ||
-             sign == SIGN_ECC521) {
+             sign == SIGN_ECC521 ||
+             sign == SIGN_SM2) {
         wc_ecc_free(&k->ecc);
     }
     else if (sign == SIGN_RSA2048 ||
@@ -942,7 +953,16 @@ static uint8_t *load_key(uint8_t **key_buffer, uint32_t *key_buffer_sz,
                 key_buffer, key_buffer_sz, pubkey, pubkey_sz, secondary);
             if (ret == 0)
                 break;
-            FALL_THROUGH; /* we didn't solve the key, keep trying */
+            FALL_THROUGH;
+#ifdef WOLFSSL_SM2
+        case SIGN_SM2:
+            /* SM2P256V1 is a 256-bit curve: 32-byte coords, 64-byte sig. */
+            ret = load_key_ecc(SIGN_SM2, 32, ECC_SM2P256V1, 256,
+                key_buffer, key_buffer_sz, pubkey, pubkey_sz, secondary);
+            if (ret == 0)
+                break;
+            FALL_THROUGH;
+#endif /* we didn't solve the key, keep trying */
 
         case SIGN_RSA2048:
             ret = load_key_rsa(SIGN_RSA2048, 256, KEYSTORE_PUBKEY_SIZE_RSA2048, 512,
@@ -1227,6 +1247,36 @@ static int sign_digest(int sign, int hash_algo,
             memcpy(&signature[keySz + (keySz - sSz)], s, sSz);
         }
     }
+#ifdef WOLFSSL_SM2
+    else
+    if (sign == SIGN_SM2)
+    {
+        uint8_t der[ECC_MAX_SIG_SIZE];
+        word32 derSz = (word32)sizeof(der);
+        uint8_t r[SM2_KEY_SIZE], s[SM2_KEY_SIZE];
+        word32 rSz = (word32)sizeof(r), sSz = (word32)sizeof(s);
+        uint8_t ebuf[WC_SM3_DIGEST_SIZE];
+        int keySz = SM2_KEY_SIZE;
+
+        /* e = SM3(ZA || M): ZA binds the public key, so the digest to sign
+         * is derived from the raw image digest, not signed as-is. */
+        ret = wc_ecc_sm2_create_digest(CERT_SIG_ID, CERT_SIG_ID_SZ,
+            digest, (int)digest_sz, WC_HASH_TYPE_SM3,
+            ebuf, (int)sizeof(ebuf), &k->ecc);
+        if (ret == 0)
+            ret = wc_ecc_sm2_sign_hash(ebuf, (word32)sizeof(ebuf), der, &derSz,
+                &rng, &k->ecc);
+        if (ret == 0)
+            ret = wc_ecc_sig_to_rs(der, derSz, r, &rSz, s, &sSz);
+        if (ret == 0) {
+            *signature_sz = keySz*2;
+            memset(signature, 0, *signature_sz);
+            /* export sign r/s - zero pad to key size */
+            memcpy(&signature[keySz - rSz], r, rSz);
+            memcpy(&signature[keySz + (keySz - sSz)], s, sSz);
+        }
+    }
+#endif
     else
     if (sign == SIGN_RSA2048 ||
         sign == SIGN_RSA3072 ||
@@ -1403,6 +1453,8 @@ static uint32_t header_digest_size(int hash_algo)
             return HDR_SHA256_LEN;
         case HASH_SHA384:
             return HDR_SHA384_LEN;
+        case HASH_SM3:
+            return HDR_SM3_LEN;
         case HASH_SHA3:
             return HDR_SHA3_384_LEN;
         default:
@@ -1550,6 +1602,26 @@ static int dts_hash_file(const char *file, int hash_algo, uint8_t *out,
         *out_sz = HDR_SHA3_384_LEN;
     #endif
     }
+#ifdef WOLFSSL_SM3
+    else if (hash_algo == HASH_SM3) {
+        wc_Sm3 sha;
+        ret = wc_InitSm3(&sha, NULL, INVALID_DEVID);
+        if (ret == 0) {
+            while (remain > 0) {
+                want = (remain < sizeof(rbuf)) ? remain : sizeof(rbuf);
+                rd = fread(rbuf, 1, want, f);
+                if (rd == 0) { ret = -1; break; }
+                ret = wc_Sm3Update(&sha, rbuf, (word32)rd);
+                if (ret != 0) break;
+                remain -= (uint32_t)rd;
+            }
+            if (ret == 0)
+                ret = wc_Sm3Final(&sha, out);
+            wc_Sm3Free(&sha);
+        }
+        *out_sz = HDR_SM3_LEN;
+    }
+#endif
 
     fclose(f);
     return ret;
@@ -1940,6 +2012,13 @@ static int make_header_ex(int is_diff, uint8_t *pubkey, uint32_t pubkey_sz,
                 }
                 header_append_tag(header, &header_idx, HDR_IMG_DELTA_BASE_HASH,
                         HDR_SHA3_384_LEN, base_hash);
+            } else if (CMD.hash_algo == HASH_SM3) {
+                if (base_hash_sz != HDR_SM3_LEN) {
+                    fprintf(stderr, "Invalid base hash size for SM3.\n");
+                    goto failure;
+                }
+                header_append_tag(header, &header_idx, HDR_IMG_DELTA_BASE_HASH,
+                        HDR_SM3_LEN, base_hash);
             }
         }
     }
@@ -2174,6 +2253,87 @@ static int make_header_ex(int is_diff, uint8_t *pubkey, uint32_t pubkey_sz,
         }
     #endif
     }
+#ifdef WOLFSSL_SM3
+    else if (CMD.hash_algo == HASH_SM3)
+    {
+        wc_Sm3 sha;
+        digest_sz = WC_SM3_DIGEST_SIZE;
+        /* pubkey hash calculation */
+        ret = wc_InitSm3(&sha, NULL, INVALID_DEVID);
+        if (ret == 0) {
+            printf("Hashing primary pubkey, size: %d\n", pubkey_sz);
+            ret = wc_Sm3Update(&sha, pubkey, (word32)pubkey_sz);
+            if (ret == 0)
+                wc_Sm3Final(&sha, buf);
+            wc_Sm3Free(&sha);
+            /* Add Pubkey Hash to header */
+            header_append_tag(header, &header_idx, HDR_PUBKEY, digest_sz, buf);
+            DEBUG_PRINT("Pubkey hash %d\n", digest_sz);
+            DEBUG_BUFFER(buf, digest_sz);
+            ALIGN_8(header_idx);
+        }
+        /* secondary public key in hybrid mode */
+        if (ret == 0 && CMD.hybrid && secondary_key_sz > 0) {
+            ret = wc_InitSm3(&sha, NULL, INVALID_DEVID);
+            if (ret == 0) {
+                ret = wc_Sm3Update(&sha, secondary_key,
+                    (word32)secondary_key_sz);
+                if (ret == 0) {
+                    wc_Sm3Final(&sha, second_buf);
+                    /* Add Secondary cipher to header */
+                    header_append_tag_u16(header, &header_idx,
+                        HDR_SECONDARY_CIPHER, (uint16_t)CMD.secondary_sign);
+                    ALIGN_8(header_idx);
+                    /* Add Secondary Pubkey Hash to header */
+                    header_append_tag(header, &header_idx,
+                        HDR_SECONDARY_PUBKEY, digest_sz, second_buf);
+                    DEBUG_PRINT("Secondary pubkey hash %d\n", digest_sz);
+                    DEBUG_BUFFER(second_buf, digest_sz);
+                }
+            }
+            wc_Sm3Free(&sha);
+        }
+        if (ret == 0) {
+            printf("Calculating SM3 digest...\n");
+            ALIGN_8(header_idx);
+            ret = wc_InitSm3(&sha, NULL, INVALID_DEVID);
+        }
+        if (ret == 0) {
+            ALIGN_8(header_idx);
+            /* Hash Header */
+            ret = wc_Sm3Update(&sha, header, (word32)header_idx);
+
+            /* Hash image file */
+            f = fopen(image_file, "rb");
+            if (f == NULL) {
+                printf("Open image file %s failed\n", image_file);
+                ret = -1;
+                wc_Sm3Free(&sha);
+                goto failure;
+            }
+            pos = 0;
+            while (ret == 0 && pos < image_sz) {
+                read_sz = image_sz - pos;
+                if (read_sz > 32)
+                    read_sz = 32;
+                io_sz = (int)fread(buf, 1, read_sz, f);
+                if (io_sz != (int)read_sz) {
+                    ret = -1;
+                    break;
+                }
+                ret = wc_Sm3Update(&sha, buf, (word32)read_sz);
+                pos += read_sz;
+            }
+            fclose(f);
+            f = NULL;
+            if (ret == 0) {
+                wc_Sm3Final(&sha, digest);
+                digest_sz = HDR_SM3_LEN;
+            }
+            wc_Sm3Free(&sha);
+        }
+    }
+#endif
     else if (CMD.hash_algo == HASH_SHA384)
     {
     #ifndef NO_SHA384
@@ -2906,6 +3066,8 @@ static int base_diff(const char *f_base, uint8_t *pubkey, uint32_t pubkey_sz, in
         base_hash_sz = sign_tool_find_header((uint8_t*)base + 8, HDR_SHA256, &base_hash);
     else if (CMD.hash_algo == HASH_SHA384)
         base_hash_sz = sign_tool_find_header((uint8_t*)base + 8, HDR_SHA384, &base_hash);
+    else if (CMD.hash_algo == HASH_SM3)
+        base_hash_sz = sign_tool_find_header((uint8_t*)base + 8, HDR_SM3, &base_hash);
     else if (CMD.hash_algo == HASH_SHA3)
         base_hash_sz = sign_tool_find_header((uint8_t*)base + 8, HDR_SHA3_384, &base_hash);
 
@@ -3374,6 +3536,11 @@ static void set_signature_sizes(int secondary)
             CMD.header_sz = 512;
         *sz = 132;
     }
+    else if (*sign == SIGN_SM2) {
+        if (CMD.header_sz < 256)
+            CMD.header_sz = 256;
+        *sz = 64;
+    }
     else if (*sign == SIGN_RSA2048) {
         if (CMD.header_sz < 512)
             CMD.header_sz = 512;
@@ -3640,6 +3807,13 @@ int main(int argc, char** argv)
                 sign_str = "ECC521";
             }
         }
+#ifdef WOLFSSL_SM2
+        else if (strcmp(argv[i], "--sm2") == 0) {
+            /* Primary-only: the bootloader has no secondary-SM2 verifier. */
+            CMD.sign = SIGN_SM2;
+            sign_str = "SM2";
+        }
+#endif
         else if (strcmp(argv[i], "--rsa2048enc") == 0) {
             if (CMD.sign != SIGN_AUTO) {
                 CMD.hybrid = 1;
@@ -3775,6 +3949,12 @@ int main(int argc, char** argv)
             CMD.hash_algo = HASH_SHA3;
             hash_str = "SHA3";
         }
+#ifdef WOLFSSL_SM3
+        else if (strcmp(argv[i], "--sm3") == 0) {
+            CMD.hash_algo = HASH_SM3;
+            hash_str = "SM3";
+        }
+#endif
         else if (strcmp(argv[i], "--wolfboot-update") == 0) {
             CMD.self_update = 1;
             CMD.partition_id = 0;

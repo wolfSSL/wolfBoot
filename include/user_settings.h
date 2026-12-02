@@ -248,11 +248,15 @@ extern int tolower(int c);
     || defined(WOLFBOOT_AUX_PK_ED448)
 #   define WOLFBOOT_ENABLE_PK_ED448
 #endif
+#if defined(WOLFBOOT_SIGN_SM2)
+#   define WOLFBOOT_ENABLE_PK_SM2
+#endif
 
 /* Hash inclusion: the primary image hash plus any auxiliary hashes.
  * SHA-256 is the default image hash when no other primary hash is set. */
 #if defined(WOLFBOOT_AUX_HASH_SHA256) || \
-    (!defined(WOLFBOOT_HASH_SHA384) && !defined(WOLFBOOT_HASH_SHA3_384))
+    (!defined(WOLFBOOT_HASH_SHA384) && !defined(WOLFBOOT_HASH_SHA3_384) && \
+     !defined(WOLFBOOT_HASH_SM3))
 #   define WOLFBOOT_ENABLE_HASH_SHA256
 #endif
 #if defined(WOLFBOOT_HASH_SHA384) || defined(WOLFBOOT_AUX_HASH_SHA384)
@@ -263,6 +267,10 @@ extern int tolower(int c);
 #endif
 #if defined(WOLFBOOT_HASH_SHA3_384) || defined(WOLFBOOT_AUX_HASH_SHA3)
 #   define WOLFBOOT_ENABLE_HASH_SHA3
+#endif
+/* SM3: the image hash, or pulled in by SM2 whose Z digest is SM3-based. */
+#if defined(WOLFBOOT_HASH_SM3) || defined(WOLFBOOT_ENABLE_PK_SM2)
+#   define WOLFBOOT_ENABLE_HASH_SM3
 #endif
 
 /* ED25519 and SHA512 */
@@ -295,6 +303,7 @@ extern int tolower(int c);
 #if defined(WOLFBOOT_ENABLE_PK_ECC256) || \
     defined(WOLFBOOT_ENABLE_PK_ECC384) || \
     defined(WOLFBOOT_ENABLE_PK_ECC521) || \
+    defined(WOLFBOOT_ENABLE_PK_SM2) || \
     defined(WOLFCRYPT_SECURE_MODE) || \
     defined(WOLFCRYPT_TEST) || defined(WOLFCRYPT_BENCHMARK)
 
@@ -377,6 +386,19 @@ extern int tolower(int c);
         defined(WOLFCRYPT_SECURE_MODE)
 #       define HAVE_ECC521
 #       define WOLFSSL_SP_521
+#   endif
+
+    /* SM2P256V1 curve and signature scheme come from the wolfsm submodule;
+     * the SM3 core (below) is needed by SM2's Z digest.
+     * WOLFSSL_SP_SM2 mirrors the SP math model: ecc.c compiles the generic
+     * software keygen/point paths out under WOLFSSL_SP_MATH, so the SP curve
+     * objects (SM2_SP_OBJS in options.mk) must be in the build; FAST_MATH
+     * builds use the generic path and leave it undefined. */
+#   ifdef WOLFBOOT_ENABLE_PK_SM2
+#       define WOLFSSL_SM2
+#       if !defined(USE_FAST_MATH)
+#           define WOLFSSL_SP_SM2
+#       endif
 #   endif
 
     /* FP MAX BITS */
@@ -548,6 +570,10 @@ extern int tolower(int c);
 
 #ifdef WOLFBOOT_ENABLE_HASH_SHA384
 #   define WOLFSSL_SHA384
+#endif
+
+#ifdef WOLFBOOT_ENABLE_HASH_SM3
+#   define WOLFSSL_SM3
 #endif
 
 /* SHA-384 is computed through the SHA-512 core */

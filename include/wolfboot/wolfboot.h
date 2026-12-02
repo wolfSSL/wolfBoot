@@ -319,6 +319,7 @@ extern "C" {
 #define HDR_SHA384                  0x14
 #define HDR_IMG_DELTA_INVERSE       0x15
 #define HDR_IMG_DELTA_INVERSE_SIZE  0x16
+#define HDR_SM3                     0x17
 #define HDR_SIGNATURE               0x20
 #define HDR_POLICY_SIGNATURE        0x21
 #define HDR_SECONDARY_SIGNATURE     0x22
@@ -351,7 +352,8 @@ extern "C" {
 #define AUTH_KEY_RSAPSS2048  0x0C
 #define AUTH_KEY_RSAPSS3072  0x0D
 #define AUTH_KEY_RSAPSS4096  0x0E
-#define AUTH_KEY_NUM         0x0F
+#define AUTH_KEY_SM2       0x0F
+#define AUTH_KEY_NUM         0x10
 
 /*
  * 8 bits: auth type
@@ -375,6 +377,7 @@ extern "C" {
 #define HDR_IMG_TYPE_AUTH_RSAPSS2048 (AUTH_KEY_RSAPSS2048 << 8)
 #define HDR_IMG_TYPE_AUTH_RSAPSS3072 (AUTH_KEY_RSAPSS3072 << 8)
 #define HDR_IMG_TYPE_AUTH_RSAPSS4096 (AUTH_KEY_RSAPSS4096 << 8)
+#define HDR_IMG_TYPE_AUTH_SM2      (AUTH_KEY_SM2     << 8)
 
 #define HDR_IMG_TYPE_DIFF         0x00D0
 
@@ -393,6 +396,7 @@ extern "C" {
 #define KEYSTORE_PUBKEY_SIZE_RSA2048 320
 #define KEYSTORE_PUBKEY_SIZE_RSA3072 448
 #define KEYSTORE_PUBKEY_SIZE_RSA4096 576
+#define KEYSTORE_PUBKEY_SIZE_SM2     64
 #define KEYSTORE_PUBKEY_SIZE_RSAPSS2048 KEYSTORE_PUBKEY_SIZE_RSA2048
 #define KEYSTORE_PUBKEY_SIZE_RSAPSS3072 KEYSTORE_PUBKEY_SIZE_RSA3072
 #define KEYSTORE_PUBKEY_SIZE_RSAPSS4096 KEYSTORE_PUBKEY_SIZE_RSA4096
@@ -518,6 +522,33 @@ extern "C" {
 #   define key_hash key_sha3_384
     typedef wc_Sha3 wolfBoot_hash_t;
 #   define HDR_HASH HDR_SHA3_384
+#elif defined(WOLFBOOT_HASH_SM3)
+#   ifdef WOLFBOOT_HASH_SHA256
+#       error "Found WOLFBOOT_HASH_SHA256 with WOLFBOOT_HASH_SM3. Pick one"
+#   endif
+#   ifdef WOLFBOOT_HASH_SHA384
+#       error "Found WOLFBOOT_HASH_SHA384 with WOLFBOOT_HASH_SM3. Pick one"
+#   endif
+#   ifdef WOLFBOOT_HASH_SHA3_384
+#       error "Found WOLFBOOT_HASH_SHA3_384 with WOLFBOOT_HASH_SM3. Pick one"
+#   endif
+
+    /* SM3 is 512-bit block / 256-bit digest, unlike the 1024-bit block of
+     * the SHA-2/SHA-3 family above. */
+    #include "wolfssl/wolfcrypt/sm3.h"
+#   ifndef WOLFBOOT_SHA_BLOCK_SIZE
+#     define WOLFBOOT_SHA_BLOCK_SIZE (64)
+#   endif
+#   define WOLFBOOT_SHA_HDR HDR_SM3
+#   define WOLFBOOT_SHA_DIGEST_SIZE (32)
+#   define image_hash image_sm3
+#   define header_hash header_sm3
+#   define update_hash wc_Sm3Update
+#   define final_hash wc_Sm3Final
+#   define key_hash key_sm3
+#   define self_hash self_sm3
+    typedef wc_Sm3 wolfBoot_hash_t;
+#   define HDR_HASH HDR_SM3
 #else
 #   error "No valid hash algorithm defined!"
 #endif
@@ -612,6 +643,11 @@ extern "C" {
  #   define HDR_IMG_TYPE_AUTH HDR_IMG_TYPE_AUTH_ML_DSA
  #   ifndef WOLFBOOT_UNIVERSAL_KEYSTORE
  #     define KEYSTORE_PUBKEY_SIZE KEYSTORE_PUBKEY_SIZE_ML_DSA
+ #   endif
+ #elif defined(WOLFBOOT_SIGN_SM2)
+ #   define HDR_IMG_TYPE_AUTH HDR_IMG_TYPE_AUTH_SM2
+ #   ifndef WOLFBOOT_UNIVERSAL_KEYSTORE
+ #     define KEYSTORE_PUBKEY_SIZE KEYSTORE_PUBKEY_SIZE_SM2
  #   endif
  #else
  #   error "No valid authentication mechanism selected. " \

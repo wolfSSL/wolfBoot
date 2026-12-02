@@ -559,6 +559,20 @@ STACK_USAGE_WOLFTPM=10680
 ECC_OBJS= \
     $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/ecc.o
 
+# SM2/SM3 from the wolfsm submodule. The in-tree wolfSSL copies are stubs
+# that #error pointing at wolfsm; the header shim (build-wolfsm/) maps the
+# <wolfssl/wolfcrypt/smX.h> includes onto the submodule.
+# SM2_SP_OBJS mirrors the SP math objects selected by arch.mk onto wolfsm's
+# per-arch SM2 curve objects (sp_c32 -> sp_sm2_c32, sp_c64 -> sp_sm2_c64,
+# sp_x86_64 -> sp_sm2_x86_64, sp_arm32/armthumb/cortexm/arm64 -> matching
+# sp_sm2 file); sp_int.o is the math core, not a curve, so it is filtered.
+# Required for SP math builds (ecc.c compiles the generic software keygen
+# and point paths out under WOLFSSL_SP_MATH); empty for FAST_MATH builds.
+SM_OBJS= \
+    $(WOLFBOOT_LIB_WOLFSM)/sm2.o \
+    $(WOLFBOOT_LIB_WOLFSM)/sm3.o
+SM2_SP_OBJS=$(patsubst $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sp_%.o,$(WOLFBOOT_LIB_WOLFSM)/sp_sm2_%.o,$(filter-out $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sp_int.o,$(filter $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sp_%.o,$(MATH_OBJS))))
+
 ED25519_OBJS=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sha512.o \
     $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/ed25519.o \
     $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/ge_low_mem.o \
@@ -996,6 +1010,35 @@ ifeq ($(SIGN),ML_DSA)
     $(error WOLFBOOT_SMALL_STACK with ML-DSA not supported yet)
   else
     STACK_USAGE=25000
+  endif
+endif
+
+# SM2 is a 256-bit curve, so the sizes follow ECC256. SM2's Z digest is
+# SM3, so SM3 is compiled in even when the image hash is something else.
+ifeq ($(SIGN),SM2)
+  KEYGEN_OPTIONS+=--sm2
+  SIGN_OPTIONS+=--sm2
+  WOLFSM_SHIM_NEEDED=1
+  WOLFCRYPT_OBJS+= $(SM_OBJS)
+  WOLFCRYPT_OBJS+=$(ECC_OBJS)
+  WOLFCRYPT_OBJS+=$(MATH_OBJS)
+  WOLFCRYPT_OBJS+=$(SM2_SP_OBJS)
+  CFLAGS+=-D"WOLFBOOT_SIGN_SM2"
+  ifeq ($(WOLFBOOT_SMALL_STACK),1)
+       STACK_USAGE=4096
+  else
+    ifeq ($(WOLFTPM),1)
+      STACK_USAGE=$(STACK_USAGE_WOLFTPM)
+    else
+      ifneq ($(SPMATH),1)
+        STACK_USAGE=5264
+      else
+        STACK_USAGE=7632
+      endif
+    endif
+  endif
+  ifeq ($(shell test $(IMAGE_HEADER_SIZE) -lt 256; echo $$?),0)
+    IMAGE_HEADER_SIZE=256
   endif
 endif
 
@@ -2058,6 +2101,13 @@ ifeq ($(HASH),SHA3)
   endif
   CFLAGS+=-D"WOLFBOOT_HASH_SHA3_384"
   SIGN_OPTIONS+=--sha3
+endif
+
+ifeq ($(HASH),SM3)
+  WOLFSM_SHIM_NEEDED=1
+  WOLFCRYPT_OBJS+=$(WOLFBOOT_LIB_WOLFSM)/sm3.o
+  CFLAGS+=-D"WOLFBOOT_HASH_SM3"
+  SIGN_OPTIONS+=--sm3
 endif
 
 CFLAGS+=-DIMAGE_HEADER_SIZE=$(IMAGE_HEADER_SIZE)

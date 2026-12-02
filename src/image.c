@@ -54,6 +54,9 @@
 #ifdef WOLFBOOT_HASH_SHA3_384
 #include <wolfssl/wolfcrypt/sha3.h>
 #endif
+#ifdef WOLFBOOT_HASH_SM3
+#include <wolfssl/wolfcrypt/sm3.h>
+#endif
 
 /* Globals */
 static uint8_t digest[WOLFBOOT_SHA_DIGEST_SIZE] XALIGNED(4);
@@ -431,6 +434,64 @@ static void wolfBoot_verify_signature_ecc(uint8_t key_slot,
 #endif /* WOLFBOOT_SIGN_ECC256 || WOLFBOOT_SIGN_ECC384 || WOLFBOOT_SIGN_ECC521 ||
         * WOLFBOOT_SIGN_SECONDARY_ECC256 || WOLFBOOT_SIGN_SECONDARY_ECC384 ||
         * WOLFBOOT_SIGN_SECONDARY_ECC521 */
+
+#if defined(WOLFBOOT_SIGN_SM2)
+
+#include <wolfssl/wolfcrypt/ecc.h>
+#include <wolfssl/wolfcrypt/sm2.h>
+
+/* SM2 verify: the header carries the raw image digest M. The signature was
+ * made over e = SM3(ZA || M), where ZA binds the signer's public key with
+ * the fixed CERT_SIG_ID identifier, so e must be recomputed from the
+ * imported public key before the raw r||s signature can be checked.
+ * e is always the curve size (256 bits for SM2P256V1), independent of the
+ * image hash algorithm. */
+#define SM2_E_SIZE 32
+
+static void wolfBoot_verify_signature_sm2(uint8_t key_slot,
+        struct wolfBoot_image *img, uint8_t *sig)
+{
+    int ret, verify_res = 0;
+    ecc_key ecc;
+    uint8_t ebuf[SM2_E_SIZE];
+    uint8_t* pubkey    = keystore_get_buffer(key_slot);
+    int      pubkey_sz = keystore_get_size(key_slot);
+    int      point_sz  = pubkey_sz / 2;
+
+    if (pubkey == NULL || pubkey_sz != KEYSTORE_PUBKEY_SIZE_SM2) {
+        return;
+    }
+
+    ret = wc_ecc_init_ex(&ecc, NULL, WOLFBOOT_DEVID_PUBKEY);
+    if (ret == 0) {
+        ret = wc_ecc_set_curve(&ecc, 0, ECC_SM2P256V1);
+        if (ret == 0) {
+            ret = wc_ecc_import_unsigned(&ecc, pubkey, pubkey + point_sz,
+                                         NULL, ECC_SM2P256V1);
+        }
+        if (ret == 0 && ecc.type == ECC_PUBLICKEY) {
+            ret = wc_ecc_sm2_create_digest(CERT_SIG_ID, CERT_SIG_ID_SZ,
+                img->sha_hash, WOLFBOOT_SHA_DIGEST_SIZE, WC_HASH_TYPE_SM3,
+                ebuf, (int)sizeof(ebuf), &ecc);
+            if (ret == 0) {
+                mp_int r, s;
+
+                mp_init(&r);
+                mp_init(&s);
+                mp_read_unsigned_bin(&r, sig, point_sz);
+                mp_read_unsigned_bin(&s, sig + point_sz, point_sz);
+                VERIFY_FN(img, &verify_res, wc_ecc_sm2_verify_hash_ex, &r, &s,
+                    ebuf, (int)sizeof(ebuf), &verify_res, &ecc);
+                /* Signature scalars: scrub before the stack frame retires. */
+                mp_clear(&r);
+                mp_clear(&s);
+            }
+        }
+    }
+    wc_ecc_free(&ecc);
+}
+
+#endif /* WOLFBOOT_SIGN_SM2 */
 
 
 #ifdef WOLFBOOT_SIGN_RSA_ANY
@@ -1524,6 +1585,101 @@ static void key_sha3_384(uint8_t key_slot, uint8_t *hash)
 }
 #endif /* WOLFBOOT_NO_SIGN */
 #endif /* SHA3-384 */
+
+#if defined(WOLFBOOT_HASH_SM3)
+
+/* Initialize and hash the header part */
+static int header_sm3(wc_Sm3 *sm3_ctx, struct wolfBoot_image *img)
+{
+    uint16_t stored_sha_len;
+    uint8_t *stored_sha, *end_sha;
+    uint8_t* p;
+
+    if (!img)
+        return -1;
+
+    p = get_img_hdr(img);
+    stored_sha_len = get_header(img, HDR_SM3, &stored_sha);
+    if (stored_sha_len != WOLFBOOT_SHA_DIGEST_SIZE)
+        return -1;
+    end_sha = stored_sha - (2 * WOLFBOOT_HDR_U16_SZ); /* Subtract 2 Type + 2 Len */
+#ifdef WOLFBOOT_IMG_HASH_ONESHOT
+    if (end_sha <= p) {
+        return -1;
+    }
+#endif
+    (void)wc_InitSm3(sm3_ctx, NULL, WOLFBOOT_DEVID_HASH);
+#ifdef WOLFBOOT_IMG_HASH_ONESHOT
+    wc_Sm3Update(sm3_ctx, p, (word32)(end_sha - p));
+#else
+    {
+        int blksz;
+        while (p < end_sha) {
+            blksz = WOLFBOOT_SHA_BLOCK_SIZE;
+            if (end_sha - p < blksz)
+                blksz = end_sha - p;
+            wc_Sm3Update(sm3_ctx, p, (word32)blksz);
+            p += blksz;
+        }
+    }
+#endif
+    return 0;
+}
+
+static int image_sm3(struct wolfBoot_image *img, uint8_t *hash)
+{
+    wc_Sm3 sm3_ctx;
+
+    if (header_sm3(&sm3_ctx, img) != 0) {
+        return -1;
+    }
+#ifdef WOLFBOOT_IMG_HASH_ONESHOT
+    if (img->fw_base == NULL) {
+        wc_Sm3Free(&sm3_ctx);
+        return -1;
+    }
+    wc_Sm3Update(&sm3_ctx, img->fw_base, img->fw_size);
+#else
+    {
+        uint32_t position = 0;
+        uint8_t* p;
+        int      blksz;
+        do {
+            p = get_sha_block(img, position);
+            if (p == NULL)
+                break;
+            blksz = WOLFBOOT_SHA_BLOCK_SIZE;
+            if (position + blksz > img->fw_size)
+                blksz = img->fw_size - position;
+            wc_Sm3Update(&sm3_ctx, p, (word32)blksz);
+            position += blksz;
+            wolfBoot_watchdog_feed();
+        } while (position < img->fw_size);
+    }
+#endif
+
+    wc_Sm3Final(&sm3_ctx, hash);
+    wc_Sm3Free(&sm3_ctx);
+    return 0;
+}
+
+#if !defined(WOLFBOOT_NO_SIGN) && !defined(WOLFBOOT_NO_KEYSTORE)
+static void key_sm3(uint8_t key_slot, uint8_t *hash)
+{
+    uint8_t *pubkey = keystore_get_buffer(key_slot);
+    int pubkey_sz = keystore_get_size(key_slot);
+    wc_Sm3 sm3_ctx;
+
+    memset(hash, 0, WOLFBOOT_SHA_DIGEST_SIZE);
+    if (!pubkey || (pubkey_sz < 0))
+        return;
+    (void)wc_InitSm3(&sm3_ctx, NULL, WOLFBOOT_DEVID_HASH);
+    wc_Sm3Update(&sm3_ctx, pubkey, (word32)pubkey_sz);
+    wc_Sm3Final(&sm3_ctx, hash);
+    wc_Sm3Free(&sm3_ctx);
+}
+#endif /* WOLFBOOT_NO_SIGN */
+#endif /* WOLFBOOT_HASH_SM3 */
 
 /**
  * @brief Convert a 32-bit integer from little-endian to native byte order.
@@ -3133,7 +3289,8 @@ int wolfBoot_verify_authenticity(struct wolfBoot_image *img)
         return -1;
 #elif defined (WOLFBOOT_SIGN_ECC256) || \
       defined (WOLFBOOT_SIGN_ECC384) || \
-      defined (WOLFBOOT_SIGN_ECC521)
+      defined (WOLFBOOT_SIGN_ECC521) || \
+      defined (WOLFBOOT_SIGN_SM2)
     if (stored_signature_size != ECC_IMAGE_SIGNATURE_SIZE)
         return -1;
 #elif defined(WOLFBOOT_SIGN_LMS)

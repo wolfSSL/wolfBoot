@@ -7,9 +7,11 @@ endif
 
 # Default library paths (can be overridden)
 WOLFBOOT_LIB_WOLFSSL?=../../lib/wolfssl
+WOLFBOOT_LIB_WOLFSM?=../../lib/wolfsm
 
 # Convert to absolute paths for standalone usage
 WOLFBOOT_LIB_WOLFSSL:=$(abspath $(WOLFBOOT_LIB_WOLFSSL))
+WOLFBOOT_LIB_WOLFSM:=$(abspath $(WOLFBOOT_LIB_WOLFSM))
 
 # Link against an already configured and installed wolfSSL instead of
 # compiling the wolfCrypt sources from $(WOLFBOOT_LIB_WOLFSSL):
@@ -53,8 +55,13 @@ ifeq ($(WOLFSSL_LIB),1)
   endif
   LDFLAGS += -lwolfssl
 else
-  CFLAGS  += -DWOLFSSL_USER_SETTINGS -I$(WOLFBOOT_LIB_WOLFSSL)
+  # The wolfsm header shim must precede the wolfSSL include dir: the in-tree
+  # wolfSSL sm2.h/sm3.h/sm4.h are stubs that #error pointing at wolfsm.
+  CFLAGS  += -DWOLFSSL_USER_SETTINGS -I$(WOLFBOOTDIR)/build-wolfsm -I$(WOLFBOOT_LIB_WOLFSSL)
 endif
+
+# SM2/SM3 from the wolfsm submodule.
+WOLFSM_SHIM_DIR:=$(WOLFBOOTDIR)/build-wolfsm/wolfssl/wolfcrypt
 
 ML_DSA_LEVEL?=2
 CFLAGS+=-DML_DSA_LEVEL=$(ML_DSA_LEVEL)
@@ -146,17 +153,37 @@ OBJS_REAL+=\
 	$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/wc_xmss.o \
 	$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/wc_xmss_impl.o
 OBJS_REAL+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/wc_mldsa.o
+
+# SM2/SM3 (wolfsm). sp_sm2_c32.o matches the keytools SP math build, which
+# runs 32-bit SP words on 64-bit hosts (SP_WORD_SIZE 32, like sp_c32.o);
+# WOLFSSL_SP_SM2 is set in user_settings.h.
+OBJS_REAL+=\
+	$(WOLFBOOT_LIB_WOLFSM)/sm2.o \
+	$(WOLFBOOT_LIB_WOLFSM)/sm3.o \
+	$(WOLFBOOT_LIB_WOLFSM)/sp_sm2_c32.o
 endif
 
 OBJS_VIRT=$(addprefix $(OBJDIR), $(notdir $(OBJS_REAL)))
 DEPS=$(OBJS_VIRT:.o=.d) sign.d keygen.d
+# wolfsm first: sm2/sm3 exist in both trees and the wolfSSL copies are stubs
+# that #error.
+vpath %.c $(WOLFBOOT_LIB_WOLFSM)
 vpath %.c $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/
 vpath %.c $(WOLFBOOTDIR)/src/
 vpath %.c ./
 
+# SM headers resolve through the shim; build the symlinks before compiling.
+$(WOLFSM_SHIM_DIR)/%.h:
+	@mkdir -p $(WOLFSM_SHIM_DIR)
+	ln -sf $(WOLFBOOT_LIB_WOLFSM)/$*.h $@
+
 .PHONY: clean all
 
 all: sign keygen
+
+# Must stay after 'all': the first target in the file is the default goal.
+$(OBJDIR)/sm2.o: $(WOLFSM_SHIM_DIR)/sm2.h $(WOLFSM_SHIM_DIR)/sm3.h
+$(OBJDIR)/sm3.o: $(WOLFSM_SHIM_DIR)/sm3.h
 
 debug: CFLAGS+=$(DEBUG_FLAGS)
 debug: all

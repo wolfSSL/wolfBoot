@@ -77,6 +77,12 @@
 #define WOLFSSL_SHA3
 #undef  NO_SHA256
 
+/* SM2/SM3 (wolfsm); SP math is always on here, so the SM2 curve must be in
+ * the SP set (see sp_sm2_c32.o in the Makefile). */
+#define WOLFSSL_SM2
+#define WOLFSSL_SM3
+#define WOLFSSL_SP_SM2
+
 /* Enable experimental PQ algos */
 #define WOLFSSL_EXPERIMENTAL_SETTINGS
 

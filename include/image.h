@@ -78,6 +78,9 @@ extern "C" {
         defined (WOLFBOOT_SIGN_ECC521)
 #define wolfBoot_verify_signature_primary wolfBoot_verify_signature_ecc
 #endif
+#if defined(WOLFBOOT_SIGN_SM2)
+#define wolfBoot_verify_signature_primary wolfBoot_verify_signature_sm2
+#endif
 #if defined(WOLFBOOT_SIGN_LMS)
 #define wolfBoot_verify_signature_primary wolfBoot_verify_signature_lms
 #endif
