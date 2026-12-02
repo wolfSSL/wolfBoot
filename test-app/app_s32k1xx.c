@@ -89,14 +89,6 @@ uint64_t wolfip_test_get_ms(void)
 
     return ((uint64_t)hi << 32) | lo;
 }
-
-#ifndef DEBUG_UART
-/* No console: the network test cannot be cancelled */
-int wolfip_test_abort(void)
-{
-    return 0;
-}
-#endif
 #endif
 
 static void delay_ms(uint32_t ms)
@@ -718,11 +710,18 @@ static int cmd_update(const char *args)
 #endif
 
 #ifdef NETWORK_TEST_HSRUN
-/* Back to RUN at 80 MHz, or the FIRC if the SPLL fails */
+/* Back to RUN at 80 MHz, or the FIRC if the SPLL fails. -2 leaves the clock
+ * and power mode unknown, possibly HSRUN where flash cannot be written, so
+ * the console must not come back: reset instead. */
 static void network_clock_run(void)
 {
     int ret = s32k1xx_clock_run();
 
+    if (ret == -2) {
+        printf("Clock recovery failed, resetting\r\n");
+        delay_ms(100);  /* let the UART drain */
+        arch_reboot();
+    }
     if (ret == 0) {
         run_clock_hz = CLOCK_SPEED;
     }

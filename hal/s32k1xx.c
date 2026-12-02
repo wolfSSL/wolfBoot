@@ -308,6 +308,32 @@ static int spll_start(uint32_t mult, uint32_t div1, uint32_t div2)
     return reg_wait(&SCG_SPLLCSR, SCG_SPLLCSR_SPLLVLD, SCG_SPLLCSR_SPLLVLD);
 }
 
+/* The RCCR/HCCR settings these functions program. SCG_CSR shows the active
+ * one in the same layout; with SPLLCFG it fixes the core frequency. */
+#define SCG_xCCR_SPLL_80MHZ     (SCG_xCCR_SCS_SPLL | \
+                                 (1UL << SCG_xCCR_DIVCORE_SHIFT) | \
+                                 (1UL << SCG_xCCR_DIVBUS_SHIFT) | \
+                                 (2UL << SCG_xCCR_DIVSLOW_SHIFT))
+#define SCG_xCCR_SPLL_112MHZ    (SCG_xCCR_SCS_SPLL | \
+                                 (0UL << SCG_xCCR_DIVCORE_SHIFT) | \
+                                 (1UL << SCG_xCCR_DIVBUS_SHIFT) | \
+                                 (3UL << SCG_xCCR_DIVSLOW_SHIFT))
+/* SCS and the DIVCORE, DIVBUS and DIVSLOW fields */
+#define SCG_xCCR_FIELDS         0x0F0F00FFUL
+/* MULT and PREDIV */
+#define SCG_SPLLCFG_FIELDS      ((0x1FUL << SCG_SPLLCFG_MULT_SHIFT) | \
+                                 (0x7UL << SCG_SPLLCFG_PREDIV_SHIFT))
+
+/* Non-zero when the core already runs in power mode pmstat with the clock
+ * setting xccr and the SPLL at mult, as programmed by this file */
+static int clock_is(uint32_t pmstat, uint32_t xccr, uint32_t mult)
+{
+    return ((SMC_PMSTAT & 0xFFUL) == pmstat) &&
+           ((SCG_CSR & SCG_xCCR_FIELDS) == xccr) &&
+           ((SCG_SPLLCFG & SCG_SPLLCFG_FIELDS) ==
+            (mult << SCG_SPLLCFG_MULT_SHIFT));
+}
+
 /* Stop the SPLL and SOSC once the system clock no longer uses them */
 static void clock_stop_spll(void)
 {
@@ -362,10 +388,7 @@ static int clock_init_spll(void)
         ret = spll_start(SPLL_MULT, 2UL, 3UL); /* DIV1 /2: 80, DIV2 /4: 40 */
     if (ret == 0) {
         /* Switch the system clock to the SPLL */
-        SCG_RCCR = SCG_xCCR_SCS_SPLL |
-                   (1UL << SCG_xCCR_DIVCORE_SHIFT) |
-                   (1UL << SCG_xCCR_DIVBUS_SHIFT) |
-                   (2UL << SCG_xCCR_DIVSLOW_SHIFT);
+        SCG_RCCR = SCG_xCCR_SPLL_80MHZ;
         ret = sysclk_wait(SCG_CSR_SCS_SPLL);
     }
     if (ret != 0 && clock_run_firc() != 0)
@@ -377,11 +400,16 @@ int s32k1xx_clock_80mhz(void)
 {
     int ret = 0;
 
-    /* The SPLL also runs the core in HSRUN at 112 MHz: leave HSRUN first */
-    if ((SMC_PMSTAT & 0xFFUL) != SMC_PMSTAT_RUN && clock_run_firc() != 0)
-        ret = -2;
-    else if ((SCG_CSR & SCG_CSR_SCS_MASK) != SCG_CSR_SCS_SPLL)
-        ret = clock_init_spll();
+    if (!clock_is(SMC_PMSTAT_RUN, SCG_xCCR_SPLL_80MHZ, SPLL_MULT)) {
+        /* Leave HSRUN, or an SPLL set up some other way, for the FIRC
+         * first: the SPLL cannot be reprogrammed while it runs the core */
+        if (((SMC_PMSTAT & 0xFFUL) != SMC_PMSTAT_RUN ||
+                (SCG_CSR & SCG_CSR_SCS_MASK) == SCG_CSR_SCS_SPLL) &&
+                clock_run_firc() != 0)
+            ret = -2;
+        if (ret == 0)
+            ret = clock_init_spll();
+    }
     return ret;
 }
 
@@ -393,8 +421,12 @@ int s32k1xx_clock_hsrun(void)
 {
     int ret;
 
-    if ((SMC_PMSTAT & 0xFFUL) == SMC_PMSTAT_HSRUN)
+    if (clock_is(SMC_PMSTAT_HSRUN, SCG_xCCR_SPLL_112MHZ, SPLL_MULT_HSRUN))
         return 0;
+    /* HSRUN set up some other way: back to RUN on the FIRC first, since
+     * HCCR, not RCCR, picks the clock in HSRUN */
+    if ((SMC_PMSTAT & 0xFFUL) == SMC_PMSTAT_HSRUN && clock_run_firc() != 0)
+        return -2;
     /* PMPROT can be written once after reset: allow HSRUN unless already
      * allowed, then check that it took */
     if ((SMC_PMPROT & SMC_PMPROT_AHSRUN) == 0U)
@@ -416,10 +448,7 @@ int s32k1xx_clock_hsrun(void)
         ret = pmstat_wait(SMC_PMSTAT_HSRUN);
     }
     if (ret == 0) {
-        SCG_HCCR = SCG_xCCR_SCS_SPLL |
-                   (0UL << SCG_xCCR_DIVCORE_SHIFT) |
-                   (1UL << SCG_xCCR_DIVBUS_SHIFT) |
-                   (3UL << SCG_xCCR_DIVSLOW_SHIFT);
+        SCG_HCCR = SCG_xCCR_SPLL_112MHZ;
         ret = sysclk_wait(SCG_CSR_SCS_SPLL);
     }
     if (ret != 0 && clock_run_firc() != 0)

@@ -7854,7 +7854,7 @@ cmd>
 ### NXP S32K1XX: TODO
 
 - [ ] **XMODEM improvements**: ISR-based UART RX for reliable high-speed transfers
-- [ ] **SPLL + SOSC support**: Add external crystal oscillator and SPLL configuration for true 112 MHz operation in HSRUN mode
+- [ ] **SPLL + SOSC on the S32K14x**: `S32K1XX_CLOCK_80MHZ` and `s32k1xx_clock_hsrun()` are tested on the MCXE247 only; validate them on the S32K142-S32K148 boards
 - [ ] **Hardware crypto acceleration**: Integrate CSEc (Cryptographic Services Engine) for hardware-accelerated crypto operations
 - [ ] **FlexNVM/EEPROM support**: Add support for FlexNVM partitioning and EEPROM emulation
 - [ ] **CAN/LIN bootloader**: Add firmware update over CAN or LIN bus for automotive applications

@@ -691,7 +691,10 @@
 #ifdef S32K1XX_CLOCK_80MHZ
 /* Switch the core to RUN at 80 MHz (SOSC + SPLL), from RUN on any clock or
  * from HSRUN. For an application started by wolfBoot, which hands over on
- * the SIRC or FIRC. The LPUART keeps its FIRC clock.
+ * the SIRC or FIRC. The LPUART keeps its FIRC clock. A call that finds the
+ * core already in the target mode returns at once only if the clock source,
+ * the dividers and the SPLL multiplier are the ones these functions set;
+ * any other SPLL setup is reprogrammed through the FIRC.
  *
  * These calls bound each wait for the crystal, the SPLL, the clock switch
  * and the power mode (S32K1XX_WAIT_LOOPS). They return 0 on success; -1

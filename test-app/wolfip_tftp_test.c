@@ -450,7 +450,8 @@ out:
  * TCP: the first byte the client sends picks the direction: 'r' rx,
  * 't' tx, anything else bidir. A client that sends nothing for
  * SPEED_TCP_MODE_MS gets bidir, so plain "nc <ip> 9" works whether or not
- * it sends. The test ends when the client closes, or when no data moves
+ * it sends. The test ends when the client closes (after the data it sent
+ * before its FIN is counted), or when no data moves
  * either way for SPEED_TCP_IDLE_MS (a client gone without a FIN or RST).
  * TCP clients are refused while a UDP test runs.
  *
@@ -550,6 +551,7 @@ struct speed_state {
 
 static int speed_listen_fd = -1;
 static int speed_client_fd = -1;
+static int speed_client_closed;     /* the client closed; drain, then end */
 static int speed_udp_fd = -1;
 static struct speed_state speed;
 static uint32_t speed_ended[SPEED_ENDED_NUM];  /* last UDP tests that ended */
@@ -764,6 +766,7 @@ static void speed_cb(int fd, uint16_t event, void *arg)
                 }
                 else {
                     speed_client_fd = c;
+                    speed_client_closed = 0;
                     wolfIP_register_callback(s, c, speed_cb, s);
                     speed_start(SPEED_PROTO_TCP, 0U, now_ms());
                 }
@@ -771,16 +774,15 @@ static void speed_cb(int fd, uint16_t event, void *arg)
         }
         return;
     }
-    if (fd == speed_client_fd && (event & CB_EVENT_CLOSED) != 0U) {
-        speed_stop(now_ms());
-        (void)wolfIP_sock_close(s, fd);
-        speed_client_fd = -1;
-    }
+    /* wolfIP raises CLOSED together with READABLE when the FIN came with
+     * data: speed_tcp_pump() counts what is queued, then ends the test */
+    if (fd == speed_client_fd && (event & CB_EVENT_CLOSED) != 0U)
+        speed_client_closed = 1;
 }
 
 static void speed_tcp_pump(struct wolfIP *s, uint64_t now)
 {
-    int n;
+    int n = 0;
     int k;
     int fd;
 
@@ -791,6 +793,7 @@ static void speed_tcp_pump(struct wolfIP *s, uint64_t now)
          * never sends, so no retransmission timeout would end it */
         fd = speed_client_fd;
         speed_client_fd = -1;
+        speed_client_closed = 0;
         speed_stop(speed.last_io_ms);
         (void)wolfIP_sock_close(s, fd);
         return;
@@ -811,6 +814,15 @@ static void speed_tcp_pump(struct wolfIP *s, uint64_t now)
         }
         speed.rx_bytes += (uint32_t)n;
         speed.last_io_ms = now;
+    }
+    if (speed_client_closed != 0 && n <= 0) {
+        /* the client closed, and all it sent is counted */
+        fd = speed_client_fd;
+        speed_client_fd = -1;
+        speed_client_closed = 0;
+        speed_stop(now);
+        (void)wolfIP_sock_close(s, fd);
+        return;
     }
     if (speed.mode == 0U && now >= speed.start_ms + SPEED_TCP_MODE_MS)
         speed.mode = 'b';
@@ -999,6 +1011,7 @@ static void speed_close(struct wolfIP *s)
     if (speed_udp_fd >= 0)
         (void)wolfIP_sock_close(s, speed_udp_fd);
     speed_client_fd = -1;
+    speed_client_closed = 0;
     speed_listen_fd = -1;
     speed_udp_fd = -1;
 }

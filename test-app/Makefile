@@ -1819,6 +1819,10 @@ ifeq ($(ENABLE_WOLFIP),1)
     ifeq ($(filter -DMCXE247,$(CFLAGS_EXTRA)),)
       $(error ENABLE_WOLFIP=1 on s32k1xx is only supported on MCXE247)
     endif
+    # The network test needs the UART
+    ifneq ($(DEBUG_UART),1)
+      $(error ENABLE_WOLFIP=1 on s32k1xx needs DEBUG_UART=1)
+    endif
     WOLFIP_PORT:=nxp_mcxe_enet
     WOLFIP_PORT_OBJ:=nxp_mcxe_enet.o
     LSCRIPT_TEMPLATE=ARM-s32k1xx-wolfip.ld

@@ -269,6 +269,7 @@ static void setup(void)
     speed_listen_fd = MOCK_LISTEN_FD;
     speed_udp_fd = MOCK_UDP_FD;
     speed_client_fd = -1;
+    speed_client_closed = 0;
     mock_rx_head = 0;
     mock_rx_tail = 0;
     mock_accept_pending = 0;
@@ -407,6 +408,7 @@ START_TEST(test_late_udp_after_tcp)
     ck_assert_int_eq(speed_client_fd, MOCK_CLIENT_FD);
     ck_assert_uint_eq(speed.proto, SPEED_PROTO_TCP);
     speed_cb(MOCK_CLIENT_FD, CB_EVENT_CLOSED, NULL);
+    speed_tcp_pump(NULL, mock_now);
     ck_assert_uint_eq(speed.active, 0);
 
     udp_open('r', 1000, SESSION_A);
@@ -682,6 +684,29 @@ START_TEST(test_tcp_idle_client_expires)
 }
 END_TEST
 
+/* A FIN that comes with data: wolfIP raises CLOSED and READABLE together.
+ * The queued data is counted before the test ends. */
+START_TEST(test_tcp_close_drains_queued_data)
+{
+    size_t i;
+
+    setup();
+    tcp_client('r', 0);
+    ck_assert_uint_eq(speed.mode, 'r');
+    for (i = 0; i < 50U; i++)
+        mock_tcp_in[mock_tcp_in_len + i] = (uint8_t)i;
+    mock_tcp_in_len += 50U;
+    speed_cb(MOCK_CLIENT_FD, CB_EVENT_CLOSED | CB_EVENT_READABLE, NULL);
+    ck_assert_uint_eq(speed.active, 1);
+    ck_assert_int_eq(mock_closed[MOCK_CLIENT_FD], 0);
+    speed_tcp_pump(NULL, mock_now);
+    ck_assert_uint_eq(speed.rx_bytes, 50);
+    ck_assert_uint_eq(speed.active, 0);
+    ck_assert_int_eq(speed_client_fd, -1);
+    ck_assert_int_eq(mock_closed[MOCK_CLIENT_FD], 1);
+}
+END_TEST
+
 /* Data moving either way keeps a TCP test alive */
 START_TEST(test_tcp_active_client_stays)
 {
@@ -720,6 +745,7 @@ static Suite *speed_suite(void)
     tcase_add_test(tc, test_tcp_first_byte_data);
     tcase_add_test(tc, test_tcp_idle_client_expires);
     tcase_add_test(tc, test_tcp_active_client_stays);
+    tcase_add_test(tc, test_tcp_close_drains_queued_data);
     suite_add_tcase(s, tc);
     return s;
 }
