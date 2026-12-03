@@ -37,6 +37,9 @@
 #include "printf.h"
 #include "psci.h"
 #include "hal/s32g2.h"
+#ifdef NXP_HSE
+#include "hal/nxp_hse.h"
+#endif
 #ifdef S32G2_QSPI_PROGRAM_FILE
 #include "disk.h"
 #include "disk_fs.h"
@@ -1420,7 +1423,7 @@ static int s32g2_qspi_erase(uint32_t addr, uint32_t len)
     return 0;
 }
 
-#ifdef EXT_FLASH
+#if defined(EXT_FLASH) || defined(NXP_HSE_PROVISION)
 /* A length from an image header is not trusted yet: keep every access
  * inside the device. */
 static int qspi_range_ok(uintptr_t address, int len)
@@ -1431,7 +1434,9 @@ static int qspi_range_ok(uintptr_t address, int len)
         return 0;
     return 1;
 }
+#endif
 
+#ifdef EXT_FLASH
 int ext_flash_read(uintptr_t address, uint8_t *data, int len)
 {
     if (!qspi_range_ok(address, len) ||
@@ -2016,12 +2021,459 @@ static void s32g2_soc_init(void)
 #endif
 }
 
+#if defined(NXP_HSE_PROVISION) && defined(S32G2_QSPI)
+/* DRAM that HSE reads requests from and writes results to */
+#ifndef S32G2_HSE_BUF
+#define S32G2_HSE_BUF       0x90000000UL
+#endif
+#define HSE_BUF_SMALL       (S32G2_HSE_BUF)
+#define HSE_BUF_IMAGE       (S32G2_HSE_BUF + 0x100000UL)
+#define HSE_BUF_COPY        (S32G2_HSE_BUF + 0x200000UL)
+#define HSE_BUF_SYSIMG      (S32G2_HSE_BUF + 0x300000UL)
+#define HSE_BUF_SYSIMG_SZ   0x40000UL
+#define HSE_BUF_END         (HSE_BUF_SYSIMG + HSE_BUF_SYSIMG_SZ)
+#if S32G2_HSE_BUF < S32G2_DRAM_BASE || \
+    HSE_BUF_END > S32G2_DRAM_BASE + S32G2_DRAM_BANK0_SIZE
+#error S32G2_HSE_BUF must leave 3.25 MB inside the first DRAM bank
+#endif
+#if (S32G2_HSE_BUF & 0x3F) != 0
+#error S32G2_HSE_BUF must be cache line (64-byte) aligned
+#endif
+#if defined(NXP_HSE_SYSIMG_OFFSET) && (NXP_HSE_SYSIMG_OFFSET & 0xFFF) != 0
+#error NXP_HSE_SYSIMG_OFFSET must be 4 KB aligned, as s32g2_mkimage.py takes it
+#endif
+#define HSE_BUF_IMAGE_MAX   0x100000UL
+/* inside HSE_BUF_SMALL */
+#define HSE_BUF_NVM_CAT     (HSE_BUF_SMALL + 0x000)
+#define HSE_BUF_RAM_CAT     (HSE_BUF_SMALL + 0x040)
+#define HSE_BUF_KEY_INFO    (HSE_BUF_SMALL + 0x080)
+#define HSE_BUF_PUB         (HSE_BUF_SMALL + 0x0C0)
+#define HSE_BUF_SIG_R       (HSE_BUF_SMALL + 0x100)
+#define HSE_BUF_SIG_S       (HSE_BUF_SMALL + 0x120)
+#define HSE_BUF_SMR         (HSE_BUF_SMALL + 0x140)
+#define HSE_BUF_CR          (HSE_BUF_SMALL + 0x1C0)
+#define HSE_BUF_SIZE_OUT    (HSE_BUF_SMALL + 0x200)
+#define HSE_BUF_OFFSET_OUT  (HSE_BUF_SMALL + 0x204)
+#define HSE_BUF_LEN_INOUT   (HSE_BUF_SMALL + 0x208)
+
+/* Signature block s32g2_mkimage.py --hse-sign puts behind the code */
+#define HSE_SIG_BLOCK_SIZE  136
+#define HSE_SIG_LEN         4
+#define HSE_SIG_PUB         8
+#define HSE_SIG_R           72
+#define HSE_SIG_S           104
+/* largest HSE firmware image s32g2_mkimage.py --hse-fw accepts */
+#define HSE_FW_MAX          0x80000U
+
+static uint32_t get32(const uint8_t* p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
+        ((uint32_t)p[3] << 24);
+}
+
+static void put32le(uint8_t* p, uint32_t v)
+{
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16);
+    p[3] = (uint8_t)(v >> 24);
+}
+
+/* Compare without stopping at the first difference. */
+static int hse_buf_differs(const uint8_t* a, const uint8_t* b, uint32_t len)
+{
+    uint8_t d = 0;
+
+    while (len-- > 0)
+        d |= (uint8_t)(*a++ ^ *b++);
+    return d != 0;
+}
+
+/* HSE requests may leave the QuadSPI controller in another state. */
+static int hse_qspi_reinit(void)
+{
+    int ret = s32g2_qspi_init();
+
+    if (ret != 0) {
+        wolfBoot_printf("HSE: QuadSPI init failed (%d)\n", ret);
+#ifdef EXT_FLASH
+        /* The image partitions are in this flash. */
+        wolfBoot_panic();
+#endif
+    }
+    return ret;
+}
+
+static int hse_result(const char* what, int ret, uint32_t rsp)
+{
+    invalidate_dcache_range(S32G2_HSE_BUF, HSE_BUF_END);
+    wolfBoot_printf("HSE: %s: %s (%d, 0x%x)\n", what,
+        ret == 0 ? "ok" : "FAILED", ret, (unsigned int)rsp);
+    return ret;
+}
+
+/* Give HSE what it needs to verify this boot image: a key catalog, the
+ * public key from the image's signature block, an SMR entry over the bytes
+ * the ROM loads and a core reset entry for A53 core 0.
+ *
+ * With NXP_HSE_SYSIMG_OFFSET the entries name the real load address and
+ * entry point, and the system image HSE publishes is written to the NOR
+ * there. The first boot whose IVT points at it advances HSE's anti-rollback
+ * fuse counter.
+ *
+ * Without it this is a rehearsal: the SMR copies to spare DRAM, HSE is asked
+ * to load and verify it from the NOR, and nothing is stored. HSE forgets all
+ * of it at the next reset. */
+static void s32g2_hse_setup(uint8_t* sig, int* used)
+{
+    /* one ECC public key slot in NVM group 0; one AES slot in RAM group 0.
+     * {MU mask, owner, key type, slots, max bits} */
+    static const uint8_t nvm_cat[2 * NXP_HSE_KEY_GROUP_SIZE] = { 0x0F,
+        NXP_HSE_KEY_OWNER_CUST, NXP_HSE_KEY_TYPE_ECC_PUB, 1, 0x00, 0x01 };
+    static const uint8_t ram_cat[2 * NXP_HSE_KEY_GROUP_SIZE] = { 0x0F,
+        NXP_HSE_KEY_OWNER_ANY, NXP_HSE_KEY_TYPE_AES, 1, 0x00, 0x01 };
+    uint8_t hdr[0x40];
+    uint32_t app, size, ram_start, entry, src, tag, rsp = 0, v;
+    uint32_t key = NXP_HSE_KEY_NVM(0, 0);
+    uint32_t dest, reset;
+    int ret;
+#ifdef NXP_HSE_SYSIMG_OFFSET
+    uint32_t end, fw, low;
+#else
+    uint64_t t0;
+#endif
+
+    if ((rd32(S32G2_PMC_NCSPD_STAT) & S32G2_PMC_EFUSE_AT_GND) == 0) {
+        wolfBoot_printf("HSE: not provisioning, the fuse supply is on\n");
+        return;
+    }
+    if ((nxp_hse_status() & (NXP_HSE_STATUS_INIT_OK |
+            NXP_HSE_STATUS_INSTALL_OK)) != NXP_HSE_STATUS_INIT_OK) {
+        wolfBoot_printf("HSE: not provisioning, HSE is not running or has a "
+            "system image (status 0x%x)\n", (unsigned int)nxp_hse_status());
+        return;
+    }
+    if (s32g2_qspi_read(0, hdr, sizeof(hdr)) != 0 || hdr[0] != 0xD1) {
+        wolfBoot_printf("HSE: not provisioning, no boot header in the NOR\n");
+        return;
+    }
+    app = get32(hdr + 0x20);
+#ifdef NXP_HSE_SYSIMG_OFFSET
+    fw = get32(hdr + 0x18);
+    /* Later boots find the system image through the IVT: an IVT naming
+     * another place would never find the one stored here. */
+    if (get32(hdr + 0x34) != 0 && get32(hdr + 0x34) != NXP_HSE_SYSIMG_OFFSET) {
+        wolfBoot_printf("HSE: not provisioning, the IVT points at a system "
+            "image at 0x%x, not at 0x%x\n", (unsigned int)get32(hdr + 0x34),
+            (unsigned int)NXP_HSE_SYSIMG_OFFSET);
+        return;
+    }
+#endif
+    if (!qspi_range_ok(app, sizeof(hdr)) ||
+            s32g2_qspi_read(app, hdr, sizeof(hdr)) != 0 || hdr[0] != 0xD5) {
+        wolfBoot_printf("HSE: not provisioning, no application header at "
+            "0x%x\n", (unsigned int)app);
+        return;
+    }
+    ram_start = get32(hdr + 4);
+    entry = get32(hdr + 8);
+    size = get32(hdr + 12);
+    src = app + 0x40;
+    tag = (src + size + 15U) & ~15U;
+    /* The Boot ROM loads the image to SRAM: HSE must copy it there too. */
+    if (size == 0 || size > HSE_BUF_IMAGE_MAX ||
+            !qspi_range_ok(src, (int)size) ||
+            ram_start < S32G2_SRAM_BASE ||
+            ram_start - S32G2_SRAM_BASE >= S32G2_SRAM_SIZE ||
+            size > S32G2_SRAM_SIZE - (ram_start - S32G2_SRAM_BASE) ||
+            entry < ram_start || entry - ram_start >= size) {
+        wolfBoot_printf("HSE: not provisioning, image 0x%x bytes at 0x%x, "
+            "entry 0x%x, out of range\n", (unsigned int)size,
+            (unsigned int)ram_start, (unsigned int)entry);
+        return;
+    }
+    if (!qspi_range_ok(tag, HSE_SIG_BLOCK_SIZE) ||
+            s32g2_qspi_read(tag, sig, HSE_SIG_BLOCK_SIZE) != 0 ||
+            hse_buf_differs(sig, (const uint8_t*)"HSES", 4) ||
+            get32(sig + HSE_SIG_LEN) != size) {
+        wolfBoot_printf("HSE: no signature block at 0x%x\n",
+            (unsigned int)tag);
+        return;
+    }
+#ifdef NXP_HSE_SYSIMG_OFFSET
+    dest = ram_start;
+    reset = entry;
+#else
+    dest = (uint32_t)HSE_BUF_COPY;
+    reset = (uint32_t)HSE_BUF_COPY + (entry - ram_start);
+#endif
+    wolfBoot_printf("HSE: image 0x%x + 0x%x -> 0x%x, entry 0x%x, "
+        "signature at 0x%x\n", (unsigned int)src, (unsigned int)size,
+        (unsigned int)dest, (unsigned int)reset, (unsigned int)tag);
+
+    *used = 1;
+    memset((uint8_t*)HSE_BUF_SMALL, 0, 0x1000);
+    memcpy((uint8_t*)HSE_BUF_NVM_CAT, nvm_cat, sizeof(nvm_cat));
+    memcpy((uint8_t*)HSE_BUF_RAM_CAT, ram_cat, sizeof(ram_cat));
+    memcpy((uint8_t*)HSE_BUF_PUB, sig + HSE_SIG_PUB, 64);
+    memcpy((uint8_t*)HSE_BUF_SIG_R, sig + HSE_SIG_R, 32);
+    memcpy((uint8_t*)HSE_BUF_SIG_S, sig + HSE_SIG_S, 32);
+    put32le((uint8_t*)HSE_BUF_LEN_INOUT, HSE_BUF_SYSIMG_SZ);
+    if (s32g2_qspi_read(src, (uint8_t*)HSE_BUF_IMAGE, size) != 0) {
+        wolfBoot_printf("HSE: not provisioning, cannot read the image at "
+            "0x%x\n", (unsigned int)src);
+        return;
+    }
+    memset((uint8_t*)HSE_BUF_COPY, 0, size);
+    flush_dcache_range(S32G2_HSE_BUF, HSE_BUF_END);
+
+    ret = nxp_hse_format_catalogs(HSE_BUF_NVM_CAT, HSE_BUF_RAM_CAT, &rsp);
+    if (hse_result("format key catalogs", ret, rsp) != 0)
+        return;
+    ret = nxp_hse_import_ecc_pub(key, NXP_HSE_CURVE_P256, 256,
+        HSE_BUF_KEY_INFO, HSE_BUF_PUB, &rsp);
+    if (hse_result("import P-256 public key", ret, rsp) != 0)
+        return;
+    ret = nxp_hse_smr_install(0, HSE_BUF_SMR, src, dest, size,
+        NXP_HSE_MEDIUM_QSPI, key, tag + HSE_SIG_R, tag + HSE_SIG_S,
+        HSE_BUF_IMAGE, HSE_BUF_SIG_R, HSE_BUF_SIG_S, 32, &rsp);
+    if (hse_result("install SMR 0 (signature checked)", ret, rsp) != 0)
+        return;
+    ret = nxp_hse_cr_install(0, HSE_BUF_CR, S32G2_HSE_CORE_A53_0, 1, reset,
+        &rsp);
+    if (hse_result("install core reset entry 0", ret, rsp) != 0)
+        return;
+    ret = nxp_hse_sysimg_size(HSE_BUF_SIZE_OUT, &rsp);
+    if (hse_result("system image size", ret, rsp) != 0)
+        return;
+    ret = nxp_hse_sysimg_publish(HSE_BUF_OFFSET_OUT, HSE_BUF_LEN_INOUT,
+        HSE_BUF_SYSIMG, &rsp);
+    if (hse_result("publish system image", ret, rsp) != 0)
+        return;
+    v = get32((uint8_t*)HSE_BUF_LEN_INOUT);
+    /* HSE publishes what fits: a system image larger than the buffer would
+     * arrive cut short. */
+    if (get32((uint8_t*)HSE_BUF_SIZE_OUT) > HSE_BUF_SYSIMG_SZ) {
+        wolfBoot_printf("HSE: system image of %u bytes does not fit the "
+            "buffer\n", (unsigned int)get32((uint8_t*)HSE_BUF_SIZE_OUT));
+        return;
+    }
+
+#ifdef NXP_HSE_SYSIMG_OFFSET
+    if (v == 0 || v > HSE_BUF_SYSIMG_SZ ||
+            get32((uint8_t*)HSE_BUF_OFFSET_OUT) != 0) {
+        wolfBoot_printf("HSE: unexpected system image, not stored\n");
+        return;
+    }
+    /* Erase works in whole sectors: keep them off this boot image and the
+     * HSE firmware behind it (its length is not in the IVT, so its largest
+     * size is assumed), inside the device and below the BOOT partition
+     * where there is one. */
+    low = tag + HSE_SIG_BLOCK_SIZE;
+    if (fw > S32G2_QSPI_FLASH_SIZE)
+        low = S32G2_QSPI_FLASH_SIZE;
+    else if (fw != 0 && fw + HSE_FW_MAX > low)
+        low = fw + HSE_FW_MAX;
+    end = (NXP_HSE_SYSIMG_OFFSET + v + FLASH_SECTOR_SIZE - 1) &
+        ~(FLASH_SECTOR_SIZE - 1);
+    if ((NXP_HSE_SYSIMG_OFFSET & ~(FLASH_SECTOR_SIZE - 1)) < low ||
+#if defined(EXT_FLASH) && defined(WOLFBOOT_PARTITION_BOOT_ADDRESS)
+            end > WOLFBOOT_PARTITION_BOOT_ADDRESS ||
+            (WOLFBOOT_PARTITION_UPDATE_ADDRESS != 0 &&
+                end > WOLFBOOT_PARTITION_UPDATE_ADDRESS) ||
+            (WOLFBOOT_PARTITION_SWAP_ADDRESS != 0 &&
+                end > WOLFBOOT_PARTITION_SWAP_ADDRESS) ||
+#endif
+            !qspi_range_ok(NXP_HSE_SYSIMG_OFFSET,
+                (int)(end - NXP_HSE_SYSIMG_OFFSET))) {
+        wolfBoot_printf("HSE: no room for the system image at NOR 0x%x "
+            "(lowest offset 0x%x), not stored\n",
+            (unsigned int)NXP_HSE_SYSIMG_OFFSET,
+            (unsigned int)((low + FLASH_SECTOR_SIZE - 1) &
+                ~(FLASH_SECTOR_SIZE - 1)));
+        return;
+    }
+    ret = hse_qspi_reinit();
+    if (ret == 0)
+        ret = s32g2_qspi_erase(NXP_HSE_SYSIMG_OFFSET, v);
+    if (ret == 0)
+        ret = s32g2_qspi_write(NXP_HSE_SYSIMG_OFFSET,
+            (const uint8_t*)HSE_BUF_SYSIMG, v);
+    if (ret == 0)
+        ret = s32g2_qspi_read(NXP_HSE_SYSIMG_OFFSET, (uint8_t*)HSE_BUF_IMAGE,
+            v);
+    if (ret == 0 && hse_buf_differs((uint8_t*)HSE_BUF_IMAGE,
+            (uint8_t*)HSE_BUF_SYSIMG, v))
+        ret = -1;
+    wolfBoot_printf("HSE: system image %s at NOR 0x%x (%u bytes)\n",
+        ret == 0 ? "stored" : "NOT stored",
+        (unsigned int)NXP_HSE_SYSIMG_OFFSET, (unsigned int)v);
+#else
+    t0 = hal_get_timer_us();
+    ret = nxp_hse_smr_verify(0, &rsp);
+    if (hse_result("HSE loads and verifies SMR 0 from the NOR", ret,
+            rsp) == 0)
+        wolfBoot_printf("HSE: verified in %u ms, copy %s\n",
+            (unsigned int)((hal_get_timer_us() - t0) / 1000),
+            hse_buf_differs((uint8_t*)HSE_BUF_COPY, (uint8_t*)HSE_BUF_IMAGE,
+                size) ? "DIFFERS" : "matches");
+    wolfBoot_printf("HSE: rehearsal only, system image (%u bytes) not "
+        "stored\n", (unsigned int)v);
+    (void)t0;
+    (void)v;
+    /* HSE used the QuadSPI controller for that. */
+    (void)hse_qspi_reinit();
+#endif
+}
+
+/* The buffers are ordinary DRAM the OS gets next: leave nothing of the key,
+ * the signature or the system image in them, whichever way setup ended. */
+static void s32g2_hse_provision(void)
+{
+    uint8_t sig[HSE_SIG_BLOCK_SIZE];
+    int used = 0;
+
+    s32g2_hse_setup(sig, &used);
+    nxp_hse_zeroize(sig, sizeof(sig));
+    if (used) {
+        nxp_hse_zeroize((uint8_t*)S32G2_HSE_BUF,
+            (uint32_t)(HSE_BUF_END - S32G2_HSE_BUF));
+        flush_dcache_range(S32G2_HSE_BUF, HSE_BUF_END);
+    }
+}
+#endif
+
+#ifdef S32G2_SERDES
+#define SS_PHY_GEN_CTRL             0x0
+#define SS_PHY_GEN_CTRL_REF_USE_PAD (1U << 17)
+#define SS_PHY_MPLLA_CTRL           0x10
+#define SS_PHY_MPLLA_CTRL_LOCKED    (3U << 30)
+#define SS_RW_REG_0                 0xF0
+#define SS_RW_REG_0_MODE_MASK       0x7U        /* 0: PCIe on both lanes */
+#define SS_RW_REG_0_PHY_CR_SEL      (1U << 9)
+#define SS_RW_REG_0_CLKEN           (1U << 23)  /* internal reference */
+#define SS_PE0_GEN_CTRL_1           0x1050
+#define SS_PE0_GEN_CTRL_1_RC        0x4U
+#define SS_PE0_GEN_CTRL_3           0x1058
+#define SS_PE0_GEN_CTRL_3_LTSSM_EN  (1U << 0)
+#define SS_PHY_REG_ADDR             0x3008
+#define SS_PHY_REG_ADDR_EN          (1U << 31)
+#define SS_PHY_REG_DATA             0x300C
+#define PHY_RX_EQ_DELTA_IQ_OVRD(l)  (0x3019U + (l) * 0x100U)
+#define MC_RGM_PRST0_SERDES0        (1U << 4)
+#define MC_RGM_PRST0_PCIE0_CTRL     (1U << 5)
+#define MC_RGM_PRST0_PCIE0          \
+    (MC_RGM_PRST0_SERDES0 | MC_RGM_PRST0_PCIE0_CTRL)
+#define SERDES_MPLL_LOCK_US         20000U
+
+static void s32g2_serdes_phy_write(uint32_t reg, uint32_t val)
+{
+    uintptr_t ss = S32G2_SERDES0_SS_BASE;
+
+    wr32(ss + SS_PHY_REG_ADDR, reg | SS_PHY_REG_ADDR_EN);
+    hal_delay_us(100);
+    wr32(ss + SS_PHY_REG_DATA,
+        (rd32(ss + SS_PHY_REG_DATA) & ~0xFFU) | (val & 0xFFU));
+    hal_delay_us(100);
+}
+
+/* NXP BSP 27 and 28 kernels start their PCIe driver only if the boot loader
+ * left the PHY running, the controller a root complex and link training
+ * enabled; they train the link themselves. SerDes0 as PCIe on both lanes,
+ * 100 MHz reference from the board. */
+static void s32g2_serdes_pcie0_init(void)
+{
+    uintptr_t ss = S32G2_SERDES0_SS_BASE;
+    uint64_t end;
+    uint32_t lane;
+
+    pll_odiv_set(S32G2_PERIPH_PLL_BASE, 0, 20);
+    wr32(ss + SS_PE0_GEN_CTRL_3,
+        rd32(ss + SS_PE0_GEN_CTRL_3) & ~SS_PE0_GEN_CTRL_3_LTSSM_EN);
+
+    wr32(MC_RGM_PRST(0), rd32(MC_RGM_PRST(0)) | MC_RGM_PRST0_PCIE0);
+    (void)poll_set(MC_RGM_PSTAT(0), MC_RGM_PRST0_SERDES0);
+    (void)poll_set(MC_RGM_PSTAT(0), MC_RGM_PRST0_PCIE0_CTRL);
+    wr32(ss + SS_RW_REG_0, rd32(ss + SS_RW_REG_0) & ~SS_RW_REG_0_MODE_MASK);
+    hal_delay_us(100);
+    wr32(MC_RGM_PRST(0), rd32(MC_RGM_PRST(0)) & ~MC_RGM_PRST0_PCIE0);
+    if (poll_clear(MC_RGM_PSTAT(0), MC_RGM_PRST0_PCIE0) != 0) {
+        wolfBoot_printf("s32g2: SerDes0 stays in reset, PCIe not set up\n");
+        return;
+    }
+
+    wr32(ss + SS_PHY_GEN_CTRL,
+        rd32(ss + SS_PHY_GEN_CTRL) | SS_PHY_GEN_CTRL_REF_USE_PAD);
+    wr32(ss + SS_RW_REG_0, rd32(ss + SS_RW_REG_0) & ~SS_RW_REG_0_CLKEN);
+    end = hal_get_timer_us() + SERDES_MPLL_LOCK_US;
+    while ((rd32(ss + SS_PHY_MPLLA_CTRL) & SS_PHY_MPLLA_CTRL_LOCKED) !=
+            SS_PHY_MPLLA_CTRL_LOCKED) {
+        if (hal_get_timer_us() > end) {
+            wolfBoot_printf("s32g2: SerDes0 PLL not locked (0x%x), PCIe not "
+                "set up\n", (unsigned int)rd32(ss + SS_PHY_MPLLA_CTRL));
+            return;
+        }
+    }
+
+    /* Receiver equalization override on both lanes (NXP erratum
+     * TKT0527889). */
+    wr32(ss + SS_RW_REG_0, rd32(ss + SS_RW_REG_0) | SS_RW_REG_0_PHY_CR_SEL);
+    for (lane = 0; lane < 2; lane++) {
+        s32g2_serdes_phy_write(PHY_RX_EQ_DELTA_IQ_OVRD(lane), 0x03);
+        s32g2_serdes_phy_write(PHY_RX_EQ_DELTA_IQ_OVRD(lane), 0x13);
+    }
+
+    wr32(ss + SS_PE0_GEN_CTRL_1, SS_PE0_GEN_CTRL_1_RC);
+    wr32(ss + SS_PE0_GEN_CTRL_3,
+        rd32(ss + SS_PE0_GEN_CTRL_3) | SS_PE0_GEN_CTRL_3_LTSSM_EN);
+    wolfBoot_printf("s32g2: PCIe0 PHY up, root complex\n");
+}
+#endif
+
+#ifdef NXP_HSE
+/* A DCD that switched the fuse programming supply on for HSE (GPIO25 on the
+ * RDB2 and GoldBox) leaves it on. HSE writes fuses only while it starts, so
+ * nothing after that needs the supply; the rail takes tens of ms to
+ * discharge. */
+static void s32g2_efuse_supply_off(void)
+{
+    uint64_t end;
+
+    if ((rd32(S32G2_PMC_NCSPD_STAT) & S32G2_PMC_EFUSE_AT_GND) != 0)
+        return;
+    wr8(S32G2_SIUL2_0_GPDO25, 0);
+    end = hal_get_timer_us() + 500000;
+    while ((rd32(S32G2_PMC_NCSPD_STAT) & S32G2_PMC_EFUSE_AT_GND) == 0 &&
+            hal_get_timer_us() < end)
+        ;
+    wolfBoot_printf("s32g2: fuse supply switched %s\n",
+        (rd32(S32G2_PMC_NCSPD_STAT) & S32G2_PMC_EFUSE_AT_GND) != 0 ?
+        "off" : "off, but it still reads ON");
+}
+#endif
+
 void hal_init(void)
 {
     s32g2_console_init();
     wolfBoot_printf("wolfBoot S32G2 (EL%d, running from SRAM)\n",
         (int)current_el());
     s32g2_soc_init();
+#ifdef S32G2_SERDES
+    s32g2_serdes_pcie0_init();
+#endif
+#ifdef NXP_HSE
+    wolfBoot_printf("s32g2: fuse supply %s\n",
+        (rd32(S32G2_PMC_NCSPD_STAT) & S32G2_PMC_EFUSE_AT_GND) != 0 ?
+        "off" : "ON");
+    nxp_hse_report();
+#if defined(NXP_HSE_PROVISION) && defined(S32G2_QSPI)
+    s32g2_hse_provision();
+#endif
+    /* Off once HSE runs and the provisioning step has read it, so no
+     * later stop leaves it on. */
+    if ((nxp_hse_status() & NXP_HSE_STATUS_INIT_OK) != 0)
+        s32g2_efuse_supply_off();
+#endif
 }
 
 void hal_prepare_boot(void)
@@ -2034,6 +2486,9 @@ void hal_prepare_boot(void)
     /* The BSP Linux QuadSPI driver assumes a 200 MHz serial clock and never
      * changes this divider; at a slower clock its DLL lock wait never ends. */
     (void)s32g2_cgm_div_set(S32G2_MC_CGM0_BASE, 12, 0, S32G2_QSPI_2X_OS_DIV);
+#ifdef NXP_HSE
+    s32g2_efuse_supply_off();
+#endif
 }
 
 /* No internal flash: wolfBoot runs from SRAM. Provide the required no-op
