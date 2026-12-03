@@ -76,7 +76,7 @@ extern wc_Sm4 sm4_dec, sm4_enc;
 #define crypto_set_iv(n,a) sm4_set_iv(n, a)
 
 int sm4_init(void);
-void sm4_set_iv(uint8_t *nonce, uint32_t address);
+int sm4_set_iv(uint8_t *nonce, uint32_t address);
 
 #elif defined(ENCRYPT_PKCS11)
 #include "wolfboot/wcs_pkcs11.h"

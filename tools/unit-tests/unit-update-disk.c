@@ -42,6 +42,13 @@ static int mock_authenticity_saw_not_ext;
 static int mock_verify_authenticity_ret;
 static int mock_part_mismatch_part;
 static int mock_last_read_part;
+/* Cipher failures to inject: the header IV (counter 0), the payload IV and
+ * the payload decryption, each for this many calls */
+static int mock_fail_header_iv;
+static int mock_fail_payload_iv;
+static int mock_fail_payload_decrypt;
+static int mock_fail_header_decrypt;
+static int mock_ctx_wiped_at_boot;
 
 ChaCha chacha;
 
@@ -95,11 +102,18 @@ static void reset_mocks(void)
     mock_flash_protect_called = 0;
     mock_flash_protect_addr = 0;
     mock_flash_protect_len = 0;
+    mock_fail_header_iv = 0;
+    mock_fail_payload_iv = 0;
+    mock_fail_payload_decrypt = 0;
+    mock_fail_header_decrypt = 0;
+    mock_ctx_wiped_at_boot = 0;
     wolfBoot_panicked = 0;
 }
 
 int chacha_init(void)
 {
+    /* Stands in for the expanded key held in the context */
+    memset(&chacha, 0x5A, sizeof(chacha));
     return 0;
 }
 
@@ -107,14 +121,30 @@ int wc_Chacha_SetIV(ChaCha* ctx, const byte* inIv, word32 counter)
 {
     (void)ctx;
     (void)inIv;
-    (void)counter;
+    if ((counter == 0) && (mock_fail_header_iv > 0)) {
+        mock_fail_header_iv--;
+        return -1;
+    }
+    if ((counter != 0) && (mock_fail_payload_iv > 0)) {
+        mock_fail_payload_iv--;
+        return -1;
+    }
     return 0;
 }
 
 int wc_Chacha_Process(ChaCha* ctx, byte* output, const byte* input, word32 msglen)
 {
     (void)ctx;
+    if ((msglen == TEST_PAYLOAD_SIZE) && (mock_fail_payload_decrypt > 0)) {
+        mock_fail_payload_decrypt--;
+        return -1;
+    }
     memmove(output, input, msglen);
+    /* The header still decrypts to a valid one: only the return code fails */
+    if ((msglen == IMAGE_HEADER_SIZE) && (mock_fail_header_decrypt > 0)) {
+        mock_fail_header_decrypt--;
+        return -1;
+    }
     return 0;
 }
 
@@ -128,7 +158,7 @@ void wc_ForceZero(void* mem, size_t len)
 
 int wolfBoot_initialize_encryption(void)
 {
-    return 0;
+    return chacha_init();
 }
 
 int wolfBoot_get_encrypt_key(uint8_t *key, uint8_t *nonce)
@@ -229,8 +259,15 @@ void hal_prepare_boot(void)
 
 void do_boot(const uint32_t *address)
 {
+    size_t i;
+
     mock_do_boot_called++;
     mock_boot_address = address;
+    mock_ctx_wiped_at_boot = 1;
+    for (i = 0; i < sizeof(chacha); i++) {
+        if (((const uint8_t *)&chacha)[i] != 0)
+            mock_ctx_wiped_at_boot = 0;
+    }
 }
 
 int hal_flash_protect(haladdr_t address, int len)
@@ -286,6 +323,72 @@ START_TEST(test_update_disk_zeroizes_key_material_before_boot)
     for (i = 0; i < ENCRYPT_NONCE_SIZE; i++) {
         ck_assert_uint_eq(disk_encrypt_nonce[i], 0);
     }
+    ck_assert_int_eq(mock_ctx_wiped_at_boot, 1);
+}
+END_TEST
+
+/* Both slots at the same version, so the failover is not a downgrade */
+START_TEST(test_update_disk_payload_iv_failure_skips_the_slot)
+{
+    reset_mocks();
+    build_image(part_b_image, 1, 0xB2);
+    mock_fail_payload_iv = 1;
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(wolfBoot_panicked, 0);
+    ck_assert_int_eq(mock_do_boot_called, 1);
+    ck_assert_uint_eq(load_buffer[0], 0xB2);
+}
+END_TEST
+
+START_TEST(test_update_disk_payload_decrypt_failure_skips_the_slot)
+{
+    reset_mocks();
+    build_image(part_b_image, 1, 0xB2);
+    mock_fail_payload_decrypt = 1;
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(wolfBoot_panicked, 0);
+    ck_assert_int_eq(mock_do_boot_called, 1);
+    ck_assert_uint_eq(load_buffer[0], 0xB2);
+}
+END_TEST
+
+START_TEST(test_update_disk_header_decrypt_failure_skips_the_slot)
+{
+    reset_mocks();
+    build_image(part_b_image, 1, 0xB2);
+    mock_fail_header_decrypt = 1;
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(wolfBoot_panicked, 0);
+    ck_assert_int_eq(mock_do_boot_called, 1);
+    ck_assert_uint_eq(load_buffer[0], 0xB2);
+}
+END_TEST
+
+START_TEST(test_update_disk_decrypt_failures_fail_closed)
+{
+    reset_mocks();
+    mock_fail_payload_decrypt = 1000;
+    wolfBoot_start();
+    ck_assert_int_eq(mock_do_boot_called, 0);
+    ck_assert_int_ne(wolfBoot_panicked, 0);
+
+    reset_mocks();
+    mock_fail_header_iv = 1000;
+    wolfBoot_start();
+    ck_assert_int_eq(mock_do_boot_called, 0);
+    ck_assert_int_ne(wolfBoot_panicked, 0);
+
+    reset_mocks();
+    mock_fail_header_decrypt = 1000;
+    wolfBoot_start();
+    ck_assert_int_eq(mock_do_boot_called, 0);
+    ck_assert_int_ne(wolfBoot_panicked, 0);
 }
 END_TEST
 
@@ -488,6 +591,10 @@ Suite *wolfboot_suite(void)
 
     tcase_add_test(tc, test_update_disk_zeroizes_key_material_on_panic);
     tcase_add_test(tc, test_update_disk_zeroizes_key_material_before_boot);
+    tcase_add_test(tc, test_update_disk_payload_iv_failure_skips_the_slot);
+    tcase_add_test(tc, test_update_disk_payload_decrypt_failure_skips_the_slot);
+    tcase_add_test(tc, test_update_disk_header_decrypt_failure_skips_the_slot);
+    tcase_add_test(tc, test_update_disk_decrypt_failures_fail_closed);
     tcase_add_test(tc, test_update_disk_prefers_primary_partition_when_versions_equal);
     tcase_add_test(tc, test_update_disk_boots_from_A_when_B_is_blank);
     tcase_add_test(tc, test_update_disk_boots_from_B_when_A_is_blank);
