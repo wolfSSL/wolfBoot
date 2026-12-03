@@ -3369,8 +3369,11 @@ int aes_init(void)
 
     XMEMSET(&aes_enc, 0, sizeof(aes_enc));
     XMEMSET(&aes_dec, 0, sizeof(aes_dec));
-    wc_AesInit(&aes_enc, NULL, WOLFBOOT_DEVID_CRYPT);
-    wc_AesInit(&aes_dec, NULL, WOLFBOOT_DEVID_CRYPT);
+    if ((wc_AesInit(&aes_enc, NULL, WOLFBOOT_DEVID_CRYPT) != 0) ||
+            (wc_AesInit(&aes_dec, NULL, WOLFBOOT_DEVID_CRYPT) != 0)) {
+        ret = -1;
+        goto exit;
+    }
 
     if (!encrypt_key_is_valid(key, ENCRYPT_KEY_SIZE)) {
         ret = -1;
@@ -3402,14 +3405,26 @@ int aes_init(void)
 
     /* AES_ENCRYPTION is used for both directions in CTR
      * IV is set later with "wc_AesSetIV" */
-    wc_AesSetKeyDirect(&aes_enc, key, ENCRYPT_KEY_SIZE, NULL, AES_ENCRYPTION);
-    wc_AesSetKeyDirect(&aes_dec, key, ENCRYPT_KEY_SIZE, NULL, AES_ENCRYPTION);
+    if ((wc_AesSetKeyDirect(&aes_enc, key, ENCRYPT_KEY_SIZE, NULL,
+                AES_ENCRYPTION) != 0) ||
+            (wc_AesSetKeyDirect(&aes_dec, key, ENCRYPT_KEY_SIZE, NULL,
+                AES_ENCRYPTION) != 0)) {
+        ret = -1;
+        goto exit;
+    }
 
     /* Set global IV nonce used in aes_set_iv */
     XMEMCPY(encrypt_iv_nonce, stored_nonce, ENCRYPT_NONCE_SIZE);
     encrypt_initialized = 1;
 
 exit:
+    if (ret != 0) {
+        wc_AesFree(&aes_enc);
+        wc_AesFree(&aes_dec);
+        ForceZero(&aes_enc, sizeof(aes_enc));
+        ForceZero(&aes_dec, sizeof(aes_dec));
+        encrypt_initialized = 0;
+    }
 #if defined(CUSTOM_ENCRYPT_KEY) && !defined(WOLFBOOT_RENESAS_TSIP)
     ForceZero(key, sizeof(key));
     ForceZero(stored_nonce, sizeof(stored_nonce));
@@ -3479,22 +3494,35 @@ int sm4_init(void)
 
     XMEMSET(&sm4_enc, 0, sizeof(sm4_enc));
     XMEMSET(&sm4_dec, 0, sizeof(sm4_dec));
-    wc_Sm4Init(&sm4_enc, NULL, WOLFBOOT_DEVID_CRYPT);
-    wc_Sm4Init(&sm4_dec, NULL, WOLFBOOT_DEVID_CRYPT);
+    if ((wc_Sm4Init(&sm4_enc, NULL, WOLFBOOT_DEVID_CRYPT) != 0) ||
+            (wc_Sm4Init(&sm4_dec, NULL, WOLFBOOT_DEVID_CRYPT) != 0)) {
+        ret = -1;
+        goto exit;
+    }
 
     if (!encrypt_key_is_valid(key, ENCRYPT_KEY_SIZE)) {
         ret = -1;
         goto exit;
     }
 
-    wc_Sm4SetKey(&sm4_enc, key, ENCRYPT_KEY_SIZE);
-    wc_Sm4SetKey(&sm4_dec, key, ENCRYPT_KEY_SIZE);
+    if ((wc_Sm4SetKey(&sm4_enc, key, ENCRYPT_KEY_SIZE) != 0) ||
+            (wc_Sm4SetKey(&sm4_dec, key, ENCRYPT_KEY_SIZE) != 0)) {
+        ret = -1;
+        goto exit;
+    }
 
     /* Set global IV nonce used in sm4_set_iv */
     XMEMCPY(encrypt_iv_nonce, stored_nonce, ENCRYPT_NONCE_SIZE);
     encrypt_initialized = 1;
 
 exit:
+    if (ret != 0) {
+        wc_Sm4Free(&sm4_enc);
+        wc_Sm4Free(&sm4_dec);
+        ForceZero(&sm4_enc, sizeof(sm4_enc));
+        ForceZero(&sm4_dec, sizeof(sm4_dec));
+        encrypt_initialized = 0;
+    }
 #ifdef CUSTOM_ENCRYPT_KEY
     ForceZero(key, sizeof(key));
     ForceZero(stored_nonce, sizeof(stored_nonce));
@@ -3510,14 +3538,19 @@ exit:
  *
  * @param nonce Pointer to the 16-byte nonce (IV) buffer.
  * @param iv_ctr The IV counter value.
+ *
+ * @return 0 if successful, a wolfCrypt error code on failure.
  */
-void sm4_set_iv(uint8_t *nonce, uint32_t iv_ctr)
+int sm4_set_iv(uint8_t *nonce, uint32_t iv_ctr)
 {
+    int ret;
     uint32_t iv_buf[ENCRYPT_BLOCK_SIZE / sizeof(uint32_t)];
     encrypt_build_ctr_iv(nonce, iv_ctr, iv_buf);
-    wc_Sm4SetIV(&sm4_enc, (byte *)iv_buf);
-    wc_Sm4SetIV(&sm4_dec, (byte *)iv_buf);
+    ret = wc_Sm4SetIV(&sm4_enc, (byte *)iv_buf);
+    if (ret == 0)
+        ret = wc_Sm4SetIV(&sm4_dec, (byte *)iv_buf);
     ForceZero(iv_buf, sizeof(iv_buf));
+    return ret;
 }
 
 #elif defined(ENCRYPT_PKCS11)
