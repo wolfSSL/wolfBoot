@@ -25,7 +25,9 @@ rm -f src/keystore.c
 make -s wolfboot.elf wolfboot.bin >/dev/null || exit 1
 
 revoked() {
-    if [ -s sim_revoked_keys.dd ]; then
+    if [ "$SIM_TPM_POLICY" = 1 ]; then
+        sim_policy revoked
+    elif [ -s sim_revoked_keys.dd ]; then
         od -An -tx4 sim_revoked_keys.dd | tr -d ' '
     else
         echo none
@@ -72,14 +74,23 @@ sim_assemble "$W/k1v2tail.bin" -
 sim_expect "revocation mask outside the signed header is refused" "PANIC" "$(sim_boot)"
 sim_expect "unsigned revocation mask revokes nothing" "none" "$(revoked)"
 
+if [ "$SIM_TPM_POLICY" = 1 ]; then
+    ./tools/tpm/policy_nv -foreign >/dev/null 2>&1 || exit 1
+    sim_assemble "$W/k1v2.bin" -
+    sim_expect "revocation index not created by wolfBoot is refused" "PANIC" \
+        "$(sim_boot)"
+fi
+
 sim_policy_reset
 sim_assemble "$W/k1v2short.bin" -
 sim_expect "revocation mask that is not 4 bytes is refused" "PANIC" "$(sim_boot)"
 
-sim_policy_reset
-sim_assemble "$W/k0v1.bin" -
-printf 'xx' > sim_revoked_keys.dd
-sim_expect "unreadable revocation mask refuses every key" "PANIC" "$(sim_boot)"
+if [ "$SIM_TPM_POLICY" = 0 ]; then
+    sim_policy_reset
+    sim_assemble "$W/k0v1.bin" -
+    printf 'xx' > sim_revoked_keys.dd
+    sim_expect "unreadable revocation mask refuses every key" "PANIC" "$(sim_boot)"
+fi
 
 sim_policy_reset
 sim_assemble "$W/k0v1.bin" "$W/k1v2rev.bin"

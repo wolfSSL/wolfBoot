@@ -1799,6 +1799,23 @@ void RAMFUNCTION wolfBoot_start(void)
      * wolfBoot set them up. */
     wolfBoot_hook_preboot(&os_image);
 #endif
+#if defined(WOLFBOOT_TPM_POLICY_NV) && !defined(WOLFBOOT_FSP)
+#ifdef DISK_ENCRYPT
+    /* Nothing after this needs the key; the boot hook still reads the header */
+    disk_crypto_clear();
+#endif
+#if !defined(WOLFBOOT_ANTI_ROLLBACK) && !defined(ARCH_SIM)
+    if (wolfBoot_tpm_policy_nv_lock() != 0) {
+        wolfBoot_printf("Error locking the TPM platform hierarchy\n");
+#ifdef DISK_ENCRYPT
+        disk_decrypted_header_clear(dec_hdr);
+#endif
+        wolfBoot_panic();
+    }
+#endif
+    /* The x86 FSP do_boot() does this there */
+    wolfBoot_tpm2_deinit();
+#endif
     hal_prepare_boot();
 
 #ifdef WOLFBOOT_HOOK_BOOT

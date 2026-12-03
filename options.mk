@@ -1406,6 +1406,21 @@ ifeq ($(SECURITY_VERSION),1)
   CFLAGS+= -D"WOLFBOOT_SECURITY_VERSION"
 endif
 
+# Key revocation and security version storage in TPM NV bit-field indices
+ifeq ($(WOLFBOOT_TPM_POLICY_NV),1)
+  ifeq ($(filter 1,$(KEY_REVOCATION) $(SECURITY_VERSION)),)
+    $(error WOLFBOOT_TPM_POLICY_NV=1 needs KEY_REVOCATION=1 or SECURITY_VERSION=1)
+  endif
+  ifneq ($(WOLFTPM),1)
+    $(error WOLFBOOT_TPM_POLICY_NV=1 needs WOLFTPM=1)
+  endif
+  ifeq ($(TARGET),zynq)
+    $(error WOLFBOOT_TPM_POLICY_NV=1 is not supported on zynq, which keeps the policy in user eFuses)
+  endif
+  CFLAGS+= -D"WOLFBOOT_TPM_POLICY_NV"
+  OBJS+=./src/tpm_policy_nv.o
+endif
+
 ifeq ($(ALLOW_DOWNGRADE),1)
   $(warning ALLOW_DOWNGRADE=1 disables anti-rollback enforcement; signed older firmware images can replace newer ones)
   CFLAGS+= -D"ALLOW_DOWNGRADE"

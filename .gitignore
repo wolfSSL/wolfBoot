@@ -132,6 +132,7 @@ tools/tpm/pcr_reset
 tools/tpm/pcr_extend
 tools/tpm/policy_create
 tools/tpm/policy_sign
+tools/tpm/policy_nv
 config/*.ld
 config/*.sct
 test-lib

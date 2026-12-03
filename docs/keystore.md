@@ -245,6 +245,8 @@ The mask is applied only from a confirmed application image (`HDR_IMG_TYPE_APP`)
 
 The simulator stores the mask in `sim_revoked_keys.dd`.
 
+`WOLFBOOT_TPM_POLICY_NV=1` keeps the mask in a TPM NV bit-field index (`TPM_NT_BITS`, default 0x01400401) that wolfBoot creates under the platform hierarchy on first use and writes only with `TPM2_NV_SetBits`. An index it did not create, or cannot read, revokes every key. wolfBoot disables the platform hierarchy before handoff, also in TrustZone builds that keep the TPM for secure services, so the OS cannot delete the index; a replaced TPM starts with nothing revoked. `tools/tpm/policy_nv` prints the stored values.
+
 `KEY_REVOCATION` and `SECURITY_VERSION` need the verifying key in a keystore slot, so the build refuses them with Renesas TSIP/RSIP, the wolfHSM client, wolfHSM server certificate chains and `DUALBANK_SWAP`. They are also refused with `SELF_UPDATE_MONOLITHIC`, which replaces the application without committing its policy first.
 
 ## Build System Integration

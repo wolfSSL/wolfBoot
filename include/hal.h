@@ -165,7 +165,9 @@ int hal_raise_security_version(uint32_t svn);
 /* Highest floor the backend can store; an image above it is rejected rather
  * than booted with no floor. */
 #ifndef WOLFBOOT_SECURITY_VERSION_MAX
-    #if defined(ZYNQMP_EFUSE_SVN_NROWS)
+    #if defined(WOLFBOOT_TPM_POLICY_NV)
+        #define WOLFBOOT_SECURITY_VERSION_MAX 64U
+    #elif defined(ZYNQMP_EFUSE_SVN_NROWS)
         #define WOLFBOOT_SECURITY_VERSION_MAX \
             ((uint32_t)ZYNQMP_EFUSE_SVN_NROWS * 32U)
     #else

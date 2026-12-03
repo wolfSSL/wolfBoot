@@ -25,9 +25,28 @@ SIM_HDR_SIZE=$(cfg IMAGE_HEADER_SIZE)
 SIM_HDR_SIZE=${SIM_HDR_SIZE:-256}
 SIM_FAILS=0
 
+# With WOLFBOOT_TPM_POLICY_NV=1 the revocation mask and the security version
+# live in the TPM, read and cleared with tools/tpm/policy_nv.
+SIM_TPM_POLICY=0
+if grep -Eq '^WOLFBOOT_TPM_POLICY_NV\??=1' .config; then
+    SIM_TPM_POLICY=1
+    [ -x tools/tpm/policy_nv ] || {
+        echo "Build tools/tpm/policy_nv first (make tpmtools)." >&2
+        exit 1
+    }
+fi
+
+# sim_policy NAME: "revoked" mask (hex, or none) or "svn" floor from the TPM
+sim_policy() {
+    ./tools/tpm/policy_nv 2>/dev/null | sed -n "s/^$1 //p"
+}
+
 # sim_policy_reset: forget the stored revocation mask and security version
 sim_policy_reset() {
     rm -f sim_revoked_keys.dd sim_security_version.dd
+    if [ "$SIM_TPM_POLICY" = 1 ]; then
+        ./tools/tpm/policy_nv -clear >/dev/null 2>&1 || exit 1
+    fi
 }
 
 # sim_sign KEY VERSION OUT [sign options...]: sign test-app/image.elf to OUT
