@@ -7801,11 +7801,12 @@ The S32K1xx test application (`test-app/app_s32k1xx.c`) provides a feature-rich 
 | `trigger` | Set update flag if update image is in flash |
 | `update` | Receive firmware via XMODEM and trigger update |
 | `timestamp` | Show current system time (ms) |
-| `network` | Run the wolfIP network test |
+| `network` | Run the wolfIP network test (MCXE247 only) |
 | `reboot` | Perform software reset |
 
-Note: `network` requires `ENABLE_WOLFIP=1` and, optionally, `WOLFIP_SPEED_TEST=1`
-or `WOLFBOOT_TEST_TFTP=1`.
+Note: `network` is available on the MCXE247 only, and requires
+`ENABLE_WOLFIP=1` and, optionally, `WOLFIP_SPEED_TEST=1` or
+`WOLFBOOT_TEST_TFTP=1`.
 
 **UART Configuration:**
 - LPUART1: PTC7 (TX), PTC6 (RX)
@@ -7912,7 +7913,18 @@ apply to the MCXE247, with these differences:
   1 KB into the boot partition. The application's vector table is used in place,
   and with 163 interrupts it must be 1 KB aligned: with the default 256-byte
   header the core fetches the vectors of IRQ 48 and up (the ENET interrupts
-  among them) from the wrong slots.
+  among them) from the wrong slots. The network test app's linker script
+  stops the build when the vector table is not 1 KB aligned.
+  A bootloader finds the application at its own header size, so a board that
+  runs wolfBoot built with a 256-byte header cannot boot an image signed with
+  a 1024-byte one, or the other way around. To change the size, rebuild with
+  the new `IMAGE_HEADER_SIZE`, program `factory.bin` (bootloader and
+  application together) and erase the old update state (see
+  [Programming with pyOCD](#nxp-mcxe247-programming-with-pyocd)). Sign every
+  update image, and any older version kept for a rollback, again with the
+  new size: `make` signs `test-app/image_v1_signed.bin`, and
+  `IMAGE_HEADER_SIZE=1024 tools/keytools/sign --ecc256 --sha256
+  test-app/image.bin wolfboot_signing_private_key.der 2` signs version 2.
 - `mcxe247.config` sets `S32K1XX_CLOCK_80MHZ` and `S32K1XX_CODE_CACHE`, which
   run wolfBoot at 80 MHz from the board's 8 MHz crystal with the code cache on.
   On the FRDM-MCXE247 this cuts the time from `wolfBoot_start` to the jump to
@@ -8012,7 +8024,18 @@ pyocd pack install mcxe247vlq
 pyocd flash -t mcxe247vlq --base-address 0 factory.bin
 ```
 
-`pyocd flash` erases only the sectors it programs. Do not use
+`pyocd flash` erases only the sectors it programs. On a board that ran
+wolfBoot before, a staged update, the partition trailers and the swap sector
+then survive, and wolfBoot may resume or apply that old update at the next
+boot. Erase the boot partition's two trailer sectors, the update partition
+and the swap sector first, as the TRACE32 factory script does:
+
+```sh
+pyocd erase -t mcxe247vlq --sector 0xC2000-0x17D000
+pyocd flash -t mcxe247vlq --base-address 0 factory.bin
+```
+
+This keeps the Flash Configuration Field at 0x400. Do not use
 `pyocd erase --chip` on its own: it also erases the Flash Configuration
 Field, so the part comes back secured after the next reset (see the security
 byte below). Program `factory.bin` after a chip erase, before any reset.

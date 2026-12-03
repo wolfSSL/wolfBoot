@@ -34,5 +34,6 @@ int nxp_mcxe_enet_init(struct wolfIP_ll_dev *ll, const uint8_t *mac);
 int nxp_mcxe_enet_phy_addr(void);
 uint16_t nxp_mcxe_enet_phy_read(uint8_t reg);
 uint32_t nxp_mcxe_enet_link_up(void);
+void nxp_mcxe_enet_stop(void);
 
 #endif /* UNIT_NXP_MCXE_ENET_STUB_H */

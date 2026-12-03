@@ -64,6 +64,10 @@ SECTIONS
         . = ALIGN(4);
         _end_text = .;
     } > FLASH
+    /* The vector table is used in place, and with 163 interrupts VTOR needs
+     * it 1 KB aligned: IMAGE_HEADER_SIZE=1024 (mcxe247.config) */
+    ASSERT(_start_text % 1024 == 0,
+        "vector table not 1 KB aligned: set IMAGE_HEADER_SIZE=1024")
 
     .keystore :
     {

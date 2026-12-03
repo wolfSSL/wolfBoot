@@ -251,6 +251,13 @@ uint32_t nxp_mcxe_enet_link_up(void)
     return 0;
 }
 
+static int mock_stops;
+
+void nxp_mcxe_enet_stop(void)
+{
+    mock_stops++;
+}
+
 uint64_t wolfip_test_get_ms(void)
 {
     return mock_now;
@@ -283,6 +290,8 @@ static void setup(void)
     mock_tcp_in_len = 0;
     mock_tcp_in_pos = 0;
     mock_tcp_sends = 0;
+    speed_in_pass = 0;
+    speed_tests = 0;
 }
 
 /* Hand the board one header-only datagram and let it read it */
@@ -357,8 +366,8 @@ START_TEST(test_udp_rx_lifecycle)
     ck_assert_uint_eq(speed.active, 0);
     ck_assert_int_eq(last_cmd(), 'S');
     /* the layout tools/scripts/wolfip_speed.py decodes */
-    ck_assert_int_eq(mock_last_ctl_len, 108);
-    ck_assert_uint_eq(mock_last_ctl[2], 1);             /* layout version */
+    ck_assert_int_eq(mock_last_ctl_len, 116);
+    ck_assert_uint_eq(mock_last_ctl[2], 2);             /* layout version */
     ck_assert_uint_eq(mock_last_ctl[3], SPEED_PROTO_UDP);
     ck_assert_uint_eq(mock_last_ctl[5], 0);             /* not active */
     ck_assert_uint_eq(speed_get32(mock_last_ctl + 8), 1000);
@@ -366,6 +375,56 @@ START_TEST(test_udp_rx_lifecycle)
     ck_assert_uint_eq(speed_get32(mock_last_ctl + 36),      /* rx_bytes */
         (uint32_t)speed.rx_bytes);
     ck_assert_uint_ne(speed.rx_bytes, 0);
+    ck_assert_uint_eq(speed_get32(mock_last_ctl + 108), SESSION_A);
+    ck_assert_uint_eq(speed_get32(mock_last_ctl + 112), 1);  /* test 1 */
+}
+END_TEST
+
+/* Each test gets the next number, which the reply carries */
+START_TEST(test_reply_test_number)
+{
+    setup();
+    udp_rx_test(SESSION_A);
+    udp_open('r', 1000, SESSION_B);
+    udp_in('r', 0, 1000, SESSION_B);
+    udp_in('q', 0, 0, SESSION_B);
+    ck_assert_int_eq(last_cmd(), 'S');
+    ck_assert_uint_eq(speed_get32(mock_last_ctl + 108), SESSION_B);
+    ck_assert_uint_eq(speed_get32(mock_last_ctl + 112), 2);
+}
+END_TEST
+
+/* The test stops the MAC on every exit, a failed bring-up too (the
+ * mock init fails), before the caller changes the core clock */
+START_TEST(test_run_stops_mac_on_failure)
+{
+    setup();
+    mock_stops = 0;
+    ck_assert_int_eq(wolfip_tftp_test_run(), -1);
+    ck_assert_int_eq(mock_stops, 1);
+}
+END_TEST
+
+/* A stop inside a loop pass counts that pass; one outside it (Ctrl-C,
+ * closing the server) adds nothing */
+START_TEST(test_stop_counts_pass_only_inside_one)
+{
+    setup();
+    udp_open('r', 1000, SESSION_A);
+    udp_in('r', 0, 1000, SESSION_A);
+    ck_assert_uint_eq(speed.started, 1);
+    speed.polls = 5;
+    speed_in_pass = 0;
+    speed_stop(mock_now);
+    ck_assert_uint_eq(speed.polls, 5);
+
+    setup();
+    udp_open('r', 1000, SESSION_A);
+    udp_in('r', 0, 1000, SESSION_A);
+    speed.polls = 5;
+    speed_in_pass = 1;
+    speed_stop(mock_now);
+    ck_assert_uint_eq(speed.polls, 6);
 }
 END_TEST
 
@@ -755,6 +814,9 @@ static Suite *speed_suite(void)
     tcase_add_test(tc, test_tcp_idle_client_expires);
     tcase_add_test(tc, test_tcp_active_client_stays);
     tcase_add_test(tc, test_tcp_close_drains_queued_data);
+    tcase_add_test(tc, test_reply_test_number);
+    tcase_add_test(tc, test_stop_counts_pass_only_inside_one);
+    tcase_add_test(tc, test_run_stops_mac_on_failure);
     suite_add_tcase(s, tc);
     return s;
 }

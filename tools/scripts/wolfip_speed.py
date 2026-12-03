@@ -32,7 +32,8 @@ import time
 
 MAGIC = 0x57
 HDR = struct.Struct(">BBHIII")          # magic, cmd, size, seq, dur_ms, session
-REPLY_LEN = 108
+REPLY_LEN = 116
+REPLY_VERSION = 2
 # Ethernet preamble, header, FCS and gap plus IPv4 and UDP headers: what a
 # datagram costs on the wire beyond its payload
 WIRE_OVERHEAD = 8 + 14 + 4 + 12 + 20 + 8
@@ -42,8 +43,13 @@ GRACE_SECS = 2.0        # an abandoned UDP test ends this long after it
 
 
 class Stats:
-    """Decoded 'S' reply (layout version 1), as speed_reply() in
+    """Decoded 'S' reply (layout version 2), as speed_reply() in
     test-app/wolfip_tftp_test.c writes it: change both together."""
+
+    @staticmethod
+    def valid(data):
+        return (len(data) >= REPLY_LEN and data[0] == MAGIC and
+                data[1] == ord("S") and data[2] == REPLY_VERSION)
 
     def __init__(self, data):
         (self.proto, self.mode, self.active) = struct.unpack_from(">BBB", data, 3)
@@ -51,8 +57,9 @@ class Stats:
          self.tx_frames) = struct.unpack_from(">6I", data, 8)
         (self.rx_bytes, self.tx_bytes, self.cyc_total, self.cyc_busy,
          self.drv_rx, self.drv_tx, self.drv_idle, self.copy,
-         self.tx_wait) = struct.unpack_from(">9Q", data, 32)
-        (self.polls,) = struct.unpack_from(">I", data, 104)
+         self.tx_ring_full) = struct.unpack_from(">9Q", data, 32)
+        (self.polls, self.session,
+         self.test_num) = struct.unpack_from(">3I", data, 104)
 
     def pct(self, cycles):
         return 100.0 * cycles / self.cyc_total if self.cyc_total else 0.0
@@ -69,7 +76,6 @@ class Stats:
             "wolfIP": self.pct(max(self.cyc_busy - drv, 0)),
             "loop": self.pct(self.cyc_total - self.cyc_busy),
             "copy": self.pct(self.copy),
-            "ring-full": self.pct(self.tx_wait),
         }
 
 
@@ -84,9 +90,12 @@ def udp_socket():
     return s
 
 
-def query(sock, addr, want_proto, session=0, timeout=5.0):
-    """Send 'q' until the board reports the finished test of want_proto.
-    The 'q' also ends the UDP test of session, if it still runs."""
+def query(sock, addr, want_proto=None, session=0, test_num=None,
+          timeout=5.0):
+    """Send 'q' until the board reports this host's finished test: a UDP
+    test of session, or the TCP test numbered test_num. With want_proto
+    None, return the first reply, whatever it describes. The 'q' also ends
+    the UDP test of session, if it still runs."""
     deadline = time.monotonic() + timeout
     sock.settimeout(0.3)
     while time.monotonic() < deadline:
@@ -97,10 +106,19 @@ def query(sock, addr, want_proto, session=0, timeout=5.0):
                 data, _ = sock.recvfrom(2048)
             except socket.timeout:
                 break
-            if len(data) >= REPLY_LEN and data[0] == MAGIC and data[1] == ord("S"):
-                st = Stats(data)
-                if st.active == 0 and st.proto == want_proto:
-                    return st
+            if not Stats.valid(data):
+                continue
+            st = Stats(data)
+            if want_proto is None:
+                return st
+            if test_num is not None:
+                ahead = (st.test_num - test_num) % 2**32
+                if 0 < ahead < 2**31:
+                    raise RuntimeError("another client ran a test meanwhile")
+            if (st.active == 0 and st.proto == want_proto and
+                    st.session == session and
+                    (test_num is None or st.test_num == test_num)):
+                return st
     raise RuntimeError("no stats reply from the board")
 
 
@@ -248,6 +266,8 @@ def udp_test(sock, addr, mode, secs, size, rate, session):
             got[0] += 1
             got[1] += len(data)
 
+    errors = []
+
     def receiver(deadline=None):
         sock.settimeout(0.2)
         idle_limit = 1.0
@@ -274,7 +294,12 @@ def udp_test(sock, addr, mode, secs, size, rate, session):
     open_test(sock, addr, mode, size, dur_ms, session, count)
     t0 = time.monotonic()   # after any wait for a busy board
     if mode == "t":
-        rx = threading.Thread(target=receiver)
+        def rx_worker():
+            try:
+                receiver()
+            except OSError as e:
+                errors.append(e)
+        rx = threading.Thread(target=rx_worker)
         rx.start()
     else:
         # bidir receives in this thread, between sends: a receiver thread
@@ -303,6 +328,8 @@ def udp_test(sock, addr, mode, secs, size, rate, session):
         rx.join(timeout=secs + 5)
         stop_rx.set()
         rx.join()
+    if errors:
+        raise errors[0]
     span = (last[0] - first[0]) if (first[0] is not None and last[0] != first[0]) else (time.monotonic() - t0)
     return sent[0], got[0], got[1], span
 
@@ -317,8 +344,11 @@ def run_test(name, args):
     try:
         drain(ctl)
         if proto == "tcp":
+            # TCP carries no session: the board numbers its tests, so
+            # expect the one after the last
+            before = query(ctl, addr).test_num
             h_sent, h_recv, h_secs = tcp_test(args.ip, args.port, mode, args.time)
-            st = query(ctl, addr, 1)
+            st = query(ctl, addr, 1, test_num=(before + 1) % 2**32)
             host_tx = mbps(h_recv, h_secs)
             loss_rx = loss_tx = None
         else:
@@ -378,9 +408,11 @@ def print_table(results):
             frames = st.rx_frames + st.tx_frames
             drv = st.drv_rx + st.drv_tx + st.drv_idle
             stack = max(st.cyc_busy - drv, 0)
-            print("{:<10} {} MHz, frames rx {} tx {}, cycles/frame: wolfIP {}, "
+            print("{:<10} {} MHz, frames rx {} tx {} (ring full {}), "
+                  "cycles/frame: wolfIP {}, "
                   "drv-rx {}, drv-tx {}; {} polls, {} cycles/poll".format(
                       r["test"], st.hz // 1000000, st.rx_frames, st.tx_frames,
+                      st.tx_ring_full,
                       stack // frames if frames else 0,
                       st.drv_rx // st.rx_frames if st.rx_frames else 0,
                       st.drv_tx // st.tx_frames if st.tx_frames else 0,

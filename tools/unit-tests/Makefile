@@ -379,6 +379,7 @@ run: $(TESTS)
 	python3 unit-sign-delta-cert-inv-off.py || exit 1
 	python3 unit-sign-delta-basehash-cleanup.py || exit 1
 	python3 unit-delta-sector-align.py || exit 1
+	python3 unit-wolfip-speed-host.py || exit 1
 	python3 unit-elf-scatter-db-build.py || exit 1
 	python3 unit-image-wolfhsm-client-build.py || exit 1
 	python3 unit-update-flash-diag-build.py || exit 1

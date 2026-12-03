@@ -58,6 +58,7 @@
 #define WOLFIP_NETDEV_PHY_ADDR  nxp_mcxe_enet_phy_addr
 #define WOLFIP_NETDEV_PHY_READ  nxp_mcxe_enet_phy_read
 #define WOLFIP_NETDEV_LINK_UP   nxp_mcxe_enet_link_up
+#define WOLFIP_NETDEV_STOP      nxp_mcxe_enet_stop
 #define WOLFIP_NETDEV_NAME      "MCXE247 ENET"
 #else
 #include "nxp_fman.h"
@@ -488,8 +489,12 @@ out:
  * for up to SPEED_MAX_MS. Run it on a trusted lab network only.
  *
  * The 'S' reply describes the last test, TCP or UDP, so the host can fetch
- * the board's counters after a TCP test too. Each finished test is also
- * printed on the console. Ctrl-C on the console stops the server. */
+ * the board's counters after a TCP test too. It carries the test's UDP
+ * session (0 for TCP) and its number, counted from 1 for each test the
+ * server starts: a host reads the number before a TCP test and expects the
+ * next one after it, so it notices another client's test in between. Each
+ * finished test is also printed on the console. Ctrl-C on the console
+ * stops the server. */
 #define SPEED_PORT          9
 #define SPEED_MAGIC         0x57U       /* 'W' */
 #define SPEED_HDR_LEN       16
@@ -498,7 +503,8 @@ out:
 #define SPEED_BURST         32
 #define SPEED_PROTO_TCP     1U
 #define SPEED_PROTO_UDP     2U
-#define SPEED_REPLY_LEN     108
+#define SPEED_REPLY_LEN     116
+#define SPEED_REPLY_VERSION 2U
 /* Longest UDP test the board runs, whatever the host asks for */
 #define SPEED_MAX_MS        60000U
 /* A UDP test whose host stops sending or asking ends this long after its
@@ -546,6 +552,7 @@ struct speed_state {
     uint32_t stream_len;
     uint32_t polls;         /* wolfIP_poll() calls in the test window */
     uint32_t session;       /* UDP test id from the host, 0 for TCP */
+    uint32_t test_num;      /* tests started by this server, this one */
     uint8_t  proto;
     uint8_t  mode;          /* 'r', 't', 'b'; 0 until a TCP client sends */
     uint8_t  active;
@@ -565,6 +572,8 @@ static uint32_t speed_ended_idx;
  * test */
 static uint32_t speed_c_prev;
 static uint32_t speed_c_poll;
+static int speed_in_pass;   /* in the measured part of a loop pass */
+static uint32_t speed_tests; /* tests started */
 static struct wolfIP_sockaddr_in speed_peer;
 static uint8_t speed_rxbuf[SPEED_UDP_MAX];
 static uint8_t speed_txbuf[SPEED_UDP_MAX];
@@ -660,10 +669,11 @@ static void speed_print(void)
     speed_print_pct("loop", speed.cyc_total - speed.cyc_busy);
     wolfBoot_printf("\r\n  of which:");
     speed_print_pct("copy", speed_drv.copy_cycles);
-    speed_print_pct("tx-ring-full", speed_drv.tx_wait_cycles);
-    wolfBoot_printf("\r\n  frames rx %u tx %u, wolfIP %u cycles/frame,"
+    wolfBoot_printf("\r\n  frames rx %u tx %u (ring full %u), wolfIP %u"
+        " cycles/frame,"
         " %u polls, %u cycles/poll\r\n",
         (unsigned)speed_drv.rx_frames, (unsigned)speed_drv.tx_frames,
+        (unsigned)speed_drv.tx_ring_full,
         (unsigned)((frames > 0U) ? (stack / frames) : 0U),
         (unsigned)speed.polls,
         (unsigned)((speed.polls > 0U) ? (speed.cyc_busy / speed.polls) : 0U));
@@ -684,6 +694,7 @@ static void speed_window_start(uint64_t now)
 static void speed_start(uint8_t proto, uint8_t mode, uint64_t now)
 {
     zmem(&speed, sizeof(speed));
+    speed.test_num = ++speed_tests;
     speed.proto = proto;
     speed.mode = mode;
     speed.start_ms = now;
@@ -714,8 +725,9 @@ static void speed_stop(uint64_t now)
 
     if (speed.active == 0U)
         return;
-    /* the loop counts only passes that end with the test still active */
-    if (speed.started != 0U) {
+    /* the loop counts only passes that end with the test still active; a
+     * stop outside a pass (Ctrl-C, closing the server) adds none */
+    if (speed.started != 0U && speed_in_pass != 0) {
         c = SPEED_CYCLES();
         speed.cyc_busy += c - speed_c_poll;
         speed.cyc_total += c - speed_c_prev;
@@ -746,7 +758,7 @@ static void speed_reply(struct wolfIP *s, const struct wolfIP_sockaddr_in *to,
     zmem(r, sizeof(r));
     r[0] = SPEED_MAGIC;
     r[1] = 'S';
-    r[2] = 1U;                  /* layout version */
+    r[2] = SPEED_REPLY_VERSION; /* layout version */
     r[3] = speed.proto;
     r[4] = speed.mode;
     r[5] = speed.active;
@@ -758,6 +770,8 @@ static void speed_reply(struct wolfIP *s, const struct wolfIP_sockaddr_in *to,
     speed_put64(r + 48, speed.cyc_total);
     speed_put64(r + 56, speed.cyc_busy);
     speed_put32(r + 104, speed.polls);
+    speed_put32(r + 108, speed.session);
+    speed_put32(r + 112, speed.test_num);
 #if SPEED_PROFILE
     if (speed.active != 0U)
         nxp_mcxe_enet_stats_get(&speed_drv);
@@ -768,7 +782,7 @@ static void speed_reply(struct wolfIP *s, const struct wolfIP_sockaddr_in *to,
     speed_put64(r + 72, speed_drv.tx_cycles);
     speed_put64(r + 80, speed_drv.idle_cycles);
     speed_put64(r + 88, speed_drv.copy_cycles);
-    speed_put64(r + 96, speed_drv.tx_wait_cycles);
+    speed_put64(r + 96, speed_drv.tx_ring_full);
 #endif
     (void)wolfIP_sock_sendto(s, speed_udp_fd, r, sizeof(r), 0,
         (const struct wolfIP_sockaddr *)to, sizeof(*to));
@@ -1075,6 +1089,7 @@ static int run_speed_server(struct wolfIP *s)
         }
         c_poll = SPEED_CYCLES();
         speed_c_poll = c_poll;
+        speed_in_pass = 1;
         (void)wolfIP_poll(s, now);
         speed_tcp_pump(s, now);
         speed_udp_recv(s, now);
@@ -1085,6 +1100,7 @@ static int run_speed_server(struct wolfIP *s)
             speed.cyc_total += c_done - c_prev;
             speed.polls++;
         }
+        speed_in_pass = 0;
         c_prev = c_done;
         speed_c_prev = c_prev;
     }
@@ -1097,15 +1113,23 @@ static int run_speed_server(struct wolfIP *s)
 int wolfip_tftp_test_run(void)
 {
     struct wolfIP *s = wolfip_bringup();
-    if (s == NULL)
-        return -1;
+    int ret = -1;
+
+    if (s != NULL) {
 #if defined(WOLFBOOT_TEST_TFTP)
-    return run_tftp_fetch(s);
+        ret = run_tftp_fetch(s);
 #elif defined(WOLFIP_SPEED_TEST)
-    return run_speed_server(s); /* until Ctrl-C */
+        ret = run_speed_server(s); /* until Ctrl-C */
 #else
-    return 0; /* DHCP lease only, no transfer */
+        ret = 0; /* DHCP lease only, no transfer */
 #endif
+    }
+#ifdef WOLFIP_NETDEV_STOP
+    /* Stop the MAC on every exit: the caller may change the core clock
+     * next (s32k1xx: HSRUN back to RUN) */
+    WOLFIP_NETDEV_STOP();
+#endif
+    return ret;
 }
 
 void wolfip_tftp_test_report(void)
