@@ -552,6 +552,10 @@ A dual-boot target that loads the image to RAM (two fixed slots, no swap, `src/u
 
 It also defines `WOLFBOOT_PRODUCTION`: the ZynqMP `ZYNQMP_SEC_POLICY` check then refuses to boot (see [Targets](Targets.md)), and with `KEY_REVOCATION=1` or `SECURITY_VERSION=1` wolfBoot halts when a confirmed image's revocation mask or security version cannot be stored. The ZynqMP report-only eFuse mode counts as stored.
 
+### Boot stage timing
+
+`BOOT_BENCHMARK=1` prints the time of each step. On the disk boot path it also passes `/chosen/wolfboot,boot-times` to the OS: six big-endian 32-bit stamps in microseconds of `hal_get_timer_us()`, taken at wolfBoot entry and at the end of load, decrypt, hash, verify and handoff (0 for a stage that did not run). On ZynqMP the counter starts at `psu_init`, so the entry stamp is the time spent before wolfBoot.
+
 ### Linux kernel command line (bootargs)
 
 On the FIT Linux-boot targets whose DTB comes from the signed FIT (Versal, ZynqMP, PolarFire SoC), a DTB that already carries a non-empty `/chosen/bootargs` keeps it by default - the image boots with the arguments its kernel was validated with, and wolfBoot logs `FDT: using DTB bootargs: ...`. Three macros control this:

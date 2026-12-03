@@ -3,8 +3,9 @@
  * Unit tests for the WOLFBOOT_FSP (x86 FSP) boot path of update_disk.c:
  * the low-memory (tolum) size check must reject a slot and try the other
  * one, like every other per-slot rejection in the retry loop. Built a second
- * time with WOLFBOOT_HOOK_PAYLOAD_UNWRAP for the payload unwrap hook, and a
- * third time with that and WOLFBOOT_ANTI_ROLLBACK.
+ * time with WOLFBOOT_HOOK_PAYLOAD_UNWRAP for the payload unwrap hook, a
+ * third time with that and WOLFBOOT_ANTI_ROLLBACK, and a fourth time with
+ * that and WOLFBOOT_PERSIST_FAILURE_STATUS.
  */
 
 #define WOLFBOOT_UPDATE_DISK
@@ -295,6 +296,33 @@ void boot_state_on_failure(uint32_t fail_code)
 }
 #endif
 
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+#define MOCK_MAX_RECORDS 16
+static uint8_t mock_record_part[MOCK_MAX_RECORDS];
+static uint8_t mock_record_cause[MOCK_MAX_RECORDS];
+static int mock_record_count;
+
+int wolfBoot_record_failure(uint8_t phase, uint8_t cause, uint8_t partition,
+    uint32_t fw_version)
+{
+    (void)phase;
+    (void)fw_version;
+    if (mock_record_count < MOCK_MAX_RECORDS) {
+        mock_record_part[mock_record_count] = partition;
+        mock_record_cause[mock_record_count] = cause;
+    }
+    mock_record_count++;
+    return 0;
+}
+
+int wolfBoot_get_failure(int index, struct wolfBoot_failure_record *out)
+{
+    (void)index;
+    (void)out;
+    return -1;
+}
+#endif
+
 #ifdef WOLFBOOT_HOOK_PAYLOAD_UNWRAP
 int example_payload_unwrap(const uint8_t *img, uint32_t img_sz,
     uint32_t *off, uint32_t *sz);
@@ -524,6 +552,27 @@ START_TEST(test_unwrap_rejected_slot_falls_back_to_other_slot)
 }
 END_TEST
 
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+/* A container the hook refuses is recorded against its slot */
+START_TEST(test_unwrap_rejected_slot_is_recorded)
+{
+    reset_mocks();
+    reset_hook(HOOK_EXAMPLE);
+    mock_record_count = 0;
+    build_container(part_a_image, 7, "XPCT", 16, 32, 0x3C);
+    build_container(part_b_image, 7, "WPCT", 16, 32, 0x4D);
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(wolfBoot_panicked, 0);
+    ck_assert_int_eq(mock_do_boot_called, 1);
+    ck_assert_int_eq(mock_record_count, 1);
+    ck_assert_uint_eq(mock_record_part[0], BOOT_PART_A);
+    ck_assert_uint_eq(mock_record_cause[0], WOLFBOOT_FAILURE_CAUSE_HEADER);
+}
+END_TEST
+#endif
+
 /* Containers in both slots are valid; slot A, tried first, fails the given
  * check. The hook must only ever see slot B. */
 static void unwrap_unverified_slot_never_reaches_hook(int *bad)
@@ -684,6 +733,9 @@ Suite *wolfboot_suite(void)
 #ifdef WOLFBOOT_HOOK_PAYLOAD_UNWRAP
     tcase_add_test(tc, test_unwrap_container_boots_inner_image);
     tcase_add_test(tc, test_unwrap_rejected_slot_falls_back_to_other_slot);
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+    tcase_add_test(tc, test_unwrap_rejected_slot_is_recorded);
+#endif
     tcase_add_test(tc, test_unwrap_hook_skips_slot_failing_integrity);
     tcase_add_test(tc, test_unwrap_hook_skips_slot_failing_signature);
 #ifdef WOLFBOOT_ANTI_ROLLBACK
