@@ -2,9 +2,11 @@
 #define WOLFBOOT_SELF_UPDATE_MONOLITHIC
 #define RAM_CODE
 #define WOLFBOOT_SELF_HEADER
+#ifndef UNIT_DISK_PLAIN
 #define EXT_ENCRYPTED
 #define ENCRYPT_WITH_CHACHA
 #define HAVE_CHACHA
+#endif
 #define IMAGE_HEADER_SIZE 256
 #define BOOT_PART_A 0
 #define BOOT_PART_B 1
@@ -20,7 +22,9 @@
 #include "wolfboot/wolfboot.h"
 #include "image.h"
 #include "loader.h"
+#ifndef UNIT_DISK_PLAIN
 #include <wolfssl/wolfcrypt/chacha.h>
+#endif
 
 #define TEST_PAYLOAD_SIZE 64
 
@@ -34,6 +38,8 @@ static int mock_disk_close_called;
 static int mock_do_boot_called;
 static const uint32_t *mock_boot_address;
 static int mock_fail_payload_part;
+static int mock_fail_all_reads;
+static int mock_fail_header_part;
 static int mock_verify_integrity_ret;
 /* not_ext as the verify calls saw it: the staged image lives in RAM, so an
  * EXT_FLASH build must not route these reads back through external flash. */
@@ -43,7 +49,9 @@ static int mock_verify_authenticity_ret;
 static int mock_part_mismatch_part;
 static int mock_last_read_part;
 
+#ifndef UNIT_DISK_PLAIN
 ChaCha chacha;
+#endif
 
 static void set_u16_le(uint8_t *dst, uint16_t value)
 {
@@ -86,6 +94,8 @@ static void reset_mocks(void)
     mock_do_boot_called = 0;
     mock_boot_address = NULL;
     mock_fail_payload_part = -1;
+    mock_fail_all_reads = 0;
+    mock_fail_header_part = -1;
     mock_verify_integrity_ret = 0;
     mock_verify_authenticity_ret = 0;
     mock_part_mismatch_part = -2;
@@ -98,6 +108,7 @@ static void reset_mocks(void)
     wolfBoot_panicked = 0;
 }
 
+#ifndef UNIT_DISK_PLAIN
 int chacha_init(void)
 {
     return 0;
@@ -117,6 +128,7 @@ int wc_Chacha_Process(ChaCha* ctx, byte* output, const byte* input, word32 msgle
     memmove(output, input, msglen);
     return 0;
 }
+#endif
 
 void wc_ForceZero(void* mem, size_t len)
 {
@@ -126,6 +138,7 @@ void wc_ForceZero(void* mem, size_t len)
     }
 }
 
+#ifndef UNIT_DISK_PLAIN
 int wolfBoot_initialize_encryption(void)
 {
     return 0;
@@ -137,6 +150,22 @@ int wolfBoot_get_encrypt_key(uint8_t *key, uint8_t *nonce)
     memset(nonce, 0xC3, ENCRYPT_NONCE_SIZE);
     return 0;
 }
+#endif
+
+#ifdef UNIT_DISK_PLAIN
+/* The layout build_image() writes: magic, then the version TLV first */
+uint32_t wolfBoot_get_blob_version(uint8_t *blob)
+{
+    uint32_t magic, ver;
+
+    memcpy(&magic, blob, sizeof(magic));
+    if (magic != WOLFBOOT_MAGIC)
+        return 0;
+    memcpy(&ver, blob + IMAGE_HEADER_OFFSET + 2 * sizeof(uint16_t),
+        sizeof(ver));
+    return ver;
+}
+#endif
 
 int disk_init(int drv)
 {
@@ -163,6 +192,8 @@ int disk_part_read(int drv, int part, uint64_t off, uint64_t sz, uint8_t *buf)
 
     (void)drv;
     mock_last_read_part = part;
+    if (mock_fail_all_reads || ((mock_fail_header_part == part) && (off == 0)))
+        return -1;
     image = (part == BOOT_PART_B) ? part_b_image : part_a_image;
     if ((mock_fail_payload_part == part) && (off >= IMAGE_HEADER_SIZE))
         return -1;
@@ -241,8 +272,42 @@ int hal_flash_protect(haladdr_t address, int len)
     return 0;
 }
 
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+/* Failure records as update_disk.c reported them, oldest first */
+#define MOCK_MAX_RECORDS 16
+static struct wolfBoot_failure_record mock_records[MOCK_MAX_RECORDS];
+static int mock_record_count;
+
+int wolfBoot_record_failure(uint8_t phase, uint8_t cause, uint8_t partition,
+    uint32_t fw_version)
+{
+    if (mock_record_count < MOCK_MAX_RECORDS) {
+        mock_records[mock_record_count].phase = phase;
+        mock_records[mock_record_count].cause = cause;
+        mock_records[mock_record_count].partition = partition;
+        mock_records[mock_record_count].fw_version = fw_version;
+    }
+    mock_record_count++;
+    return 0;
+}
+
+int wolfBoot_get_failure(int index, struct wolfBoot_failure_record *out)
+{
+    (void)index;
+    (void)out;
+    return -1;
+}
+
+static void reset_records(void)
+{
+    memset(mock_records, 0, sizeof(mock_records));
+    mock_record_count = 0;
+}
+#endif
+
 #include "update_disk.c"
 
+#ifndef UNIT_DISK_PLAIN
 START_TEST(test_update_disk_zeroizes_key_material_on_panic)
 {
     size_t i;
@@ -288,6 +353,7 @@ START_TEST(test_update_disk_zeroizes_key_material_before_boot)
     }
 }
 END_TEST
+#endif
 
 START_TEST(test_update_disk_prefers_primary_partition_when_versions_equal)
 {
@@ -357,6 +423,7 @@ START_TEST(test_update_disk_marks_staged_image_not_external)
 }
 END_TEST
 
+#ifndef UNIT_DISK_PLAIN
 START_TEST(test_get_decrypted_blob_version_rejects_truncated_version_tlv)
 {
     uint8_t hdr[IMAGE_HEADER_SIZE + 2];
@@ -385,6 +452,7 @@ START_TEST(test_get_decrypted_blob_version_rejects_truncated_version_tlv)
     ck_assert_uint_eq(get_decrypted_blob_version(hdr), 0);
 }
 END_TEST
+#endif
 
 START_TEST(test_update_disk_highbit_version_selects_higher_partition)
 {
@@ -403,7 +471,9 @@ END_TEST
 
 START_TEST(test_update_disk_rejects_rollback_after_higher_image_failure)
 {
+#ifndef UNIT_DISK_PLAIN
     size_t i;
+#endif
 
     reset_mocks();
     build_image(part_a_image, 7, 0xA1);
@@ -414,12 +484,14 @@ START_TEST(test_update_disk_rejects_rollback_after_higher_image_failure)
 
     ck_assert_int_gt(wolfBoot_panicked, 0);
     ck_assert_int_eq(mock_do_boot_called, 0);
+#ifndef UNIT_DISK_PLAIN
     for (i = 0; i < ENCRYPT_KEY_SIZE; i++) {
         ck_assert_uint_eq(disk_encrypt_key[i], 0);
     }
     for (i = 0; i < ENCRYPT_NONCE_SIZE; i++) {
         ck_assert_uint_eq(disk_encrypt_nonce[i], 0);
     }
+#endif
 }
 END_TEST
 
@@ -481,24 +553,274 @@ START_TEST(test_update_disk_rejects_partition_mismatch)
 }
 END_TEST
 
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+START_TEST(test_update_disk_records_unreadable_headers)
+{
+    reset_mocks();
+    reset_records();
+    build_image(part_a_image, 7, 0xA1);
+    build_image(part_b_image, 7, 0xB2);
+    mock_fail_all_reads = 1;
+
+    wolfBoot_start();
+
+    ck_assert_int_gt(wolfBoot_panicked, 0);
+    /* The mock panic returns, so the retry loop adds records after these */
+    ck_assert_int_ge(mock_record_count, 3);
+    ck_assert_uint_eq(mock_records[0].cause, WOLFBOOT_FAILURE_CAUSE_READ);
+    ck_assert_uint_eq(mock_records[0].partition, 0);
+    ck_assert_uint_eq(mock_records[1].cause, WOLFBOOT_FAILURE_CAUSE_READ);
+    ck_assert_uint_eq(mock_records[1].partition, 1);
+    ck_assert_uint_eq(mock_records[2].phase, WOLFBOOT_FAILURE_PHASE_RECOVERY);
+    ck_assert_uint_eq(mock_records[2].cause, WOLFBOOT_FAILURE_CAUSE_READ);
+}
+END_TEST
+
+START_TEST(test_update_disk_records_blank_headers)
+{
+    reset_mocks();
+    reset_records();
+    memset(part_a_image, 0, sizeof(part_a_image));
+    memset(part_b_image, 0, sizeof(part_b_image));
+
+    wolfBoot_start();
+
+    ck_assert_int_gt(wolfBoot_panicked, 0);
+    /* Empty slots are not failures; only the final record is written */
+    ck_assert_int_ge(mock_record_count, 1);
+    ck_assert_uint_eq(mock_records[0].phase, WOLFBOOT_FAILURE_PHASE_RECOVERY);
+    ck_assert_uint_eq(mock_records[0].cause, WOLFBOOT_FAILURE_CAUSE_HEADER);
+}
+END_TEST
+
+START_TEST(test_update_disk_records_unreadable_slot_when_other_boots)
+{
+    reset_mocks();
+    reset_records();
+    build_image(part_a_image, 7, 0xA1);
+    build_image(part_b_image, 5, 0xB2);
+    mock_fail_header_part = BOOT_PART_A;
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(mock_do_boot_called, 1);
+    ck_assert_int_eq(mock_record_count, 1);
+    ck_assert_uint_eq(mock_records[0].phase, WOLFBOOT_FAILURE_PHASE_BOOT);
+    ck_assert_uint_eq(mock_records[0].cause, WOLFBOOT_FAILURE_CAUSE_READ);
+    ck_assert_uint_eq(mock_records[0].partition, 0);
+}
+END_TEST
+
+START_TEST(test_update_disk_records_corrupt_header_when_other_boots)
+{
+    reset_mocks();
+    reset_records();
+    memset(part_a_image, 0x5A, IMAGE_HEADER_SIZE);
+    build_image(part_b_image, 5, 0xB2);
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(mock_do_boot_called, 1);
+    ck_assert_int_eq(mock_record_count, 1);
+    ck_assert_uint_eq(mock_records[0].partition, 0);
+#ifdef DISK_ENCRYPT
+    ck_assert_uint_eq(mock_records[0].cause, WOLFBOOT_FAILURE_CAUSE_DECRYPT);
+#else
+    ck_assert_uint_eq(mock_records[0].cause, WOLFBOOT_FAILURE_CAUSE_HEADER);
+#endif
+}
+END_TEST
+
+START_TEST(test_update_disk_records_blank_slot_nothing)
+{
+    reset_mocks();
+    reset_records();
+    memset(part_a_image, 0xFF, IMAGE_HEADER_SIZE);
+    build_image(part_b_image, 5, 0xB2);
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(mock_do_boot_called, 1);
+    ck_assert_int_eq(mock_record_count, 0);
+}
+END_TEST
+
+/* A slot already recorded by the first header read is not recorded again
+ * when the retry loop falls back to it */
+START_TEST(test_update_disk_records_probe_failure_once)
+{
+    int i, a_boot = 0;
+
+    reset_mocks();
+    reset_records();
+    build_image(part_a_image, 7, 0xA1);
+    build_image(part_b_image, 5, 0xB2);
+    mock_fail_header_part = BOOT_PART_A;
+    mock_verify_authenticity_ret = -1;
+
+    wolfBoot_start();
+
+    for (i = 0; (i < mock_record_count) && (i < MOCK_MAX_RECORDS); i++) {
+        if ((mock_records[i].phase == WOLFBOOT_FAILURE_PHASE_BOOT) &&
+                (mock_records[i].partition == 0))
+            a_boot++;
+    }
+    ck_assert_int_eq(a_boot, 1);
+}
+END_TEST
+
+START_TEST(test_update_disk_records_refused_slot)
+{
+    reset_mocks();
+    reset_records();
+    build_image(part_a_image, 7, 0xA1);
+    build_image(part_b_image, 7, 0xB2);
+    mock_part_mismatch_part = BOOT_PART_A;
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(mock_do_boot_called, 1);
+    ck_assert_int_eq(mock_record_count, 1);
+    ck_assert_uint_eq(mock_records[0].phase, WOLFBOOT_FAILURE_PHASE_BOOT);
+    ck_assert_uint_eq(mock_records[0].cause, WOLFBOOT_FAILURE_CAUSE_HEADER);
+    ck_assert_uint_eq(mock_records[0].partition, 0);
+    ck_assert_uint_eq(mock_records[0].fw_version, 7);
+}
+END_TEST
+
+START_TEST(test_update_disk_records_signature_and_recovery)
+{
+    int last;
+
+    reset_mocks();
+    reset_records();
+    build_image(part_a_image, 7, 0xA1);
+    build_image(part_b_image, 7, 0xB2);
+    mock_verify_authenticity_ret = -1;
+
+    wolfBoot_start();
+
+    ck_assert_int_gt(wolfBoot_panicked, 0);
+    ck_assert_int_ge(mock_record_count, 3);
+    ck_assert_int_le(mock_record_count, MOCK_MAX_RECORDS);
+    ck_assert_uint_eq(mock_records[0].cause, WOLFBOOT_FAILURE_CAUSE_SIGNATURE);
+    ck_assert_uint_eq(mock_records[0].partition, 0);
+    ck_assert_uint_eq(mock_records[1].cause, WOLFBOOT_FAILURE_CAUSE_SIGNATURE);
+    ck_assert_uint_eq(mock_records[1].partition, 1);
+    last = mock_record_count - 1;
+    ck_assert_uint_eq(mock_records[last].phase,
+        WOLFBOOT_FAILURE_PHASE_RECOVERY);
+    ck_assert_uint_eq(mock_records[last].cause,
+        WOLFBOOT_FAILURE_CAUSE_SIGNATURE);
+    /* The slot whose refusal is repeated, not the one tried next */
+    ck_assert_uint_eq(mock_records[last].partition,
+        mock_records[last - 1].partition);
+}
+END_TEST
+
+START_TEST(test_update_disk_records_hash_failure)
+{
+    reset_mocks();
+    reset_records();
+    build_image(part_a_image, 7, 0xA1);
+    build_image(part_b_image, 7, 0xB2);
+    mock_verify_integrity_ret = -1;
+
+    wolfBoot_start();
+
+    ck_assert_int_gt(wolfBoot_panicked, 0);
+    ck_assert_int_ge(mock_record_count, 1);
+    ck_assert_uint_eq(mock_records[0].cause, WOLFBOOT_FAILURE_CAUSE_HASH);
+}
+END_TEST
+
+START_TEST(test_update_disk_records_refused_rollback)
+{
+    reset_mocks();
+    reset_records();
+    build_image(part_a_image, 7, 0xA1);
+    build_image(part_b_image, 5, 0xB2);
+    mock_fail_payload_part = BOOT_PART_A;
+
+    wolfBoot_start();
+
+    ck_assert_int_gt(wolfBoot_panicked, 0);
+    ck_assert_int_eq(mock_record_count, 3);
+    ck_assert_uint_eq(mock_records[0].cause, WOLFBOOT_FAILURE_CAUSE_READ);
+    ck_assert_uint_eq(mock_records[0].partition, 0);
+    ck_assert_uint_eq(mock_records[0].fw_version, 7);
+    ck_assert_uint_eq(mock_records[1].cause, WOLFBOOT_FAILURE_CAUSE_VERSION);
+    ck_assert_uint_eq(mock_records[1].partition, 1);
+    ck_assert_uint_eq(mock_records[1].fw_version, 5);
+    ck_assert_uint_eq(mock_records[2].phase, WOLFBOOT_FAILURE_PHASE_RECOVERY);
+    ck_assert_uint_eq(mock_records[2].cause, WOLFBOOT_FAILURE_CAUSE_VERSION);
+    ck_assert_uint_eq(mock_records[2].partition, 1);
+}
+END_TEST
+
+/* An empty slot tried after the other fails is still not a failure */
+START_TEST(test_update_disk_records_blank_fallback_nothing)
+{
+    int i;
+
+    reset_mocks();
+    reset_records();
+    build_image(part_a_image, 7, 0xA1);
+    memset(part_b_image, 0xFF, sizeof(part_b_image));
+    mock_fail_payload_part = BOOT_PART_A;
+
+    wolfBoot_start();
+
+    ck_assert_int_gt(wolfBoot_panicked, 0);
+    ck_assert_int_ge(mock_record_count, 2);
+    for (i = 0; (i < mock_record_count) && (i < MOCK_MAX_RECORDS); i++) {
+        ck_assert_uint_ne(mock_records[i].partition, 1);
+    }
+    ck_assert_uint_eq(mock_records[0].cause, WOLFBOOT_FAILURE_CAUSE_READ);
+    i = mock_record_count - 1;
+    ck_assert_uint_eq(mock_records[i].phase, WOLFBOOT_FAILURE_PHASE_RECOVERY);
+    ck_assert_uint_eq(mock_records[i].cause, WOLFBOOT_FAILURE_CAUSE_READ);
+}
+END_TEST
+#endif
+
 Suite *wolfboot_suite(void)
 {
     Suite *s = suite_create("wolfBoot");
     TCase *tc = tcase_create("update-disk");
 
+#ifndef UNIT_DISK_PLAIN
     tcase_add_test(tc, test_update_disk_zeroizes_key_material_on_panic);
+#endif
+#ifndef UNIT_DISK_PLAIN
     tcase_add_test(tc, test_update_disk_zeroizes_key_material_before_boot);
+#endif
     tcase_add_test(tc, test_update_disk_prefers_primary_partition_when_versions_equal);
     tcase_add_test(tc, test_update_disk_boots_from_A_when_B_is_blank);
     tcase_add_test(tc, test_update_disk_boots_from_B_when_A_is_blank);
     tcase_add_test(tc, test_update_disk_marks_staged_image_not_external);
+#ifndef UNIT_DISK_PLAIN
     tcase_add_test(tc, test_get_decrypted_blob_version_rejects_truncated_version_tlv);
+#endif
     tcase_add_test(tc, test_update_disk_highbit_version_selects_higher_partition);
     tcase_add_test(tc, test_update_disk_rejects_rollback_after_higher_image_failure);
     tcase_add_test(tc, test_update_disk_rejects_invalid_integrity);
     tcase_add_test(tc, test_update_disk_rejects_invalid_signature);
     tcase_add_test(tc, test_update_disk_skips_partition_mismatch);
     tcase_add_test(tc, test_update_disk_rejects_partition_mismatch);
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+    tcase_add_test(tc, test_update_disk_records_refused_slot);
+    tcase_add_test(tc, test_update_disk_records_signature_and_recovery);
+    tcase_add_test(tc, test_update_disk_records_hash_failure);
+    tcase_add_test(tc, test_update_disk_records_refused_rollback);
+    tcase_add_test(tc, test_update_disk_records_blank_fallback_nothing);
+    tcase_add_test(tc, test_update_disk_records_unreadable_headers);
+    tcase_add_test(tc, test_update_disk_records_blank_headers);
+    tcase_add_test(tc, test_update_disk_records_unreadable_slot_when_other_boots);
+    tcase_add_test(tc, test_update_disk_records_corrupt_header_when_other_boots);
+    tcase_add_test(tc, test_update_disk_records_blank_slot_nothing);
+    tcase_add_test(tc, test_update_disk_records_probe_failure_once);
+#endif
     suite_add_tcase(s, tc);
 
     return s;

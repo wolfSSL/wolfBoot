@@ -97,6 +97,9 @@ This feature is disabled by default. To enable it, set
   smaller than, the flash write granularity. Raise it on platforms whose flash
   write word is wider than 16 bytes (for example 32 for the 256-bit words on
   STM32H7).
+- On the disk boot path (`WOLFBOOT_UPDATE_DISK`) use SPI flash: `EXT_FLASH=1`,
+  `WOLFBOOT_DIAGNOSTICS_EXT=1` and `WOLFBOOT_SECTOR_SIZE` set to its erase
+  block (`0x20000` on the ZCU102 QSPI).
 
 The region is managed as a circular store over its sectors. With two or more
 sectors, older records are retained until the log wraps all the way around, so
@@ -117,11 +120,17 @@ The following events are recorded:
 - A rollback was caused by a new image that never confirmed via
   `wolfBoot_success()` (`WOLFBOOT_FAILURE_PHASE_ROLLBACK`).
 
+On the disk boot path each refused slot is recorded, with `partition` set to
+the slot (0 A, 1 B, 2 golden), followed by a `WOLFBOOT_FAILURE_PHASE_RECOVERY`
+record when no slot boots. The newest record is printed at the next boot.
+
 For verification failures, the cause distinguishes a bad header
 (`WOLFBOOT_FAILURE_CAUSE_HEADER`), a failed integrity/hash check
 (`WOLFBOOT_FAILURE_CAUSE_HASH`) and a failed signature/authenticity check
 (`WOLFBOOT_FAILURE_CAUSE_SIGNATURE`). A rollback uses
-`WOLFBOOT_FAILURE_CAUSE_NOT_CONFIRMED`.
+`WOLFBOOT_FAILURE_CAUSE_NOT_CONFIRMED`. The disk boot path adds
+`WOLFBOOT_FAILURE_CAUSE_DECRYPT`, `WOLFBOOT_FAILURE_CAUSE_VERSION` and
+`WOLFBOOT_FAILURE_CAUSE_READ`.
 
 The application can read the records, ordered newest-first, through this API:
 
