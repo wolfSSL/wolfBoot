@@ -3944,7 +3944,18 @@ the_ROM_image:
 
 ### eFuse security state and programming (optional)
 
-With `ZYNQMP_SEC=1` wolfBoot reads the eFuse cache at EL3 and prints `SEC_CTRL` (decoding `RSA_EN`, `ENC_ONLY`, `JTAG_DIS`, PPK revocation and the lock bits), the PUF `CHASH`/`AUX`, and the 12-word PPK0 hash. `zynqmp_sec_policy_check()` turns that into a boot-time gate: it returns non-zero when `SEC_CTRL` does not have every bit a deployment requires, so a build can refuse to run on a part that is not locked down. `RSA_EN` is the exception, being the redundant field `SEC_CTRL[25:11]` whose used bits depend on the silicon version, so any bit set counts as authentication enforced.
+With `ZYNQMP_SEC=1` wolfBoot reads the eFuse cache and prints `SEC_CTRL` (decoding `RSA_EN`, `ENC_ONLY`, `JTAG_DIS`, PPK revocation and the lock bits), the PUF `CHASH`/`AUX`, and the 12-word PPK0 hash. `zynqmp_sec_policy_check()` turns that into a boot-time gate: it returns non-zero when `SEC_CTRL` does not have every bit a deployment requires, so a build can refuse to run on a part that is not locked down. `RSA_EN` is the exception, being the redundant field `SEC_CTRL[25:11]` whose used bits depend on the silicon version, so any bit set counts as authentication enforced.
+
+As the FSBL wolfBoot reads the cache directly; as BL33 it asks the PMU firmware (`PM_EFUSE_ACCESS`, built with `ENABLE_EFUSE_ACCESS=1`). The firmware returns all of `SEC_CTRL` only when built with `XSK_ACCESS_SECURE_CRITICAL_EFUSE` and `XSK_ACCESS_KEY_MANAGE_EFUSE`; a bit it masks reads as not set, so a part can only look less locked than it is.
+
+`ZYNQMP_SEC_POLICY=<mask>` (requires `ZYNQMP_SEC=1`) runs the check at boot with the `SEC_CTRL` bits a deployed part must have, for example `0x20` for `JTAG_DIS`:
+
+| Build | Policy met | Policy not met or state unreadable |
+|---|---|---|
+| `WOLFBOOT_PRODUCTION=1` | boots | refuses to boot (recorded as `WOLFBOOT_FAILURE_CAUSE_POLICY` when failure diagnostics are enabled) |
+| otherwise | boots | boots as a development unit and says so on the console |
+
+wolfBoot adds `/chosen/wolfboot,sec-ctrl` (`SEC_CTRL`, 0 if unreadable) and, with a policy, `/chosen/wolfboot,sec-policy` (1 met, 0 not met) to the DTB it passes to Linux.
 
 eFuse *programming* is separate and off by default:
 
@@ -3963,6 +3974,25 @@ The rejection covers `SEC_CTRL` (page 0, row 22) only. Other one-shot fuses, inc
 `ZYNQMP_EFUSE_SELFTEST=1` reports the raw SysMon readings and whether the gate passes at boot, which is the quickest way to confirm the channel offsets and thresholds on a new board. It is read-only and never programs a fuse.
 
 The controller timing is derived from `PS_REF_CLK` (`TPGM`, `TRD`, `TSU_H_PS`, `TSU_H_PS_CS`, `TSU_H_CS`) using integer arithmetic. The default assumes 33.333 MHz; override with `CFLAGS_EXTRA+=-DZYNQMP_PS_REF_CLK_HZ=<hz>` if your board differs, since two of the five values land on an integer boundary at that clock.
+
+### Security version counter and key revocation in user eFuses (optional)
+
+`SECURITY_VERSION=1` (see [firmware_update.md](firmware_update.md#security-version-floor)) and `KEY_REVOCATION=1` (see [keystore.md](keystore.md#key-revocation)) keep their state in the user eFuses `USER_0`..`USER_7` (OTP page 0, rows 8-15). The build names the rows by `USER_n` index; there is no default:
+
+```
+DISK_BOOT_CONFIRM=1         # SD/eMMC boot: only a confirmed image commits
+SECURITY_VERSION=1
+ZYNQMP_EFUSE_SVN_ROW=0      # first counter row
+ZYNQMP_EFUSE_SVN_NROWS=6    # 6 rows = up to 192 security versions
+KEY_REVOCATION=1
+ZYNQMP_EFUSE_REVOKE_ROW=6   # one bit per keystore slot
+```
+
+The security version is the count of set bits across the counter rows; the revocation row holds the mask. An unreadable row rejects every image (security version) or revokes every key (revocation).
+
+As BL33 the rows go through the PMU firmware (`ENABLE_EFUSE_ACCESS`, `XSK_ACCESS_USER_EFUSE`). Linux can use the same interface, so it can raise the counter or revoke keys, but never undo either. As the FSBL, programming uses `zynqmp_efuse_write_bit()` with `ZYNQMP_EFUSE_WRITE=1`.
+
+Programming is report-only (`eFuse: would program ...`) unless `ZYNQMP_EFUSE_BURN=1`. Do not burn the row write-lock fuses (`MISC_USER_CTRL`, row 16) for these rows; that freezes the counter.
 
 ### PUF state reporting
 
