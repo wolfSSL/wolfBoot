@@ -121,7 +121,8 @@ For verification failures, the cause distinguishes a bad header
 (`WOLFBOOT_FAILURE_CAUSE_HEADER`), a failed integrity/hash check
 (`WOLFBOOT_FAILURE_CAUSE_HASH`) and a failed signature/authenticity check
 (`WOLFBOOT_FAILURE_CAUSE_SIGNATURE`). A rollback uses
-`WOLFBOOT_FAILURE_CAUSE_NOT_CONFIRMED`.
+`WOLFBOOT_FAILURE_CAUSE_NOT_CONFIRMED`. The ZynqMP `ZYNQMP_SEC_POLICY` check
+uses `WOLFBOOT_FAILURE_CAUSE_POLICY`.
 
 The application can read the records, ordered newest-first, through this API:
 

@@ -78,6 +78,24 @@ void do_boot(const uint32_t *address)
 
 }
 
+#ifdef WOLFBOOT_CONFIRMED_IMAGE_POLICY
+/* Order of confirmed-image policy calls made by wolfBoot_start() */
+#define MAX_POLICY_CALLS 4
+static int policy_calls = 0;
+static uint32_t policy_version[MAX_POLICY_CALLS];
+static int policy_confirmed[MAX_POLICY_CALLS];
+
+int wolfBoot_apply_confirmed_image(struct wolfBoot_image *img, int confirmed)
+{
+    if (policy_calls < MAX_POLICY_CALLS) {
+        policy_version[policy_calls] = wolfBoot_get_blob_version(img->hdr);
+        policy_confirmed[policy_calls] = confirmed;
+    }
+    policy_calls++;
+    return 0;
+}
+#endif
+
 static int mock_flash_protect_called = 0;
 static haladdr_t mock_flash_protect_addr = 0;
 static int mock_flash_protect_len = 0;
@@ -671,6 +689,55 @@ END_TEST
 
 /* An application running from the update partition arms an image it wrote
  * to the boot partition. */
+#ifdef WOLFBOOT_CONFIRMED_IMAGE_POLICY
+START_TEST (test_confirmed_policy_before_trial) {
+    reset_mock_stats();
+    policy_calls = 0;
+    prepare_flash();
+    add_payload(PART_BOOT, 2, TEST_SIZE_SMALL);
+    wolfBoot_success_part(PART_BOOT);
+    add_payload(PART_UPDATE, 3, TEST_SIZE_SMALL);
+    wolfBoot_update_trigger_part(PART_UPDATE);
+    wolfBoot_start();
+    ck_assert_uint_eq(get_version_ramloaded(), 3U);
+    /* The confirmed v2 policy is applied before v3 is verified */
+    ck_assert_int_eq(policy_calls, 2);
+    ck_assert_uint_eq(policy_version[0], 2U);
+    ck_assert_int_eq(policy_confirmed[0], 1);
+    ck_assert_uint_eq(policy_version[1], 3U);
+    ck_assert_int_eq(policy_confirmed[1], 0);
+
+    /* A later boot of the trial image does not repeat the commit pass */
+    policy_calls = 0;
+    wolfBoot_start();
+    ck_assert_uint_eq(get_version_ramloaded(), 3U);
+    ck_assert_int_eq(policy_calls, 1);
+    cleanup_flash();
+}
+END_TEST
+#endif
+
+#ifdef WOLFBOOT_CONFIRMED_IMAGE_POLICY
+/* A newer image written without the update trigger gets the same pass */
+START_TEST (test_confirmed_policy_before_unstaged_image) {
+    reset_mock_stats();
+    policy_calls = 0;
+    prepare_flash();
+    add_payload(PART_BOOT, 2, TEST_SIZE_SMALL);
+    wolfBoot_success_part(PART_BOOT);
+    add_payload(PART_UPDATE, 3, TEST_SIZE_SMALL);
+    wolfBoot_start();
+    ck_assert_uint_eq(get_version_ramloaded(), 3U);
+    ck_assert_int_eq(policy_calls, 2);
+    ck_assert_uint_eq(policy_version[0], 2U);
+    ck_assert_int_eq(policy_confirmed[0], 1);
+    ck_assert_uint_eq(policy_version[1], 3U);
+    ck_assert_int_eq(policy_confirmed[1], 0);
+    cleanup_flash();
+}
+END_TEST
+#endif
+
 START_TEST (test_update_trigger_part_boot) {
     reset_mock_stats();
     prepare_flash();
@@ -822,6 +889,10 @@ Suite *wolfboot_suite(void)
 #endif
     tcase_add_test(emergency_rollback, test_success_part_update);
     tcase_add_test(emergency_rollback, test_update_trigger_part_boot);
+#ifdef WOLFBOOT_CONFIRMED_IMAGE_POLICY
+    tcase_add_test(emergency_rollback, test_confirmed_policy_before_trial);
+    tcase_add_test(emergency_rollback, test_confirmed_policy_before_unstaged_image);
+#endif
     tcase_add_test(empty_boot_partition_update, test_empty_boot_partition_update);
     tcase_add_test(empty_boot_but_update_sha_corrupted_denied, test_empty_boot_but_update_sha_corrupted_denied);
     tcase_add_test(both_images_corrupted, test_both_images_corrupted_panics);

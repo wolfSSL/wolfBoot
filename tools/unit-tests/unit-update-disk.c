@@ -39,6 +39,7 @@ static int mock_verify_integrity_ret;
  * EXT_FLASH build must not route these reads back through external flash. */
 static int mock_integrity_saw_not_ext;
 static int mock_authenticity_saw_not_ext;
+static int mock_part_matches_saw_not_ext;
 static int mock_verify_authenticity_ret;
 static int mock_part_mismatch_part;
 static int mock_last_read_part;
@@ -92,6 +93,7 @@ static void reset_mocks(void)
     mock_last_read_part = -1;
     mock_integrity_saw_not_ext = -1;
     mock_authenticity_saw_not_ext = -1;
+    mock_part_matches_saw_not_ext = -1;
     mock_flash_protect_called = 0;
     mock_flash_protect_addr = 0;
     mock_flash_protect_len = 0;
@@ -208,7 +210,7 @@ int wolfBoot_verify_authenticity(struct wolfBoot_image* img)
 
 int wolfBoot_image_part_matches(struct wolfBoot_image* img)
 {
-    (void)img;
+    mock_part_matches_saw_not_ext = img->not_ext;
     /* The header of the slot under test is the last one read. */
     if ((mock_part_mismatch_part == -1) ||
             (mock_last_read_part == mock_part_mismatch_part))
@@ -354,6 +356,8 @@ START_TEST(test_update_disk_marks_staged_image_not_external)
      * just staged, so a good image fails integrity. */
     ck_assert_int_eq(mock_integrity_saw_not_ext, 1);
     ck_assert_int_eq(mock_authenticity_saw_not_ext, 1);
+    /* So must the partition check, which reads the header from disk in RAM */
+    ck_assert_int_eq(mock_part_matches_saw_not_ext, 1);
 }
 END_TEST
 

@@ -86,6 +86,25 @@ ifeq ($(ARCH),AARCH64)
   ifeq ($(TARGET),zynq)
     ARCH_FLAGS=-march=armv8-a+crypto
     CFLAGS+=$(ARCH_FLAGS) -DCORTEX_A53
+    # User eFuse rows (USER_0..USER_7 index) for the security version counter
+    # and the key revocation mask. No default: the allocation is a
+    # provisioning decision.
+    ifeq ($(SECURITY_VERSION),1)
+      ifeq ($(ZYNQMP_EFUSE_SVN_ROW),)
+        $(error SECURITY_VERSION=1 on zynq needs ZYNQMP_EFUSE_SVN_ROW)
+      endif
+      ifeq ($(ZYNQMP_EFUSE_SVN_NROWS),)
+        $(error SECURITY_VERSION=1 on zynq needs ZYNQMP_EFUSE_SVN_NROWS)
+      endif
+      CFLAGS+=-DZYNQMP_EFUSE_SVN_ROW=$(ZYNQMP_EFUSE_SVN_ROW)
+      CFLAGS+=-DZYNQMP_EFUSE_SVN_NROWS=$(ZYNQMP_EFUSE_SVN_NROWS)
+    endif
+    ifeq ($(KEY_REVOCATION),1)
+      ifeq ($(ZYNQMP_EFUSE_REVOKE_ROW),)
+        $(error KEY_REVOCATION=1 on zynq needs ZYNQMP_EFUSE_REVOKE_ROW)
+      endif
+      CFLAGS+=-DZYNQMP_EFUSE_REVOKE_ROW=$(ZYNQMP_EFUSE_REVOKE_ROW)
+    endif
     CFLAGS+=-DNO_QNX
     # Support detection and skip of U-Boot legacy header */
     CFLAGS+=-DWOLFBOOT_UBOOT_LEGACY
@@ -181,6 +200,29 @@ ifeq ($(ARCH),AARCH64)
           CFLAGS+=-DWOLFBOOT_ZYNQMP_EFUSE_SELFTEST
         endif
       endif
+    endif
+    # As BL33 the user eFuse writes go through the PMU firmware; the same
+    # opt-in arms them, otherwise they are report-only.
+    ifneq ($(ZYNQMP_FSBL),1)
+      ifeq ($(ZYNQMP_EFUSE_BURN),1)
+        CFLAGS+=-DZYNQMP_EFUSE_BURN
+      endif
+    endif
+    # eFuse security state (SEC_CTRL, PUF, PPK0 hash): read directly as the
+    # FSBL, through the PMU firmware as BL33.
+    ifeq ($(ZYNQMP_SEC),1)
+      CFLAGS+=-DWOLFBOOT_ZYNQMP_SEC_STATE
+    endif
+    # SEC_CTRL bits a deployed part must have. A WOLFBOOT_PRODUCTION build
+    # refuses a part without them; any other build boots it and reports it.
+    ifneq ($(ZYNQMP_SEC_POLICY),)
+      ifneq ($(ZYNQMP_SEC),1)
+        $(error ZYNQMP_SEC_POLICY needs ZYNQMP_SEC=1)
+      endif
+      ifneq ($(filter 0 0x0 0x00 0x00000000,$(ZYNQMP_SEC_POLICY)),)
+        $(error ZYNQMP_SEC_POLICY=0 would refuse every part; leave it unset for no policy)
+      endif
+      CFLAGS+=-DZYNQMP_SEC_POLICY=$(ZYNQMP_SEC_POLICY)
     endif
 
   endif

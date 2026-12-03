@@ -57,6 +57,10 @@ endif
 ELF=0
 MULTIBOOT2=0
 LINUX_PAYLOAD=0
+# The security version floor and key revocation apply to the images stage 2
+# boots; stage 2 is signed without them and stage 1 only checks its signature.
+override KEY_REVOCATION:=0
+override SECURITY_VERSION:=0
 
 
 ## Architecture/CPU configuration
