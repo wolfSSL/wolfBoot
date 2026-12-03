@@ -1149,6 +1149,15 @@ jobs:
       config-file: ./config/examples/sim-fips.config
       fips: true
 
+  # ARMv8 asm inside the FIPS boundary, with AES-256 image encryption.
+  zynqmp_fips_test:
+    uses: ./.github/workflows/test-build-aarch64.yml
+    with:
+      arch: aarch64
+      config-file: ./config/examples/zynqmp_sdcard.config
+      make-args: wolfboot.bin FIPS=1 SIGN=ECC384 HASH=SHA384 ENCRYPT=1 ENCRYPT_WITH_AES256=1 WOLFBOOT_LIB_WOLFSSL=../wolfssl-5.9.2-gplv3-fips-ready
+      fips: true
+
   tegra234_sdcard_fs_test:
     uses: ./.github/workflows/test-build.yml
     with:
