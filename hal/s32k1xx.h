@@ -41,7 +41,8 @@
  *
  * Default: RUN mode with FIRC at 48 MHz (no external crystal required)
  * S32K1XX_CLOCK_80MHZ: RUN mode at 80 MHz from SOSC + SPLL. The crystal
- *   frequency is S32K1XX_SOSC_FREQ (default 8 MHz).
+ *   frequency is S32K1XX_SOSC_FREQ (default 8 MHz), divided by
+ *   S32K1XX_SPLL_PREDIV + 1 (default 0) for the SPLL.
  * S32K1XX_CODE_CACHE: enable the LMEM code cache for flash.
  */
 
@@ -700,13 +701,24 @@
  * and the power mode (S32K1XX_WAIT_LOOPS). They return 0 on success; -1
  * when a step fails, with the core back in RUN on the FIRC at
  * S32K1XX_FIRC_CLOCK_SPEED (started if it was off); or -2 when even that
- * fallback fails and the clock is unknown. s32k1xx_clock_hsrun() also
- * returns -1, with the clock unchanged, if HSRUN cannot be allowed
- * (SMC_PMPROT already written without AHSRUN). */
+ * fallback fails and the clock is unknown. s32k1xx_clock_80mhz() starts
+ * the FIRC if it is off, for the LPUART; called in RUN, it returns -1 with
+ * the clock unchanged if the FIRC does not start (in HSRUN that is -2).
+ * s32k1xx_clock_hsrun() also returns -1, with the clock unchanged, if HSRUN
+ * cannot be allowed (SMC_PMPROT already written without AHSRUN).
+ *
+ * Peripherals clocked from the SOSC or SPLL lose their clock during a
+ * switch: each one goes through the FIRC and stops the SPLL and the SOSC.
+ * Afterwards SOSCDIV1 and SOSCDIV2 are /1, and SPLLDIV1/SPLLDIV2 give
+ * 80/40 MHz in RUN and 112/56 MHz in HSRUN. Clock such peripherals from the
+ * FIRC or SIRC, or set them up again after the call. */
 #define S32K1XX_FIRC_CLOCK_SPEED  48000000UL
 int s32k1xx_clock_80mhz(void);
 /* Switch between HSRUN at 112 MHz and RUN at 80 MHz. Flash cannot be
- * programmed or erased in HSRUN. */
+ * programmed or erased in HSRUN. SMC_PMPROT can be written only once after
+ * reset: s32k1xx_clock_hsrun() writes it with only AHSRUN, so VLPR and VLPS
+ * stay forbidden until the next reset. An application that needs them sets
+ * PMPROT itself, AHSRUN included, before the first call. */
 #define S32K1XX_HSRUN_CLOCK_SPEED 112000000UL
 int s32k1xx_clock_hsrun(void);
 int s32k1xx_clock_run(void);

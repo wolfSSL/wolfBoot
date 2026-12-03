@@ -242,23 +242,37 @@ static void clock_init_firc(void)
 #define S32K1XX_SOSC_FREQ 8000000UL
 #endif
 
+/* SPLL input divider: the SPLL reference is SOSC / (PREDIV + 1). Set
+ * S32K1XX_SPLL_PREDIV when the crystal cannot reach both VCO frequencies
+ * below with a multiplier of 16-47 (for 16 MHz, use 1). */
+#ifndef S32K1XX_SPLL_PREDIV
+#define S32K1XX_SPLL_PREDIV 0UL
+#endif
+#if S32K1XX_SPLL_PREDIV > 7
+#error "S32K1XX_SPLL_PREDIV must be 0-7"
+#endif
+#define SPLL_REF_FREQ   (S32K1XX_SOSC_FREQ / (S32K1XX_SPLL_PREDIV + 1UL))
+#if (S32K1XX_SOSC_FREQ % (S32K1XX_SPLL_PREDIV + 1UL)) != 0
+#error "S32K1XX_SOSC_FREQ is not a multiple of S32K1XX_SPLL_PREDIV + 1"
+#endif
+
 /* VCO_CLK = SOSC / (PREDIV + 1) * (MULT + 16) = 320 MHz, SPLL_CLK = 160 MHz */
 #define SPLL_VCO_FREQ   320000000UL
-#define SPLL_MULT       ((SPLL_VCO_FREQ / S32K1XX_SOSC_FREQ) - 16UL)
-#if (SPLL_VCO_FREQ % S32K1XX_SOSC_FREQ) != 0 || \
-    (SPLL_VCO_FREQ / S32K1XX_SOSC_FREQ) < 16 || \
-    (SPLL_VCO_FREQ / S32K1XX_SOSC_FREQ) > 47
-#error "S32K1XX_SOSC_FREQ cannot produce a 320 MHz VCO with PREDIV=0"
+#define SPLL_MULT       ((SPLL_VCO_FREQ / SPLL_REF_FREQ) - 16UL)
+#if (SPLL_VCO_FREQ % SPLL_REF_FREQ) != 0 || \
+    (SPLL_VCO_FREQ / SPLL_REF_FREQ) < 16 || \
+    (SPLL_VCO_FREQ / SPLL_REF_FREQ) > 47
+#error "S32K1XX_SOSC_FREQ cannot produce a 320 MHz VCO: set S32K1XX_SPLL_PREDIV"
 #endif
 
 /* HSRUN: VCO_CLK = 224 MHz, SPLL_CLK = 112 MHz (the FRDM-MCXE247 SDK
  * BOARD_BootClockHSRUN configuration) */
 #define SPLL_VCO_HSRUN_FREQ 224000000UL
-#define SPLL_MULT_HSRUN ((SPLL_VCO_HSRUN_FREQ / S32K1XX_SOSC_FREQ) - 16UL)
-#if (SPLL_VCO_HSRUN_FREQ % S32K1XX_SOSC_FREQ) != 0 || \
-    (SPLL_VCO_HSRUN_FREQ / S32K1XX_SOSC_FREQ) < 16 || \
-    (SPLL_VCO_HSRUN_FREQ / S32K1XX_SOSC_FREQ) > 47
-#error "S32K1XX_SOSC_FREQ cannot produce a 224 MHz VCO with PREDIV=0"
+#define SPLL_MULT_HSRUN ((SPLL_VCO_HSRUN_FREQ / SPLL_REF_FREQ) - 16UL)
+#if (SPLL_VCO_HSRUN_FREQ % SPLL_REF_FREQ) != 0 || \
+    (SPLL_VCO_HSRUN_FREQ / SPLL_REF_FREQ) < 16 || \
+    (SPLL_VCO_HSRUN_FREQ / SPLL_REF_FREQ) > 47
+#error "S32K1XX_SOSC_FREQ cannot produce a 224 MHz VCO: set S32K1XX_SPLL_PREDIV"
 #endif
 
 /* FIRC as system clock: 48 MHz core and bus, 24 MHz flash. Valid in RUN
@@ -303,7 +317,7 @@ static int spll_start(uint32_t mult, uint32_t div1, uint32_t div2)
     SCG_SPLLDIV = (div1 << SCG_SPLLDIV_SPLLDIV1_SHIFT) |
                   (div2 << SCG_SPLLDIV_SPLLDIV2_SHIFT);
     SCG_SPLLCFG = (mult << SCG_SPLLCFG_MULT_SHIFT) |
-                  (0UL << SCG_SPLLCFG_PREDIV_SHIFT);
+                  (S32K1XX_SPLL_PREDIV << SCG_SPLLCFG_PREDIV_SHIFT);
     SCG_SPLLCSR = SCG_SPLLCSR_SPLLEN;
     return reg_wait(&SCG_SPLLCSR, SCG_SPLLCSR_SPLLVLD, SCG_SPLLCSR_SPLLVLD);
 }
@@ -331,7 +345,8 @@ static int clock_is(uint32_t pmstat, uint32_t xccr, uint32_t mult)
     return ((SMC_PMSTAT & 0xFFUL) == pmstat) &&
            ((SCG_CSR & SCG_xCCR_FIELDS) == xccr) &&
            ((SCG_SPLLCFG & SCG_SPLLCFG_FIELDS) ==
-            (mult << SCG_SPLLCFG_MULT_SHIFT));
+            ((mult << SCG_SPLLCFG_MULT_SHIFT) |
+             (S32K1XX_SPLL_PREDIV << SCG_SPLLCFG_PREDIV_SHIFT)));
 }
 
 /* Stop the SPLL and SOSC once the system clock no longer uses them */
@@ -341,6 +356,18 @@ static void clock_stop_spll(void)
     SCG_SOSCCSR = 0;
 }
 
+/* Start the FIRC (48 MHz) if it is off. Returns 0, or -1 when it does not
+ * become valid. */
+static int firc_start(void)
+{
+    if ((SCG_FIRCCSR & SCG_FIRCCSR_FIRCVLD) != 0U)
+        return 0;
+    SCG_FIRCDIV = (1UL << 8) | (1UL << 0);  /* FIRCDIV1=/1, FIRCDIV2=/1 */
+    SCG_FIRCCFG = 0;  /* Range 0: 48 MHz */
+    SCG_FIRCCSR = SCG_FIRCCSR_FIRCEN;
+    return reg_wait(&SCG_FIRCCSR, SCG_FIRCCSR_FIRCVLD, SCG_FIRCCSR_FIRCVLD);
+}
+
 /* Fall back to RUN mode on the FIRC at 48 MHz, from RUN or HSRUN on any
  * clock, and stop the SPLL. The FIRC is started first if it is off (wolfBoot
  * stops it before the application with WOLFBOOT_RESTORE_CLOCK). Returns 0,
@@ -348,15 +375,9 @@ static void clock_stop_spll(void)
  * then stays on. */
 static int clock_run_firc(void)
 {
-    int ret = 0;
+    int ret;
 
-    if ((SCG_FIRCCSR & SCG_FIRCCSR_FIRCVLD) == 0U) {
-        SCG_FIRCDIV = (1UL << 8) | (1UL << 0);  /* FIRCDIV1=/1, FIRCDIV2=/1 */
-        SCG_FIRCCFG = 0;  /* Range 0: 48 MHz */
-        SCG_FIRCCSR = SCG_FIRCCSR_FIRCEN;
-        ret = reg_wait(&SCG_FIRCCSR, SCG_FIRCCSR_FIRCVLD,
-            SCG_FIRCCSR_FIRCVLD);
-    }
+    ret = firc_start();
     if (ret == 0) {
         /* HSRUN takes HCCR and RUN takes RCCR: put both on the FIRC */
         SCG_HCCR = SCG_xCCR_FIRC_48MHZ;
@@ -398,9 +419,17 @@ static int clock_init_spll(void)
 
 int s32k1xx_clock_80mhz(void)
 {
-    int ret = 0;
+    int ret;
 
-    if (!clock_is(SMC_PMSTAT_RUN, SCG_xCCR_SPLL_80MHZ, SPLL_MULT)) {
+    /* The LPUART runs from the FIRC, which wolfBoot stops before the
+     * application with WOLFBOOT_RESTORE_CLOCK. Only from RUN: a failure
+     * here must not leave the core in HSRUN, and the way out of HSRUN
+     * below starts the FIRC itself (-2 if it does not start). */
+    ret = 0;
+    if ((SMC_PMSTAT & 0xFFUL) == SMC_PMSTAT_RUN)
+        ret = firc_start();
+    if (ret == 0 &&
+            !clock_is(SMC_PMSTAT_RUN, SCG_xCCR_SPLL_80MHZ, SPLL_MULT)) {
         /* Leave HSRUN, or an SPLL set up some other way, for the FIRC
          * first: the SPLL cannot be reprogrammed while it runs the core */
         if (((SMC_PMSTAT & 0xFFUL) != SMC_PMSTAT_RUN ||
@@ -434,9 +463,9 @@ int s32k1xx_clock_hsrun(void)
     if ((SMC_PMPROT & SMC_PMPROT_AHSRUN) == 0U)
         return -1;
 
-    /* Leave the SPLL while its VCO changes */
-    SCG_RCCR = SCG_xCCR_FIRC_48MHZ;
-    ret = sysclk_wait(SCG_CSR_SCS_FIRC);
+    /* Leave the SPLL while its VCO changes. The FIRC may be off: wolfBoot
+     * stops it before the application with WOLFBOOT_RESTORE_CLOCK. */
+    ret = clock_run_firc();
     if (ret == 0)
         ret = sosc_start();
     if (ret == 0)
@@ -491,7 +520,8 @@ static void clock_init(void)
     while ((SCG_CSR & SCG_CSR_SCS_MASK) != SCG_CSR_SCS_FIRC) {}
 
 #ifdef S32K1XX_CLOCK_80MHZ
-    /* On failure wolfBoot carries on at 48 MHz on the FIRC */
+    /* On -1 wolfBoot carries on at 48 MHz on the FIRC. On -2 the clock is
+     * unknown; wolfBoot carries on, since a reset would only repeat it. */
     clock_err = clock_init_spll();
 #endif
 }
@@ -500,7 +530,8 @@ static void clock_init(void)
 
 #ifdef S32K1XX_CODE_CACHE
 /* The cache is write-through for Program Flash (region 0). Flash erase and
- * program commands bypass it, so it is invalidated after each command. */
+ * program commands bypass it, so it is invalidated after each sector erase
+ * and once per hal_flash_write() call. */
 /* Returns 0, or -1 when the invalidate does not finish. PCCCR must not be
  * written while a command runs: on the MCXE247 that stalls the code bus
  * (flash and SRAM_L) until reset. */
@@ -509,8 +540,13 @@ static int RAMFUNCTION cache_invalidate(void)
     int ret = 0;
 
     if (LMEM_PCCCR & LMEM_PCCCR_ENCACHE) {
-        LMEM_PCCCR |= LMEM_PCCCR_INVW0 | LMEM_PCCCR_INVW1 | LMEM_PCCCR_GO;
+        /* An earlier invalidate that timed out may still run */
         ret = reg_wait(&LMEM_PCCCR, LMEM_PCCCR_GO, 0U);
+        if (ret == 0) {
+            LMEM_PCCCR |= LMEM_PCCCR_INVW0 | LMEM_PCCCR_INVW1 |
+                          LMEM_PCCCR_GO;
+            ret = reg_wait(&LMEM_PCCCR, LMEM_PCCCR_GO, 0U);
+        }
     }
     return ret;
 }
@@ -521,13 +557,17 @@ static int cache_enable(void)
 {
     int ret;
 
-    /* FlexNVM (region 2) must not be cached on MCXE247. A region can only
-     * be demoted, until the next reset. */
-    LMEM_PCCRMR &= ~LMEM_PCCRMR_R2_MASK;
-
-    /* The tags are not cleared at reset: invalidate, then enable */
-    LMEM_PCCCR = LMEM_PCCCR_INVW0 | LMEM_PCCCR_INVW1 | LMEM_PCCCR_GO;
+    /* An earlier invalidate that timed out may still run */
     ret = reg_wait(&LMEM_PCCCR, LMEM_PCCCR_GO, 0U);
+    if (ret == 0) {
+        /* FlexNVM (region 2) must not be cached on MCXE247. A region can
+         * only be demoted, until the next reset. */
+        LMEM_PCCRMR &= ~LMEM_PCCRMR_R2_MASK;
+
+        /* The tags are not cleared at reset: invalidate, then enable */
+        LMEM_PCCCR = LMEM_PCCCR_INVW0 | LMEM_PCCCR_INVW1 | LMEM_PCCCR_GO;
+        ret = reg_wait(&LMEM_PCCCR, LMEM_PCCCR_GO, 0U);
+    }
     if (ret == 0)
         LMEM_PCCCR = LMEM_PCCCR_ENCACHE;
     DSB();
@@ -539,7 +579,10 @@ static int cache_enable(void)
  * cache_invalidate()) */
 static void cache_disable(void)
 {
-    if (cache_invalidate() == 0) {
+    /* cache_invalidate() waits only while the cache is on: an invalidate
+     * from cache_enable() that timed out may still run with it off */
+    if (reg_wait(&LMEM_PCCCR, LMEM_PCCCR_GO, 0U) == 0 &&
+            cache_invalidate() == 0) {
         LMEM_PCCCR = 0;
         DSB();
         ISB();
@@ -703,9 +746,10 @@ static int RAMFUNCTION flash_program_phrase(uint32_t address, const uint8_t *dat
     ISB();
     FTFC_FSTAT = FTFC_FSTAT_CCIF;
 
-    /* Wait for completion */
+    /* Wait for completion. hal_flash_write() invalidates the code cache
+     * once, after its last phrase. */
     flash_wait_complete();
-    ret = cache_invalidate();
+    ret = 0;
 
 #ifdef WATCHDOG
     /* Refresh watchdog after flash operation */
@@ -793,7 +837,9 @@ void hal_init(void)
         LIBWOLFBOOT_VERSION_STRING,__DATE__, __TIME__);
 #endif
 #ifdef S32K1XX_CLOCK_80MHZ
-    if (clock_err != 0)
+    if (clock_err == -2)
+        wolfBoot_printf("SPLL failed, FIRC fallback failed: clock unknown\n");
+    else if (clock_err != 0)
         wolfBoot_printf("SPLL failed (%d), running at 48 MHz\n", clock_err);
 #endif
 #ifdef S32K1XX_CODE_CACHE
@@ -868,10 +914,10 @@ void hal_prepare_boot(void)
 
 int RAMFUNCTION hal_flash_write(uint32_t address, const uint8_t *data, int len)
 {
-    int ret, i = 0;
+    int ret = 0, inv, i = 0;
     uint8_t phrase_buf[FLASH_PHRASE_SIZE];
 
-    while (len > 0) {
+    while (len > 0 && ret == 0) {
         if ((len < FLASH_PHRASE_SIZE) || (address & (FLASH_PHRASE_SIZE - 1))) {
             /* Handle unaligned start or partial phrase */
             uint32_t aligned_addr = address & ~(FLASH_PHRASE_SIZE - 1);
@@ -885,7 +931,7 @@ int RAMFUNCTION hal_flash_write(uint32_t address, const uint8_t *data, int len)
 
             ret = flash_program_phrase(aligned_addr, phrase_buf);
             if (ret != 0)
-                return ret;
+                break;
 
             address += bytes_to_copy;
             i += bytes_to_copy;
@@ -895,14 +941,20 @@ int RAMFUNCTION hal_flash_write(uint32_t address, const uint8_t *data, int len)
             while (len >= FLASH_PHRASE_SIZE) {
                 ret = flash_program_phrase(address, data + i);
                 if (ret != 0)
-                    return ret;
+                    break;
                 address += FLASH_PHRASE_SIZE;
                 i += FLASH_PHRASE_SIZE;
                 len -= FLASH_PHRASE_SIZE;
             }
         }
     }
-    return 0;
+    /* One code cache invalidate for the whole write, also after a failed
+     * phrase: the program commands bypass the cache. A partial phrase reads
+     * flash first, but never one this call has already written. */
+    inv = cache_invalidate();
+    if (ret == 0)
+        ret = inv;
+    return ret;
 }
 
 int RAMFUNCTION hal_flash_erase(uint32_t address, int len)

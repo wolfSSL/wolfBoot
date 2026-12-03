@@ -15,6 +15,8 @@
  *
  * Note: Using SRAM_L for data/bss and SRAM_U for stack
  *       Stack grows down from 0x20003000
+ * SRAM_L and SRAM_U stay separate regions, so no object spans 0x20000000:
+ * FAST_MEMCPY_UNALIGNED (src/string.c) relies on it.
  */
 
 MEMORY

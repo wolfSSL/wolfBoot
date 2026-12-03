@@ -3,18 +3,21 @@
  *
  * The application runs from the boot partition after the wolfBoot header.
  * RAM is SRAM_U. The wolfIP stack state (wolfip.o .bss: sockets and their
- * buffers) goes in SRAM_L, which the ENET DMA and eDMA reach through its
+ * buffers) goes in SRAM_L, which the ENET DMA reaches through its
  * backdoor port. Neither is cached, even with the LMEM code cache on: it
  * caches only Program Flash (region 0), so the DMA stays coherent.
  * The hottest code (memcpy and wolfIP's checksum loop) runs from SRAM_L too
  * (.ramcode_l), so the core fetches it over the code bus while its data
  * accesses use the system bus.
+ * RAM_L and RAM stay separate regions, so no object spans 0x20000000:
+ * FAST_MEMCPY_UNALIGNED (src/string.c) relies on it.
  *
  * SRAM is ECC protected and holds no valid ECC after power-on. With
  * APP_RAM_ECC_INIT the reset handler clears [_start_ecc_ram, _end_ecc_ram),
  * SRAM_L and SRAM_U including the heap and stack, with word stores before the
  * stack is used. This keeps the ECC valid and the ERM free of error events,
- * and is also what zeroes the SRAM_L section: it is not part of .bss.
+ * and zeroes the SRAM_L section, which is not part of .bss; without it the
+ * reset handler zeroes that section itself.
  */
 
 MEMORY
@@ -36,10 +39,19 @@ SECTIONS
         . = ALIGN(4);
         _start_ramcode_l = .;
         KEEP(*string.o(.ramcode))
+        _start_ramcode_l_csum = .;
         *wolfip.o(.text.csum_add)
+        _end_ramcode_l_csum = .;
         . = ALIGN(4);
         _end_ramcode_l = .;
     } > RAM_L
+    /* Both rules can match nothing without an error: memcpy needs string.o
+     * built with RAM_CODE and __WOLFBOOT, and csum_add (static) could be
+     * inlined */
+    ASSERT(memcpy >= _start_ramcode_l && memcpy < _start_ramcode_l_csum,
+        "memcpy is not in .ramcode_l")
+    ASSERT(_end_ramcode_l_csum > _start_ramcode_l_csum,
+        "wolfIP csum_add is not in .ramcode_l")
 
     .text :
     {
@@ -79,12 +91,14 @@ SECTIONS
         _end_data = .;
     } > RAM
 
-    /* wolfIP stack state, zero-filled by the APP_RAM_ECC_INIT clear */
+    /* wolfIP stack state: zeroed at reset (startup_arm.c) */
     .bss_sram_l (NOLOAD) :
     {
         . = ALIGN(16);
+        _start_bss_sram_l = .;
         *wolfip.o(.bss .bss.* COMMON)
         . = ALIGN(4);
+        _end_bss_sram_l = .;
     } > RAM_L
 
     .bss (NOLOAD) :
@@ -113,6 +127,11 @@ _end_stack = ORIGIN(RAM) + LENGTH(RAM);
 /* RAM cleared at reset with APP_RAM_ECC_INIT */
 _start_ecc_ram = ORIGIN(RAM_L);
 _end_ecc_ram = ORIGIN(RAM) + LENGTH(RAM);
+
+/* The load images after .text are placed by address, so ld does not count
+ * them against FLASH */
+ASSERT(_stored_data + SIZEOF(.data) <= ORIGIN(FLASH) + LENGTH(FLASH),
+    "the .ramcode_l and .data load images overflow FLASH")
 
 /* Keep room above .bss for the stack and the heap used by printf */
 ASSERT(_end_stack - _end >= 0x2000, "not enough RAM left for the stack")

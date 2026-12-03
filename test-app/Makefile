@@ -1828,8 +1828,11 @@ ifeq ($(ENABLE_WOLFIP),1)
     LSCRIPT_TEMPLATE=ARM-s32k1xx-wolfip.ld
     # Clear all of SRAM_L and SRAM_U at reset, before the stack is used (ECC)
     CFLAGS+=-DAPP_RAM_ECC_INIT
-    # Hot code in SRAM_L (.ramcode_l in ARM-s32k1xx-wolfip.ld)
+    # Hot code in SRAM_L (.ramcode_l in ARM-s32k1xx-wolfip.ld). memcpy is
+    # in .ramcode only with __WOLFBOOT, also when the test-app builds
+    # string.o itself.
     CFLAGS+=-DAPP_RAMCODE_L
+    ../src/string.o: CFLAGS+=-D__WOLFBOOT
     CFLAGS+=-DWOLFIP_PORT_MCXE_ENET -DNXP_MCXE_ENET_IRQ=1
     CFLAGS+=-DTFTP_RAM_MAX=0xA000U
     # wolfIP state is in the 128KB of SRAM_L (ARM-s32k1xx-wolfip.ld): six
@@ -2016,6 +2019,11 @@ board_$(BOARD).o: ../hal/boards/$(BOARD)/wolfHAL_board.c
 %.o:%.c
 	@echo "\t[CC-$(ARCH)] $@"
 	$(Q)$(CC) $(CFLAGS) -c $(OUTPUT_FLAG) $@ $^
+
+# app_s32k1xx.c includes the XMODEM receiver
+app_s32k1xx.o: app_s32k1xx.c xmodem_rx.c
+	@echo "\t[CC-$(ARCH)] $@"
+	$(Q)$(CC) $(CFLAGS) -c $(OUTPUT_FLAG) $@ $<
 
 %.o:%.S
 	@echo "\t[AS-$(ARCH)] $@"

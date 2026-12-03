@@ -57,6 +57,7 @@ static uint64_t mock_now;
 static int mock_tx_data;            /* 'd' datagrams the board sent */
 static int mock_tx_ctl;             /* other datagrams the board sent */
 static uint8_t mock_last_ctl[SPEED_REPLY_LEN];  /* the last of those */
+static size_t mock_last_ctl_len;
 static uint8_t mock_tcp_in[128];    /* what the TCP client sent */
 static size_t mock_tcp_in_len;
 static size_t mock_tcp_in_pos;
@@ -158,6 +159,7 @@ int wolfIP_sock_sendto(struct wolfIP *s, int sockfd, const void *buf,
     }
     else {
         mock_tx_ctl++;
+        mock_last_ctl_len = len;
         memset(mock_last_ctl, 0, sizeof(mock_last_ctl));
         memcpy(mock_last_ctl, p,
             (len < sizeof(mock_last_ctl)) ? len : sizeof(mock_last_ctl));
@@ -354,9 +356,16 @@ START_TEST(test_udp_rx_lifecycle)
     udp_in('q', 0, 0, SESSION_A);
     ck_assert_uint_eq(speed.active, 0);
     ck_assert_int_eq(last_cmd(), 'S');
+    /* the layout tools/scripts/wolfip_speed.py decodes */
+    ck_assert_int_eq(mock_last_ctl_len, 108);
+    ck_assert_uint_eq(mock_last_ctl[2], 1);             /* layout version */
     ck_assert_uint_eq(mock_last_ctl[3], SPEED_PROTO_UDP);
     ck_assert_uint_eq(mock_last_ctl[5], 0);             /* not active */
     ck_assert_uint_eq(speed_get32(mock_last_ctl + 8), 1000);
+    ck_assert_uint_eq(speed_get32(mock_last_ctl + 16), 2);  /* rx_pkts */
+    ck_assert_uint_eq(speed_get32(mock_last_ctl + 36),      /* rx_bytes */
+        (uint32_t)speed.rx_bytes);
+    ck_assert_uint_ne(speed.rx_bytes, 0);
 }
 END_TEST
 

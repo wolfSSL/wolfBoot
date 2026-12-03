@@ -42,7 +42,8 @@ GRACE_SECS = 2.0        # an abandoned UDP test ends this long after it
 
 
 class Stats:
-    """Decoded 'S' reply (layout version 1)."""
+    """Decoded 'S' reply (layout version 1), as speed_reply() in
+    test-app/wolfip_tftp_test.c writes it: change both together."""
 
     def __init__(self, data):
         (self.proto, self.mode, self.active) = struct.unpack_from(">BBB", data, 3)

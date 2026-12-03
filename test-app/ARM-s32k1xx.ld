@@ -74,3 +74,7 @@ _wolfboot_partition_swap_address = @WOLFBOOT_PARTITION_SWAP_ADDRESS@;
 _start_heap = _end;
 _end_stack = ORIGIN(RAM) + LENGTH(RAM);
 
+/* The .data load image is placed by address, so ld does not count it
+ * against FLASH */
+ASSERT(_stored_data + SIZEOF(.data) <= ORIGIN(FLASH) + LENGTH(FLASH),
+    "the .data load image overflows FLASH")

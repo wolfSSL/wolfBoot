@@ -308,7 +308,10 @@ size_t strlen(const char *s)
  * faults on any unaligned access, and AArch64 defines
  * __ARM_FEATURE_UNALIGNED without -mstrict-align. Unaligned loads from
  * Device memory (peripheral registers) are not allowed either, so a port
- * that copies from peripherals with memcpy must not set it. */
+ * that copies from peripherals with memcpy must not set it. Nor may its
+ * linker script place one object across a memory map region boundary (an
+ * unaligned access across one is UNPREDICTABLE): the loads stay inside the
+ * source buffer. */
 #if defined(FAST_MEMCPY) && defined(FAST_MEMCPY_UNALIGNED) && \
     defined(__GNUC__) && defined(__ARM_FEATURE_UNALIGNED) && \
     defined(__ARM_ARCH_PROFILE) && (__ARM_ARCH_PROFILE == 'M')

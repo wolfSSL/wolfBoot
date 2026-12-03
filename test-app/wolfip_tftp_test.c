@@ -90,8 +90,24 @@
 #endif
 
 /* Millisecond clock from a free-running counter, self-contained (no bootloader
- * symbol). wolfIP timers are coarse so exactness is moot. */
-#if defined(__aarch64__)
+ * symbol). wolfIP timers are coarse so exactness is moot. The MCXE247 comes
+ * first: a host build of the unit tests (which defines
+ * WOLFIP_PORT_MCXE_ENET) may run on an AArch64 machine. */
+#if defined(WOLFIP_PORT_MCXE_ENET)
+/* 1 ms SysTick count, kept by the target app. */
+#define SYST_CVR_REG    (*(volatile uint32_t *)0xE000E018UL)
+
+/* Combine the tick count and the SysTick down-counter to seed the RNG. */
+static uint64_t read_tb(void)
+{
+    return ((uint64_t)wolfip_test_get_ms() << 24) | (SYST_CVR_REG & 0xFFFFFFU);
+}
+
+static uint64_t now_ms(void)
+{
+    return wolfip_test_get_ms();
+}
+#elif defined(__aarch64__)
 /* ARMv8 generic timer: CNTPCT_EL0 counts at CNTFRQ_EL0 Hz. */
 static uint64_t read_tb(void)
 {
@@ -112,20 +128,6 @@ static uint64_t tb_hz(void)
 static uint64_t now_ms(void)
 {
     return read_tb() / (tb_hz() / 1000ULL);
-}
-#elif defined(WOLFIP_PORT_MCXE_ENET)
-/* 1 ms SysTick count, kept by the target app. */
-#define SYST_CVR_REG    (*(volatile uint32_t *)0xE000E018UL)
-
-/* Combine the tick count and the SysTick down-counter to seed the RNG. */
-static uint64_t read_tb(void)
-{
-    return ((uint64_t)wolfip_test_get_ms() << 24) | (SYST_CVR_REG & 0xFFFFFFU);
-}
-
-static uint64_t now_ms(void)
-{
-    return wolfip_test_get_ms();
 }
 #else
 /* PowerPC e5500/e6500 Time Base via SPRs (TBL=268, TBU=269) = platform clock
@@ -453,6 +455,8 @@ out:
  * it sends. The test ends when the client closes (after the data it sent
  * before its FIN is counted), or when no data moves
  * either way for SPEED_TCP_IDLE_MS (a client gone without a FIN or RST).
+ * The rates of such a test end at its last data, but its CPU breakdown
+ * includes the idle time.
  * TCP clients are refused while a UDP test runs.
  *
  * UDP: each datagram starts with a SPEED_HDR_LEN byte header, big-endian:
@@ -680,6 +684,10 @@ static void speed_start(uint8_t proto, uint8_t mode, uint64_t now)
     speed.start_ms = now;
     speed.last_io_ms = now;
     speed.active = 1U;
+#if SPEED_PROFILE
+    /* also for a test whose window never starts */
+    nxp_mcxe_enet_stats_reset();
+#endif
     if (proto == SPEED_PROTO_TCP || mode == 't')
         speed_window_start(now);
 }
@@ -712,7 +720,9 @@ static void speed_stop(uint64_t now)
     speed_print();
 }
 
-/* Send the 'S' stats datagram for the last (or running) test. */
+/* Send the 'S' stats datagram for the last (or running) test. The layout
+ * is decoded by Stats in tools/scripts/wolfip_speed.py: change both, and
+ * the layout version, together. */
 static void speed_reply(struct wolfIP *s, const struct wolfIP_sockaddr_in *to,
                         uint64_t now)
 {
@@ -1035,7 +1045,9 @@ static int run_speed_server(struct wolfIP *s)
     wolfBoot_printf("SPEED: TCP and UDP throughput server on port %d\r\n",
         SPEED_PORT);
     wolfBoot_printf("  host: python3 tools/scripts/wolfip_speed.py <ip>\r\n");
+#ifdef WOLFIP_PORT_MCXE_ENET
     wolfBoot_printf("  Ctrl-C stops the server\r\n");
+#endif
 
     abort_check = now_ms() + SPEED_ABORT_POLL_MS;
     c_prev = SPEED_CYCLES();

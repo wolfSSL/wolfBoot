@@ -7695,10 +7695,10 @@ The following build options are available for the S32K1xx HAL:
 | `WATCHDOG` | Enable the watchdog during wolfBoot operation. wolfBoot calls `wolfBoot_watchdog_feed()` from its hash and copy/erase loops -- a weak no-op a port overrides to service its watchdog (e.g. external MAX6316-MAX6322, see `hal/renesas-rx.c`). |
 | `WATCHDOG_TIMEOUT_MS` | Watchdog timeout in milliseconds when `WATCHDOG` is enabled (default: 1000ms). |
 | `S32K1XX_CLOCK_HSRUN` | Removed: the build stops with an error. wolfBoot does not run in HSRUN, because flash cannot be programmed or erased there. An application enters HSRUN at 112 MHz with `s32k1xx_clock_hsrun()` (see `S32K1XX_HSRUN_SPEED_TEST`). |
-| `S32K1XX_CLOCK_80MHZ` | Run wolfBoot at 80 MHz (RUN mode) from the external crystal through the SPLL, instead of the 48 MHz FIRC. The crystal frequency is `S32K1XX_SOSC_FREQ` (default 8 MHz). The clock is switched back before the application starts; the s32k1xx test-app switches to 80 MHz again with `s32k1xx_clock_80mhz()`. Each wait for the crystal, the SPLL lock, the clock switch and the power mode is bounded (`S32K1XX_WAIT_LOOPS` status reads, at least about 60 ms); if one times out, wolfBoot prints a message and carries on at 48 MHz on the FIRC, and the clock functions return an error. Tested on the MCXE247 only. |
+| `S32K1XX_CLOCK_80MHZ` | Run wolfBoot at 80 MHz (RUN mode) from the external crystal through the SPLL, instead of the 48 MHz FIRC. The crystal frequency is `S32K1XX_SOSC_FREQ` (default 8 MHz); a crystal that cannot reach the 320 and 224 MHz VCO frequencies directly needs the SPLL input divider `S32K1XX_SPLL_PREDIV` (1 for 16 MHz). The clock is switched back before the application starts; the s32k1xx test-app switches to 80 MHz again with `s32k1xx_clock_80mhz()`. Each wait for the crystal, the SPLL lock, the clock switch and the power mode is bounded (`S32K1XX_WAIT_LOOPS` status reads, at least about 60 ms); if one times out, wolfBoot prints a message and carries on at 48 MHz on the FIRC, and the clock functions return an error. Tested on the MCXE247 only. |
 | `S32K1XX_HSRUN_SPEED_TEST` | With `S32K1XX_CLOCK_80MHZ` and the wolfIP speed test, the test-app `network` command runs in HSRUN at 112 MHz (bus 56 MHz, flash 28 MHz) with `s32k1xx_clock_hsrun()` and returns to RUN at 80 MHz with `s32k1xx_clock_run()` when the server stops, so flash writes from the console still work. Tested on the MCXE247 only. |
-| `S32K1XX_CODE_CACHE` | Enable the 4 KB LMEM code cache for flash while wolfBoot runs. It is invalidated after every flash erase and program command, and disabled before the application starts (unless that last invalidate times out: PCCCR must not be written while a cache command runs, so the cache is then left on); the s32k1xx test-app enables it again with `s32k1xx_code_cache_enable()`. The waits for the cache commands are bounded like the clock waits: a cache that does not finish its invalidate stays off at start-up, and fails the flash command that needed it. Tested on the MCXE247 only. |
-| `FAST_MEMCPY_UNALIGNED` | With `FAST_MEMCPY` on a Cortex-M (GCC), `memcpy` copies words even when the source and destination alignments differ, using unaligned word loads. Only for targets that never `memcpy` from peripheral registers, where unaligned loads are not allowed. `mcxe247.config` sets it; it about doubles the wolfIP test rates. |
+| `S32K1XX_CODE_CACHE` | Enable the 4 KB LMEM code cache for flash while wolfBoot runs. It is invalidated after every sector erase and once per `hal_flash_write()` call, and disabled before the application starts (unless that last invalidate times out: PCCCR must not be written while a cache command runs, so the cache is then left on); the s32k1xx test-app enables it again with `s32k1xx_code_cache_enable()`. The waits for the cache commands are bounded like the clock waits: a cache that does not finish its invalidate stays off at start-up, and fails the flash command that needed it. Tested on the MCXE247 only. |
+| `FAST_MEMCPY_UNALIGNED` | With `FAST_MEMCPY` on a Cortex-M (GCC), `memcpy` copies words even when the source and destination alignments differ, using unaligned word loads. Only for targets that never `memcpy` from peripheral registers, where unaligned loads are not allowed. The linker script must not place one object across a memory map region boundary, such as 0x20000000 (an unaligned access across it is UNPREDICTABLE); the s32k1xx scripts keep SRAM_L and SRAM_U as separate regions. `mcxe247.config` sets it; it about doubles the wolfIP test rates. |
 | `DEBUG_UART` | Enable LPUART debug output. |
 | `DEBUG_HARDFAULT` | Enable detailed hard fault debugging output. |
 | `S32K144`, `S32K146`, `S32K148` | Select variant (default is S32K142). Affects flash/SRAM size definitions. |
@@ -7929,17 +7929,18 @@ apply to the MCXE247, with these differences:
 The test application can run a wolfIP throughput test or a DHCP and TFTP test
 over the board's Ethernet port. This is optional and needs a wolfIP checkout
 with the `nxp_mcxe_enet` port, a standalone ENET driver with a generic
-clause-22 PHY bring-up (no vendor SDK). The port requires wolfIP.
-Check that out in `lib/wolfip`, or point `WOLFBOOT_LIB_WOLFIP` at it.
-The test app builds it interrupt driven (`NXP_MCXE_ENET_IRQ=1`, with the ENET
-receive and error IRQs, 74 and 75, routed in `test-app/startup_arm.c`). The wolfIP stack state, with 9 KB
-TCP receive and transmit buffers per socket, is placed in SRAM_L by
-`test-app/ARM-s32k1xx-wolfip.ld`, together with the hottest code (`memcpy` and
-wolfIP's checksum loop), which the core then fetches over its code bus in
-parallel with data on the system bus. The
-rest of the app uses SRAM_U. Set
-`ENABLE_WOLFIP=1` in
-`mcxe247.config` and check the wolfIP path:
+clause-22 PHY bring-up (no vendor SDK), in `lib/wolfip` or at
+`WOLFBOOT_LIB_WOLFIP`. The test app builds it interrupt driven
+(`NXP_MCXE_ENET_IRQ=1`, with the ENET receive and error IRQs, 74 and 75,
+routed in `test-app/startup_arm.c`).
+
+`test-app/ARM-s32k1xx-wolfip.ld` places the wolfIP stack state, with 9 KB TCP
+receive and transmit buffers per socket, in SRAM_L, together with the hottest
+code (`memcpy` and wolfIP's checksum loop), which the core then fetches over
+its code bus in parallel with data on the system bus. The rest of the app
+uses SRAM_U.
+
+Set `ENABLE_WOLFIP=1` in `mcxe247.config` and check the wolfIP path:
 
 ```sh
 ENABLE_WOLFIP?=1

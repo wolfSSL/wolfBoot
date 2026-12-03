@@ -387,25 +387,25 @@ static void print_partition_info(void)
 {
     uint32_t boot_ver, update_ver;
     uint8_t boot_state = 0, update_state = 0;
-    int boot_state_valid, update_state_valid;
+    int boot_state_ret, update_state_ret;
 
     boot_ver = wolfBoot_current_firmware_version();
     update_ver = wolfBoot_update_firmware_version();
 
-    boot_state_valid = wolfBoot_get_partition_state(PART_BOOT, &boot_state);
-    update_state_valid = wolfBoot_get_partition_state(PART_UPDATE, &update_state);
+    boot_state_ret = wolfBoot_get_partition_state(PART_BOOT, &boot_state);
+    update_state_ret = wolfBoot_get_partition_state(PART_UPDATE, &update_state);
 
     printf("\r\n=== Partition Information ===\r\n");
 
     printf("Boot Partition:\r\n");
     printf("  Address: 0x%08lX\r\n", (unsigned long)WOLFBOOT_PARTITION_BOOT_ADDRESS);
     printf("  Version: %lu\r\n", (unsigned long)boot_ver);
-    printf("  State:   %s\r\n", part_state_name(boot_state, boot_state_valid));
+    printf("  State:   %s\r\n", part_state_name(boot_state, boot_state_ret));
 
     printf("Update Partition:\r\n");
     printf("  Address: 0x%08lX\r\n", (unsigned long)WOLFBOOT_PARTITION_UPDATE_ADDRESS);
     printf("  Version: %lu\r\n", (unsigned long)update_ver);
-    printf("  State:   %s\r\n", part_state_name(update_state, update_state_valid));
+    printf("  State:   %s\r\n", part_state_name(update_state, update_state_ret));
 
     printf("Swap Partition:\r\n");
     printf("  Address: 0x%08lX\r\n", (unsigned long)WOLFBOOT_PARTITION_SWAP_ADDRESS);
@@ -718,8 +718,11 @@ static void network_clock_run(void)
     int ret = s32k1xx_clock_run();
 
     if (ret == -2) {
-        printf("Clock recovery failed, resetting\r\n");
-        delay_ms(100);  /* let the UART drain */
+        /* the LPUART runs from the FIRC, which may be the clock that failed */
+        if ((SCG_FIRCCSR & SCG_FIRCCSR_FIRCVLD) != 0U) {
+            printf("Clock recovery failed, resetting\r\n");
+            while (!(LPUART_STAT & LPUART_STAT_TC)) {}
+        }
         arch_reboot();
     }
     if (ret == 0) {
@@ -762,13 +765,13 @@ static int cmd_network(const char *args)
 int wolfip_test_abort(void)
 {
     char c;
-    int abort = 0;
+    int ctrl_c = 0;
 
     while (uart_getc(&c) > 0) {
         if (c == 0x03)
-            abort = 1;
+            ctrl_c = 1;
     }
-    return abort;
+    return ctrl_c;
 }
 #endif
 
@@ -922,7 +925,12 @@ void main(void)
     printf("========================================\r\n");
     printf("Firmware Version: %lu\r\n", (unsigned long)version);
 #ifdef S32K1XX_CLOCK_80MHZ
-    if (clock_ret != 0)
+    /* -2: the clock is unknown, so SysTick and every timeout are too. Carry
+     * on, as wolfBoot does: the app starts in RUN, never HSRUN, and a reset
+     * would only repeat it. */
+    if (clock_ret == -2)
+        printf("80 MHz clock failed, FIRC fallback failed: clock unknown\r\n");
+    else if (clock_ret != 0)
         printf("80 MHz clock failed (%d), running at 48 MHz\r\n", clock_ret);
 #endif
 #ifdef S32K1XX_CODE_CACHE

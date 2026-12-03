@@ -29,10 +29,13 @@ extern unsigned int _end_bss;
 extern unsigned int _end_stack;
 extern unsigned int _start_heap;
 #ifdef APP_RAMCODE_L
-/* Hot code copied from flash to a second RAM region at reset */
+/* Hot code copied from flash to a second RAM region at reset, and .bss
+ * placed there */
 extern unsigned int _stored_ramcode_l;
 extern unsigned int _start_ramcode_l;
 extern unsigned int _end_ramcode_l;
+extern unsigned int _start_bss_sram_l;
+extern unsigned int _end_bss_sram_l;
 #endif
 
 #ifdef TARGET_stm32f4
@@ -146,6 +149,14 @@ void isr_reset(void)
         *dst = 0U;
         dst++;
     }
+#if defined(APP_RAMCODE_L) && !defined(APP_RAM_ECC_INIT)
+    /* APP_RAM_ECC_INIT already cleared all of RAM */
+    dst = &_start_bss_sram_l;
+    while (dst < (unsigned int *)&_end_bss_sram_l) {
+        *dst = 0U;
+        dst++;
+    }
+#endif
 
     avail_mem = &_end_stack - &_start_heap;
 #if STACK_PAINTING

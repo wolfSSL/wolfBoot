@@ -34,6 +34,11 @@
 
 #include "string.c"
 
+/* the unaligned build must test the unaligned word copy */
+#if defined(UNIT_STRING_UNALIGNED) && !defined(WOLFBOOT_MEMCPY_UNALIGNED)
+#error "unit-string-unaligned: WOLFBOOT_MEMCPY_UNALIGNED is not defined"
+#endif
+
 static char uart_buf[256];
 static size_t uart_len;
 
@@ -398,6 +403,7 @@ START_TEST(test_memcpy_offsets_lengths)
     unsigned char ref[sizeof(src_mem.buf)];
     unsigned char *src;
     unsigned char *dst;
+    unsigned char expect;
     size_t so, doff, len, i;
     void *ret;
 
@@ -414,13 +420,18 @@ START_TEST(test_memcpy_offsets_lengths)
                     dst_mem.buf[i] = 0xEE;
                 ret = memcpy(dst, src, len);
                 ck_assert_ptr_eq(ret, dst);
+                /* one assert per copy: a passing ck_assert costs a write */
                 for (i = 0; i < sizeof(dst_mem.buf); i++) {
                     if (&dst_mem.buf[i] >= dst && &dst_mem.buf[i] < dst + len)
-                        ck_assert_uint_eq(dst_mem.buf[i],
-                            src[&dst_mem.buf[i] - dst]);
+                        expect = src[&dst_mem.buf[i] - dst];
                     else
-                        ck_assert_uint_eq(dst_mem.buf[i], 0xEE);
+                        expect = 0xEE;
+                    if (dst_mem.buf[i] != expect)
+                        break;
                 }
+                ck_assert_msg(i == sizeof(dst_mem.buf),
+                    "so %zu doff %zu len %zu: byte %zu wrong", so, doff, len,
+                    i);
                 ck_assert_int_eq(memcmp(src_mem.buf, ref, sizeof(ref)), 0);
             }
         }
@@ -466,8 +477,14 @@ START_TEST(test_memmove_overlap_offsets)
                     dst = mem.buf + dof;
                     ret = memmove(dst, src, len);
                     ck_assert_ptr_eq(ret, dst);
-                    for (i = 0; i < sizeof(mem.buf); i++)
-                        ck_assert_uint_eq(mem.buf[i], ref[i]);
+                    /* one assert per move: a passing ck_assert costs a
+                     * write */
+                    i = 0;
+                    while (i < sizeof(mem.buf) && mem.buf[i] == ref[i])
+                        i++;
+                    ck_assert_msg(i == sizeof(mem.buf),
+                        "fwd %zu gap %zu doff %zu len %zu: byte %zu wrong",
+                        fwd, gap, doff, len, i);
                 }
             }
         }

@@ -948,8 +948,9 @@ unit-xmodem-rx: ../../include/target.h unit-xmodem-rx.c \
 
 unit-string-unaligned: ../../include/target.h unit-string.c
 	gcc -o $@ $^ $(CFLAGS) -DDEBUG_UART -DPRINTF_ENABLED \
-		-DFAST_MEMCPY_UNALIGNED -D__ARM_FEATURE_UNALIGNED=1 \
-		"-D__ARM_ARCH_PROFILE='M'" $(LDFLAGS)
+		-DUNIT_STRING_UNALIGNED -DFAST_MEMCPY_UNALIGNED \
+		-U__ARM_FEATURE_UNALIGNED -D__ARM_FEATURE_UNALIGNED=1 \
+		-U__ARM_ARCH_PROFILE "-D__ARM_ARCH_PROFILE='M'" $(LDFLAGS)
 
 unit-arm-tee-psa-ipc: ../../include/target.h unit-arm-tee-psa-ipc.c ../../src/arm_tee_psa_ipc.c
 	gcc -o $@ unit-arm-tee-psa-ipc.c $(CFLAGS) -I$(WOLFBOOT_LIB_WOLFPSA)/wolfpsa \
