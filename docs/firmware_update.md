@@ -50,7 +50,7 @@ Roll-back is initiated by the bootloader by triggering a new update, this time s
 
 ### Security version floor
 
-With `SECURITY_VERSION=1` every image is also checked against a security version floor the HAL keeps in storage that cannot be decremented (eFuse, OTP), which also stops an older image that arrives by reflash or failover:
+With `SECURITY_VERSION=1` every image is also checked against a security version floor the HAL keeps in storage that cannot be decremented (eFuse, OTP, TPM NV), which also stops an older image that arrives by reflash or failover:
 
 ```c
 int hal_get_security_version(uint32_t *svn); /* non-zero: unreadable, reject */
@@ -63,7 +63,7 @@ The security version is separate from the firmware version and is carried in the
 ./tools/keytools/sign --ecc384 --sha384 --security-version 3 image.bin key.der 12
 ```
 
-An image without the TLV has security version 0. On every boot path wolfBoot rejects an image below the floor or above `WOLFBOOT_SECURITY_VERSION_MAX` (32 per eFuse row on ZynqMP). The floor is raised only by a confirmed application image (`HDR_IMG_TYPE_APP`); if a newer image is waiting, staged or not, the confirmed image raises it before the newer one is verified. On the RAM and disk boot paths a newer image written without staging stays unconfirmed, so every boot verifies both images until it is confirmed. A build in which no image can be confirmed is refused: disk boot needs `DISK_BOOT_CONFIRM=1`, RAM boot needs partition trailers and, with `DUALBOOT`, fixed partitions. With `STAGE1_AUTH=1` stage 1 checks only the signature of stage 2. The simulator keeps the floor in `sim_security_version.dd`.
+An image without the TLV has security version 0. On every boot path wolfBoot rejects an image below the floor or above `WOLFBOOT_SECURITY_VERSION_MAX` (64 with the TPM backend, 32 per eFuse row on ZynqMP). The floor is raised only by a confirmed application image (`HDR_IMG_TYPE_APP`); if a newer image is waiting, staged or not, the confirmed image raises it before the newer one is verified. On the RAM and disk boot paths a newer image written without staging stays unconfirmed, so every boot verifies both images until it is confirmed. A build in which no image can be confirmed is refused: disk boot needs `DISK_BOOT_CONFIRM=1`, RAM boot needs partition trailers and, with `DUALBOOT`, fixed partitions. With `STAGE1_AUTH=1` stage 1 checks only the signature of stage 2. The simulator keeps the floor in `sim_security_version.dd`; `WOLFBOOT_TPM_POLICY_NV=1` keeps it in a TPM NV bit-field index (default 0x01400402, see [keystore.md](keystore.md#key-revocation)).
 
 ### Building a new firmware image
 

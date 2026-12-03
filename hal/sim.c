@@ -559,7 +559,8 @@ int hal_flash_erase(uintptr_t address, int len)
     return 0;
 }
 
-#if defined(WOLFBOOT_KEY_REVOCATION) || defined(WOLFBOOT_SECURITY_VERSION)
+#if (defined(WOLFBOOT_KEY_REVOCATION) || defined(WOLFBOOT_SECURITY_VERSION)) && \
+    !defined(WOLFBOOT_TPM_POLICY_NV)
 /* Policy state is kept in a file; only a missing file reads as 0 */
 static int sim_policy_read(const char *path, uint32_t *value)
 {
@@ -588,7 +589,7 @@ static int sim_policy_write(const char *path, uint32_t value)
 }
 #endif
 
-#ifdef WOLFBOOT_KEY_REVOCATION
+#if defined(WOLFBOOT_KEY_REVOCATION) && !defined(WOLFBOOT_TPM_POLICY_NV)
 #define SIM_REVOKED_KEYS_FILE "./sim_revoked_keys.dd"
 
 /* Write-once: bits can be set, never cleared */
@@ -612,7 +613,7 @@ int hal_revoke_keys(uint32_t revoked)
 }
 #endif
 
-#ifdef WOLFBOOT_SECURITY_VERSION
+#if defined(WOLFBOOT_SECURITY_VERSION) && !defined(WOLFBOOT_TPM_POLICY_NV)
 #define SIM_SECURITY_VERSION_FILE "./sim_security_version.dd"
 
 /* Monotonic: the stored floor never decreases */

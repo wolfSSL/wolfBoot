@@ -2514,6 +2514,14 @@ void RAMFUNCTION wolfBoot_start(void)
 #if defined(WOLFBOOT_TPM) && !defined(WOLFCRYPT_SECURE_MODE)
     /* leave TPM2 available to be called from non-secure callable */
     wolfBoot_tpm2_deinit();
+#elif defined(WOLFBOOT_TPM_POLICY_NV) && !defined(WOLFBOOT_ANTI_ROLLBACK) && \
+    !defined(ARCH_SIM)
+    /* The TPM stays up for the secure services, but the application must
+     * not be able to undefine the policy indices */
+    if (wolfBoot_tpm_policy_nv_lock() != 0) {
+        wolfBoot_printf("Error locking the TPM platform hierarchy\n");
+        wolfBoot_panic();
+    }
 #endif
 
 #ifdef ENCRYPT_PKCS11

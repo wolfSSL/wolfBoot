@@ -85,7 +85,7 @@ vpath %.c ./
 
 .PHONY: clean all
 
-all: rot policy_create pcr_extend pcr_read pcr_reset policy_sign
+all: rot policy_create pcr_extend pcr_read pcr_reset policy_sign policy_nv
 
 debug: CFLAGS+=$(DEBUG_FLAGS)
 debug: all
@@ -126,6 +126,10 @@ policy_sign: $(OBJS_VIRT) policy_sign.o
 	@echo "Building Policy Sign Tool"
 	$(Q)$(LD) -o $@ $@.o $(OBJS_VIRT) $(LDFLAGS)
 
+policy_nv: $(OBJS_VIRT) policy_nv.o
+	@echo "Building Policy NV Tool"
+	$(Q)$(LD) -o $@ $@.o $(OBJS_VIRT) $(LDFLAGS)
+
 pcr_extend: $(OBJS_VIRT) $(WOLFBOOT_LIB_WOLFTPM)/examples/pcr/extend.o
 	@echo "Building PCR Extend Tool"
 	$(Q)$(LD) -o $@ $(WOLFBOOT_LIB_WOLFTPM)/examples/pcr/extend.o $(OBJS_VIRT) $(LDFLAGS)
@@ -139,4 +143,4 @@ pcr_reset: $(OBJS_VIRT) $(WOLFBOOT_LIB_WOLFTPM)/examples/pcr/reset.o
 	$(Q)$(LD) -o $@ $(WOLFBOOT_LIB_WOLFTPM)/examples/pcr/reset.o $(OBJS_VIRT) $(LDFLAGS)
 
 clean:
-	rm -f rot policy_create pcr_extend pcr_read pcr_reset *.o
+	rm -f rot policy_create pcr_extend pcr_read pcr_reset policy_nv *.o

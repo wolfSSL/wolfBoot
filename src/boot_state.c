@@ -224,7 +224,10 @@ void boot_state_lock(void)
     /* On every boot, even with nothing written or the state unreadable, so
      * the OS can never move the floor. */
     if (boot_state_backend_lock() != 0) {
-#if defined(WOLFBOOT_ANTI_ROLLBACK_HALT_ON_FAILURE)
+#if defined(WOLFBOOT_ANTI_ROLLBACK_HALT_ON_FAILURE) || \
+    defined(WOLFBOOT_TPM_POLICY_NV)
+        /* With the policy indices in the TPM, platform auth left enabled
+         * lets the OS undefine them */
         boot_state_log("could not lock anti-rollback state, refusing to boot");
         /* Never returns. */
         wolfBoot_panic();

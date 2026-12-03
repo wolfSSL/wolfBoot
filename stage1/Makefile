@@ -61,6 +61,7 @@ LINUX_PAYLOAD=0
 # boots; stage 2 is signed without them and stage 1 only checks its signature.
 override KEY_REVOCATION:=0
 override SECURITY_VERSION:=0
+override WOLFBOOT_TPM_POLICY_NV:=0
 
 
 ## Architecture/CPU configuration
