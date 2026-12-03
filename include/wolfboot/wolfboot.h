@@ -847,6 +847,12 @@ int wolfBoot_get_partition_state(uint8_t part, uint8_t *st);
 #define WOLFBOOT_FAILURE_CAUSE_SIGNATURE     3 /* signature/auth check failed */
 #define WOLFBOOT_FAILURE_CAUSE_NOT_CONFIRMED 4 /* image never confirmed via
                                                 * wolfBoot_success() */
+#define WOLFBOOT_FAILURE_CAUSE_DECRYPT       5 /* image could not be
+                                                * decrypted */
+#define WOLFBOOT_FAILURE_CAUSE_VERSION       6 /* below the version floor or
+                                                * a refused downgrade */
+#define WOLFBOOT_FAILURE_CAUSE_READ          8 /* image could not be read
+                                                * from storage */
 
 /* Persisted failure record. */
 struct wolfBoot_failure_record {

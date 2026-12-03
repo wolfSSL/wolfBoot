@@ -271,6 +271,46 @@ int hal_flash_protect(haladdr_t address, int len)
     return 0;
 }
 
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+/* Slot of each failure record, oldest first */
+#define MOCK_MAX_RECORDS 16
+static uint8_t mock_record_part[MOCK_MAX_RECORDS];
+static uint8_t mock_record_phase[MOCK_MAX_RECORDS];
+static int mock_record_count;
+
+int wolfBoot_record_failure(uint8_t phase, uint8_t cause, uint8_t partition,
+    uint32_t fw_version)
+{
+    (void)cause;
+    (void)fw_version;
+    if (mock_record_count < MOCK_MAX_RECORDS) {
+        mock_record_part[mock_record_count] = partition;
+        mock_record_phase[mock_record_count] = phase;
+    }
+    mock_record_count++;
+    return 0;
+}
+
+int wolfBoot_get_failure(int index, struct wolfBoot_failure_record *out)
+{
+    (void)index;
+    (void)out;
+    return -1;
+}
+
+/* Records naming 'part', other than the final RECOVERY record */
+static int records_for(int part)
+{
+    int i, n = 0;
+    for (i = 0; (i < mock_record_count) && (i < MOCK_MAX_RECORDS); i++) {
+        if ((mock_record_part[i] == part) &&
+                (mock_record_phase[i] != WOLFBOOT_FAILURE_PHASE_RECOVERY))
+            n++;
+    }
+    return n;
+}
+#endif
+
 #include "update_disk.c"
 
 /* Trailer in the partition tail, as include/disk_trailer.h lays it out. */
@@ -377,6 +417,37 @@ START_TEST(test_golden_boots_when_a_is_unconfirmed_and_b_bad)
 }
 END_TEST
 
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+/* An empty golden slot is not a failure, even when A and B fail */
+START_TEST(test_diag_blank_golden_is_not_recorded)
+{
+    reset_mocks();
+    mock_record_count = 0;
+    mark_bad(FILL_A);
+    mark_bad(FILL_B);
+    memset(part_image[BOOT_PART_GOLDEN], 0xFF, IMAGE_HEADER_SIZE);
+    wolfBoot_start();
+    ck_assert_int_gt(wolfBoot_panicked, 0);
+    ck_assert_int_gt(mock_record_count, 0);
+    ck_assert_int_eq(records_for(BOOT_PART_GOLDEN), 0);
+}
+END_TEST
+
+/* Nor is an empty slot whose trailer still says TESTING */
+START_TEST(test_diag_blank_testing_slot_is_not_recorded)
+{
+    reset_mocks();
+    mock_record_count = 0;
+    memset(part_image[BOOT_PART_B], 0xFF, IMAGE_HEADER_SIZE);
+    set_state(BOOT_PART_B, DISK_STATE_TESTING);
+    wolfBoot_start();
+    ck_assert_int_eq(wolfBoot_panicked, 0);
+    ck_assert_int_eq(mock_booted_fill, FILL_A);
+    ck_assert_int_eq(records_for(BOOT_PART_B), 0);
+}
+END_TEST
+#endif
+
 Suite *wolfboot_suite(void)
 {
     Suite *s = suite_create("wolfBoot");
@@ -389,6 +460,10 @@ Suite *wolfboot_suite(void)
     tcase_add_test(tc, test_golden_is_verified_and_a_bad_golden_panics);
     tcase_add_test(tc, test_golden_is_never_written_and_skips_confirmation);
     tcase_add_test(tc, test_golden_boots_when_a_is_unconfirmed_and_b_bad);
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+    tcase_add_test(tc, test_diag_blank_golden_is_not_recorded);
+    tcase_add_test(tc, test_diag_blank_testing_slot_is_not_recorded);
+#endif
 
     suite_add_tcase(s, tc);
     return s;
