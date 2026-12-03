@@ -1330,6 +1330,22 @@ jobs:
       arch: arm
       config-file: ./config/examples/stm32h5-dk-tz.config
 
+  stm32h5_dk_pka_hash_test:
+    uses: ./.github/workflows/test-build-stm32cube.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/stm32h5-dk.config
+      cube-repo: STMicroelectronics/STM32CubeH5
+      make-args: PKA=1 STM32_HASH=1 BOOT_BENCHMARK=1 STM32CUBE_H5=$GITHUB_WORKSPACE/STM32Cube
+
+  stm32h5_tz_pka_test:
+    uses: ./.github/workflows/test-build-stm32cube.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/stm32h5-tz.config
+      cube-repo: STMicroelectronics/STM32CubeH5
+      make-args: PKA=1 STM32CUBE_H5=$GITHUB_WORKSPACE/STM32Cube
+
   stm32n6_test:
     uses: ./.github/workflows/test-build.yml
     with:
@@ -1486,6 +1502,14 @@ jobs:
       arch: arm
       config-file: ./config/examples/stm32c5.config
 
+  stm32c5_hash_test:
+    uses: ./.github/workflows/test-build-stm32cube.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/stm32c5.config
+      cube-repo: STMicroelectronics/STM32CubeC5
+      make-args: STM32_HASH=1 BOOT_BENCHMARK=1 STM32CUBE_C5=$GITHUB_WORKSPACE/STM32Cube
+
   psoc_e8_test:
     uses: ./.github/workflows/test-build.yml
     with:
@@ -1588,6 +1612,14 @@ jobs:
     with:
       arch: arm
       config-file: ./config/examples/stm32u5.config
+
+  stm32u5_pka_hash_test:
+    uses: ./.github/workflows/test-build-stm32cube.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/stm32u5.config
+      cube-repo: STMicroelectronics/STM32CubeU5
+      make-args: PKA=1 STM32_HASH=1 BOOT_BENCHMARK=1 STM32CUBE_U5=$GITHUB_WORKSPACE/STM32Cube
 
   stm32u5_wolfcrypt_tz:
     uses: ./.github/workflows/test-build.yml
