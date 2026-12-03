@@ -96,6 +96,14 @@ ifeq ($(ARCH),PPC)
   endif
 endif
 
+# The mpfs250 test and benchmark reserve a 64 KB stack; sp_c64.c frames reach
+# about 13 KB.
+ifeq ($(TARGET),mpfs250)
+  ifneq ($(filter 1,$(WOLFCRYPT_TEST) $(WOLFCRYPT_BENCHMARK)),)
+    STACK_USAGE_LIMIT:=16384
+  endif
+endif
+
 ifeq ($(TARGET),ti_hercules)
   APP_OBJS:=app_$(TARGET).o ../test-app/libwolfboot.o
   CFLAGS+=-I"../include"
@@ -272,6 +280,18 @@ ifeq ($(SEC_QORIQ),1)
   APP_OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/port/nxp/sec_qoriq_rng.o
   APP_OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/port/nxp/sec_qoriq_pkha.o
   APP_OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/port/nxp/sec_qoriq_baremetal.o
+endif
+
+# PolarFire SoC Athena F5200.  options.mk already supplies the defines, the CAL
+# include path and the archive in LIBS; the port objects are added here because
+# the apps build their own wolfCrypt object list.
+ifeq ($(MPFS_ATHENA),1)
+  ifeq ($(WOLFCRYPT_TEST)$(WOLFCRYPT_BENCHMARK),)
+    $(warning MPFS_ATHENA=1 without WOLFCRYPT_TEST or WOLFCRYPT_BENCHMARK only runs the engine self-test in the test-app)
+  endif
+  WOLFCRYPT_SUPPORT=1
+  APP_OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/cryptocb.o
+  APP_OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/port/microchip/mpfs_athena.o
 endif
 
 ifeq ($(WOLFCRYPT_TEST),1)
@@ -1548,6 +1568,24 @@ endif
 ifeq ($(TARGET),mpfs250)
   LSCRIPT_TEMPLATE:=RISCV64-mpfs250.ld
   CFLAGS+=-DRAMFUNCTION='__attribute__((used,section(".ramcode")))'
+  # The wolfCrypt test and benchmark need far more stack than the plain app,
+  # which the L2 scratchpad configurations have no room to reserve.
+  ifneq ($(filter 1,$(WOLFCRYPT_TEST) $(WOLFCRYPT_BENCHMARK)),)
+    TEST_APP_STACK_SIZE?=0x00010000
+  else
+    TEST_APP_STACK_SIZE?=0x00002000
+  endif
+  # The Athena self-test allocates about 16 KB, and free() in syscalls.c does
+  # not return memory.
+  ifeq ($(MPFS_ATHENA),1)
+    TEST_APP_HEAP_SIZE?=0x00005000
+  else
+    TEST_APP_HEAP_SIZE?=0x00002000
+  endif
+  # Benchmark call sizes, comma separated: MPFS_BENCH_SIZES=1024,4096
+  ifneq ($(MPFS_BENCH_SIZES),)
+    CFLAGS+='-DMPFS_BENCH_SIZES={$(MPFS_BENCH_SIZES)}'
+  endif
 endif
 
 ifeq ($(TARGET),psoc6)
@@ -2061,7 +2099,9 @@ endif
 		sed -e "s/@WOLFBOOT_PARTITION_BOOT_ADDRESS@/$(WOLFBOOT_PARTITION_BOOT_ADDRESS)/g" | \
 		sed -e "s/@WOLFBOOT_PARTITION_SIZE@/$(WOLFBOOT_PARTITION_SIZE)/g" | \
 		sed -e "s/@WOLFBOOT_PARTITION_UPDATE_ADDRESS@/$(WOLFBOOT_PARTITION_UPDATE_ADDRESS)/g" | \
-		sed -e "s/@WOLFBOOT_PARTITION_SWAP_ADDRESS@/$(WOLFBOOT_PARTITION_SWAP_ADDRESS)/g" \
+		sed -e "s/@WOLFBOOT_PARTITION_SWAP_ADDRESS@/$(WOLFBOOT_PARTITION_SWAP_ADDRESS)/g" | \
+		sed -e "s/@TEST_APP_STACK_SIZE@/$(TEST_APP_STACK_SIZE)/g" | \
+		sed -e "s/@TEST_APP_HEAP_SIZE@/$(TEST_APP_HEAP_SIZE)/g" \
 		> $(@)
 	$(Q)rm -f .app-size .entry-point .wolfboot-offset .partition-size .header-size
 

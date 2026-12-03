@@ -131,7 +131,7 @@ IV:
     .align 2
     j trap_empty
     .align 2
-    j trap_empty
+    j _mtimer
     .align 2
     j trap_empty
     .align 2
@@ -187,5 +187,14 @@ _synctrap:
   jal isr_synctrap
   trap_exit
 
+_mtimer:
+  trap_entry
+  jal isr_mtimer
+  trap_exit
+
 trap_empty:
-    nop
+#ifdef WOLFBOOT_RISCV_MMODE
+    j _synctrap
+#else
+    j trap_empty
+#endif

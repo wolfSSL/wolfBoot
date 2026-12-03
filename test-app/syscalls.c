@@ -24,6 +24,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdarg.h>
+#include <limits.h>
 #include <sys/stat.h>
 
 /* Forward declaration of vsnprintf. We intentionally do not include <stdio.h>
@@ -48,6 +49,9 @@ int errno;
 /* Heap management */
 extern char _end; /* Defined by linker */
 extern char _Min_Heap_Size; /* Linker symbol: address is the value */
+
+/* malloc() alignment: 16 bytes on RV64 and AArch64, 8 on 32-bit targets */
+#define HEAP_ALIGN (2 * sizeof(void *))
 
 char *__env[1] = { 0 };
 char **environ = __env;
@@ -85,7 +89,8 @@ void *_sbrk(int incr)
     char *heap_limit;
 
     if (heap_end == 0) {
-        heap_end = &_end;
+        heap_end = (char *)(((uintptr_t)&_end + HEAP_ALIGN - 1) &
+            ~(uintptr_t)(HEAP_ALIGN - 1));
     }
     prev_heap_end = heap_end;
 
@@ -475,7 +480,11 @@ void *__memcpy_chk(void *dst, const void *src, unsigned int len,
 
 void *malloc(unsigned int size)
 {
-    void *p = _sbrk((int)size);
+    void *p;
+    if (size > (unsigned int)INT_MAX - (HEAP_ALIGN - 1))
+        return (void *)0;
+    size = (size + HEAP_ALIGN - 1) & ~(unsigned int)(HEAP_ALIGN - 1);
+    p = _sbrk((int)size);
     if (p == (void *)-1)
         return (void *)0;
     return p;
