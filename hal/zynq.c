@@ -35,7 +35,12 @@
 
 #include <target.h>
 #include "aarch64_arch.h"
+
+#if defined(WOLFBOOT_PRODUCTION) && defined(DEBUG_CSU)
+#error "WOLFBOOT_PRODUCTION forbids DEBUG_CSU, which enables JTAG"
+#endif
 #include "image.h"
+#include "loader.h"
 #include "printf.h"
 #include "hal_fpga.h"
 
@@ -395,6 +400,275 @@ uint32_t pmu_efuse_read(uint32_t offset, uint32_t* data, uint32_t size)
     return ret_payload[0]; /* 0=Success, 30=No Access */
 }
 
+#if defined(WOLFBOOT_SECURITY_VERSION) || defined(WOLFBOOT_KEY_REVOCATION) || \
+    defined(WOLFBOOT_ZYNQMP_SEC_STATE)
+#if defined(WOLFBOOT_ZYNQMP_FSBL)
+uint32_t pmu_mmio_read(uint32_t addr);
+#endif
+
+/* The PMU firmware reports success without writing fields its XSK_ACCESS_*
+ * build options exclude; this tells such a word apart from a zero read. */
+#define ZYNQMP_EFUSE_READ_UNSET 0xFFFFFFFFUL
+
+/* Read 'words' words of the eFuse cache at 'offset' from ZYNQMP_EFUSE_BASE:
+ * directly as the FSBL, through the PMU firmware as BL33, where each word is
+ * pre-filled with 'fill'. */
+static int zynqmp_efuse_cache_read_fill(uint32_t offset, uint32_t *val,
+    uint32_t words, uint32_t fill)
+{
+    uint32_t i;
+#if defined(WOLFBOOT_ZYNQMP_FSBL)
+    (void)fill;
+    for (i = 0; i < words; i++) {
+        val[i] = pmu_mmio_read(ZYNQMP_EFUSE_BASE + offset +
+            (i * (uint32_t)sizeof(uint32_t)));
+    }
+    return 0;
+#else
+    pmu_efuse* cmd = (pmu_efuse*)efuseBuf;
+    uint32_t* data = (uint32_t*)(efuseBuf + sizeof(pmu_efuse));
+    uint32_t ret_payload[PM_ARGS_CNT];
+    uint64_t cmd_ptr = (uint64_t)(uintptr_t)cmd;
+
+    if ((words == 0U) || (words * sizeof(uint32_t) >
+            (sizeof(efuseBuf) - sizeof(pmu_efuse)))) {
+        return -1;
+    }
+    memset(ret_payload, 0, sizeof(ret_payload));
+    memset(efuseBuf, 0, sizeof(efuseBuf));
+    for (i = 0; i < words; i++) {
+        data[i] = fill;
+    }
+    cmd->src = (uint64_t)(uintptr_t)data;
+    cmd->offset = offset & 0xFF;
+    cmd->size = words;
+    cmd->flag = 0;
+    flush_dcache_range((unsigned long)efuseBuf,
+        (unsigned long)efuseBuf + sizeof(efuseBuf));
+    pmu_request(PM_EFUSE_ACCESS, (uint32_t)(cmd_ptr >> 32),
+        (uint32_t)(cmd_ptr & 0xFFFFFFFF), 0, 0, ret_payload);
+    flush_dcache_range((unsigned long)efuseBuf,
+        (unsigned long)efuseBuf + sizeof(efuseBuf));
+    if (ret_payload[0] != 0U || ret_payload[1] != 0U) {
+        return -1;
+    }
+    for (i = 0; i < words; i++) {
+        val[i] = data[i];
+    }
+    return 0;
+#endif
+}
+
+static int zynqmp_efuse_cache_read(uint32_t offset, uint32_t *val,
+    uint32_t words)
+{
+    return zynqmp_efuse_cache_read_fill(offset, val, words,
+        ZYNQMP_EFUSE_READ_UNSET);
+}
+#endif
+
+#if defined(WOLFBOOT_SECURITY_VERSION) || defined(WOLFBOOT_KEY_REVOCATION)
+/* Device policy in the user eFuses USER_0..USER_7 (OTP page 0, rows 8-15,
+ * cache 0x1020-0x103C). Which rows hold the security version counter and the
+ * revocation mask is a provisioning decision, so the build must name them. */
+#define ZYNQMP_EFUSE_USER_ROWS      8
+#define ZYNQMP_EFUSE_USER_ROW0      8
+#define ZYNQMP_EFUSE_USER_OFFSET(i) (0x1020U + ((uint32_t)(i) * 4U))
+
+/* Number of set bits across the counter rows: the security version floor.
+ * Fuses only ever go from 0 to 1, so the count can never decrease. */
+uint32_t zynqmp_efuse_counter_value(const uint32_t *rows, int nrows)
+{
+    uint32_t n = 0;
+    int i;
+    for (i = 0; i < nrows; i++) {
+        uint32_t w = rows[i];
+        while (w != 0U) {
+            w &= (w - 1U);
+            n++;
+        }
+    }
+    return n;
+}
+
+/* Bits to program so that the counter reaches 'target', taking the lowest
+ * clear bits first. Returns -1 if the rows cannot hold 'target'. */
+int zynqmp_efuse_counter_bits(const uint32_t *rows, uint32_t *add, int nrows,
+    uint32_t target)
+{
+    uint32_t have = zynqmp_efuse_counter_value(rows, nrows);
+    int i, b;
+
+    for (i = 0; i < nrows; i++)
+        add[i] = 0;
+    if (target > (uint32_t)nrows * 32U)
+        return -1;
+    for (i = 0; (i < nrows) && (have < target); i++) {
+        for (b = 0; (b < 32) && (have < target); b++) {
+            if ((rows[i] & (1UL << b)) == 0U) {
+                add[i] |= (1UL << b);
+                have++;
+            }
+        }
+    }
+    return 0;
+}
+
+static int zynqmp_user_efuse_read(int idx, uint32_t *val)
+{
+    uint32_t zero_fill = 0;
+
+    /* A word the PMU firmware did not write keeps its fill, so two reads
+     * with different fills only agree on a real value */
+    if ((zynqmp_efuse_cache_read(ZYNQMP_EFUSE_USER_OFFSET(idx), val, 1) != 0)
+#ifndef WOLFBOOT_ZYNQMP_FSBL
+            || (zynqmp_efuse_cache_read_fill(ZYNQMP_EFUSE_USER_OFFSET(idx),
+                &zero_fill, 1, 0) != 0) || (zero_fill != *val)
+#endif
+            ) {
+        (void)zero_fill;
+        wolfBoot_printf("eFuse: USER_%d read failed; PMUFW needs "
+            "ENABLE_EFUSE_ACCESS and XSK_ACCESS_USER_EFUSE\n", idx);
+        return -1;
+    }
+    return 0;
+}
+
+/* Program the given 1-bits of a user eFuse row. Report-only unless
+ * ZYNQMP_EFUSE_BURN is set, as for every other eFuse write in this HAL. */
+static int zynqmp_user_efuse_program(int idx, uint32_t bits)
+{
+    if (bits == 0U)
+        return 0;
+#ifndef ZYNQMP_EFUSE_BURN
+    wolfBoot_printf("eFuse: would program USER_%d (row %d) bits 0x%08x\n",
+        idx, ZYNQMP_EFUSE_USER_ROW0 + idx, bits);
+    return 0;
+#elif defined(WOLFBOOT_ZYNQMP_FSBL)
+    {
+    #ifdef WOLFBOOT_ZYNQMP_EFUSE_WRITE
+        int b;
+        for (b = 0; b < 32; b++) {
+            if ((bits & (1UL << b)) != 0U) {
+                if (zynqmp_efuse_write_bit(0, ZYNQMP_EFUSE_USER_ROW0 + idx,
+                        (uint32_t)b) != 0)
+                    return -1;
+            }
+        }
+        return 0;
+    #else
+        (void)idx;
+        wolfBoot_printf("eFuse: FSBL build needs ZYNQMP_EFUSE_WRITE=1\n");
+        return -1;
+    #endif
+    }
+#else
+    {
+        pmu_efuse* cmd = (pmu_efuse*)efuseBuf;
+        uint32_t* data = (uint32_t*)(efuseBuf + sizeof(pmu_efuse));
+        uint32_t ret_payload[PM_ARGS_CNT];
+        uint64_t cmd_ptr = (uint64_t)(uintptr_t)cmd;
+
+        memset(ret_payload, 0, sizeof(ret_payload));
+        memset(efuseBuf, 0, sizeof(efuseBuf));
+        *data = bits;
+        cmd->src = (uint64_t)(uintptr_t)data;
+        cmd->offset = ZYNQMP_EFUSE_USER_OFFSET(idx) & 0xFF;
+        cmd->size = 1;
+        cmd->flag = 1;
+        flush_dcache_range((unsigned long)efuseBuf,
+            (unsigned long)efuseBuf + sizeof(efuseBuf));
+        pmu_request(PM_EFUSE_ACCESS, (uint32_t)(cmd_ptr >> 32),
+            (uint32_t)(cmd_ptr & 0xFFFFFFFF), 0, 0, ret_payload);
+        if (ret_payload[0] != 0U || ret_payload[1] != 0U) {
+            wolfBoot_printf("eFuse: USER_%d program failed (%u/%u)\n", idx,
+                ret_payload[0], ret_payload[1]);
+            return -1;
+        }
+        return 0;
+    }
+#endif
+}
+#endif /* WOLFBOOT_SECURITY_VERSION || WOLFBOOT_KEY_REVOCATION */
+
+#ifdef WOLFBOOT_SECURITY_VERSION
+#if !defined(ZYNQMP_EFUSE_SVN_ROW) || !defined(ZYNQMP_EFUSE_SVN_NROWS)
+#error "SECURITY_VERSION needs ZYNQMP_EFUSE_SVN_ROW and ZYNQMP_EFUSE_SVN_NROWS"
+#endif
+#if (ZYNQMP_EFUSE_SVN_ROW < 0) || (ZYNQMP_EFUSE_SVN_NROWS < 1) || \
+    ((ZYNQMP_EFUSE_SVN_ROW + ZYNQMP_EFUSE_SVN_NROWS) > ZYNQMP_EFUSE_USER_ROWS)
+#error "ZYNQMP_EFUSE_SVN_ROW/NROWS must stay within USER_0..USER_7"
+#endif
+
+int hal_get_security_version(uint32_t *svn)
+{
+    uint32_t rows[ZYNQMP_EFUSE_SVN_NROWS];
+    int i;
+
+    for (i = 0; i < ZYNQMP_EFUSE_SVN_NROWS; i++) {
+        if (zynqmp_user_efuse_read(ZYNQMP_EFUSE_SVN_ROW + i, &rows[i]) != 0)
+            return -1;
+    }
+    *svn = zynqmp_efuse_counter_value(rows, ZYNQMP_EFUSE_SVN_NROWS);
+    return 0;
+}
+
+int hal_raise_security_version(uint32_t svn)
+{
+    uint32_t rows[ZYNQMP_EFUSE_SVN_NROWS];
+    uint32_t add[ZYNQMP_EFUSE_SVN_NROWS];
+    int i;
+
+    for (i = 0; i < ZYNQMP_EFUSE_SVN_NROWS; i++) {
+        if (zynqmp_user_efuse_read(ZYNQMP_EFUSE_SVN_ROW + i, &rows[i]) != 0)
+            return -1;
+    }
+    if (zynqmp_efuse_counter_bits(rows, add, ZYNQMP_EFUSE_SVN_NROWS,
+            svn) != 0) {
+        wolfBoot_printf("eFuse: security version %u exceeds %d counter bits\n",
+            (unsigned)svn, ZYNQMP_EFUSE_SVN_NROWS * 32);
+        return -1;
+    }
+    for (i = 0; i < ZYNQMP_EFUSE_SVN_NROWS; i++) {
+        if (zynqmp_user_efuse_program(ZYNQMP_EFUSE_SVN_ROW + i, add[i]) != 0)
+            return -1;
+    }
+    return 0;
+}
+#endif /* WOLFBOOT_SECURITY_VERSION */
+
+#ifdef WOLFBOOT_KEY_REVOCATION
+#ifndef ZYNQMP_EFUSE_REVOKE_ROW
+#error "KEY_REVOCATION needs ZYNQMP_EFUSE_REVOKE_ROW"
+#endif
+#if (ZYNQMP_EFUSE_REVOKE_ROW < 0) || \
+    (ZYNQMP_EFUSE_REVOKE_ROW >= ZYNQMP_EFUSE_USER_ROWS)
+#error "ZYNQMP_EFUSE_REVOKE_ROW must be a USER row index 0..7"
+#endif
+#if defined(WOLFBOOT_SECURITY_VERSION) && \
+    (ZYNQMP_EFUSE_REVOKE_ROW >= ZYNQMP_EFUSE_SVN_ROW) && \
+    (ZYNQMP_EFUSE_REVOKE_ROW < (ZYNQMP_EFUSE_SVN_ROW + ZYNQMP_EFUSE_SVN_NROWS))
+#error "ZYNQMP_EFUSE_REVOKE_ROW overlaps the security version rows"
+#endif
+
+uint32_t hal_get_revoked_keys(void)
+{
+    uint32_t val = 0;
+    /* Unreadable store: treat every key as revoked rather than none. */
+    if (zynqmp_user_efuse_read(ZYNQMP_EFUSE_REVOKE_ROW, &val) != 0)
+        return 0xFFFFFFFFU;
+    return val;
+}
+
+int hal_revoke_keys(uint32_t revoked)
+{
+    uint32_t cur = 0;
+    if (zynqmp_user_efuse_read(ZYNQMP_EFUSE_REVOKE_ROW, &cur) != 0)
+        return -1;
+    return zynqmp_user_efuse_program(ZYNQMP_EFUSE_REVOKE_ROW, revoked & ~cur);
+}
+#endif /* WOLFBOOT_KEY_REVOCATION */
+
 /* PMU-mediated MMIO. As the FSBL wolfBoot runs at EL3 with no ATF beneath it,
  * so the SMC/PMU path is unavailable -- access the register directly (the CSU,
  * eFuse and clock/reset regs these are used for are EL3-accessible, matching
@@ -440,7 +714,7 @@ int pmu_mmio_wait(uint32_t addr, uint32_t wait_mask, uint32_t wait_val,
     return (timeout < tries) ? 0 : -1;
 }
 
-#ifdef WOLFBOOT_ZYNQMP_FSBL_SEC
+#if defined(WOLFBOOT_ZYNQMP_FSBL_SEC) || defined(WOLFBOOT_ZYNQMP_SEC_STATE)
 /* Snapshot of the device security state, read from the eFuse cache that the
  * BootROM loads at power-on. */
 typedef struct zynqmp_sec_state {
@@ -463,6 +737,29 @@ static int zynqmp_sec_state_get(zynqmp_sec_state* state)
     }
 
     memset(state, 0, sizeof(*state));
+#ifndef WOLFBOOT_ZYNQMP_FSBL_SEC
+    /* STATUS is not reachable through the PMU firmware, and the policy needs
+     * only SEC_CTRL. Bits the firmware masks read as clear, so a part can
+     * only look less locked. */
+    if ((zynqmp_efuse_cache_read(ZYNQMP_EFUSE_SEC_CTRL - ZYNQMP_EFUSE_BASE,
+            &state->sec_ctrl, 1) != 0) ||
+            (state->sec_ctrl == ZYNQMP_EFUSE_READ_UNSET)) {
+        state->sec_ctrl = 0;
+        return -1;
+    }
+    state->status = ZYNQMP_EFUSE_STATUS_CACHE_DONE;
+    (void)zynqmp_efuse_cache_read(ZYNQMP_EFUSE_PUF_CHASH - ZYNQMP_EFUSE_BASE,
+        &state->puf_chash, 1);
+    if ((zynqmp_efuse_cache_read(ZYNQMP_EFUSE_PUF_MISC - ZYNQMP_EFUSE_BASE,
+            &state->puf_misc, 1) != 0) ||
+            (state->puf_misc == ZYNQMP_EFUSE_READ_UNSET)) {
+        state->puf_misc = 0;
+    }
+    (void)zynqmp_efuse_cache_read(ZYNQMP_EFUSE_PPK0_0 - ZYNQMP_EFUSE_BASE,
+        state->ppk0_hash, ZYNQMP_EFUSE_PPK0_WORDS);
+    (void)i;
+    return 0;
+#else
     /* Require CACHE_LOAD clear as well as CACHE_DONE set: a reload still in
      * flight can leave a stale done flag, and reading it would hand back an
      * unfinished snapshot. Matches the wait in the programming path. */
@@ -481,6 +778,7 @@ static int zynqmp_sec_state_get(zynqmp_sec_state* state)
             (uint32_t)((uint32_t)i * sizeof(uint32_t)));
     }
     return 0;
+#endif
 }
 
 void zynqmp_efuse_dump(void)
@@ -490,10 +788,15 @@ void zynqmp_efuse_dump(void)
     int i;
 
     if (zynqmp_sec_state_get(&state) != 0) {
+#ifdef WOLFBOOT_ZYNQMP_FSBL_SEC
         /* state.status holds the value the check acted on; re-reading could
          * print a different one. */
         wolfBoot_printf("eFuse: cache not loaded (STATUS 0x%08x)\n",
             state.status);
+#else
+        wolfBoot_printf("eFuse: SEC_CTRL not returned by the PMU firmware "
+            "(needs ENABLE_EFUSE_ACCESS, XSK_ACCESS_SECURE_CRITICAL_EFUSE)\n");
+#endif
         return;
     }
     sec = state.sec_ctrl;
@@ -557,7 +860,37 @@ int zynqmp_sec_policy_check(uint32_t required)
     }
     return 0;
 }
-#endif /* WOLFBOOT_ZYNQMP_FSBL_SEC */
+
+#if defined(ZYNQMP_SEC_POLICY) && defined(__WOLFBOOT)
+/* Outcome of the boot-time policy check, published to the OS in /chosen */
+static int zynqmp_sec_policy_met = 0;
+
+/* A WOLFBOOT_PRODUCTION build refuses a part whose SEC_CTRL lacks a bit of
+ * ZYNQMP_SEC_POLICY. Any other build boots it as a development unit, and the
+ * OS can tell it apart by /chosen/wolfboot,sec-policy = 0. */
+static void zynqmp_sec_policy_enforce(void)
+{
+    if (zynqmp_sec_policy_check((uint32_t)(ZYNQMP_SEC_POLICY)) == 0) {
+        zynqmp_sec_policy_met = 1;
+        wolfBoot_printf("eFuse policy 0x%08x met\n",
+            (uint32_t)(ZYNQMP_SEC_POLICY));
+        return;
+    }
+#ifdef WOLFBOOT_PRODUCTION
+    wolfBoot_printf("eFuse policy 0x%08x not met: refusing to boot\n",
+        (uint32_t)(ZYNQMP_SEC_POLICY));
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+    (void)wolfBoot_record_failure(WOLFBOOT_FAILURE_PHASE_BOOT,
+        WOLFBOOT_FAILURE_CAUSE_POLICY, 0, 0);
+#endif
+    wolfBoot_panic();
+#else
+    wolfBoot_printf("eFuse policy 0x%08x not met: booting as a development "
+        "unit\n", (uint32_t)(ZYNQMP_SEC_POLICY));
+#endif
+}
+#endif /* ZYNQMP_SEC_POLICY && __WOLFBOOT */
+#endif /* WOLFBOOT_ZYNQMP_FSBL_SEC || WOLFBOOT_ZYNQMP_SEC_STATE */
 
 #ifdef WOLFBOOT_ZYNQMP_EFUSE_WRITE
 /* Raw SysMon reading for one PS channel. Supply channels read 0 until the
@@ -2786,6 +3119,41 @@ static void zynq_phy_init(void)
 #endif /* WOLFBOOT_ZYNQMP_PHY_INIT */
 
 /* public HAL functions */
+#if defined(HAVE_FIPS) && defined(HAVE_ENTROPY_MEMUSE)
+#include <wolfssl/wolfcrypt/wolfentropy.h>
+/* FIPS DRBG seed from the module's CPU-jitter entropy source: the ZynqMP PS
+ * has no TRNG. */
+int wolfBoot_fips_seed(unsigned char* output, unsigned int sz)
+{
+    return (wc_Entropy_Get(MAX_ENTROPY_BITS, output, sz) == 0) ? 0 : -1;
+}
+#endif
+
+#if defined(HAVE_FIPS) && defined(__WOLFBOOT)
+/* Keep the FIPS module's newlib malloc inside .heap (hal/zynq.ld) */
+extern unsigned char _heap_start[];
+extern unsigned char _heap_end[];
+void* _sbrk(int incr);
+void* _sbrk(int incr)
+{
+    static unsigned char* brk = _heap_start;
+    unsigned char* prev = brk;
+
+    if (incr < 0) {
+        if ((size_t)(-incr) > (size_t)(brk - _heap_start))
+            brk = _heap_start;
+        else
+            brk += incr;
+        return (void*)prev;
+    }
+    if ((size_t)(brk - _heap_start) + (size_t)incr >
+            (size_t)(_heap_end - _heap_start))
+        return (void*)-1;
+    brk += incr;
+    return (void*)prev;
+}
+#endif
+
 void hal_init(void)
 {
     const char* bootMsg = "\nwolfBoot Secure Boot\n";
@@ -2864,6 +3232,13 @@ void hal_init(void)
 #ifdef WOLFBOOT_ZYNQMP_AES_SELFTEST
     (void)zynqmp_aes_test();
 #endif
+#endif
+
+#if defined(WOLFBOOT_ZYNQMP_SEC_STATE) && !defined(WOLFBOOT_ZYNQMP_FSBL)
+    zynqmp_efuse_dump();
+#endif
+#if defined(ZYNQMP_SEC_POLICY) && defined(__WOLFBOOT)
+    zynqmp_sec_policy_enforce();
 #endif
 
 #if defined(WOLFBOOT_ZYNQMP_BBRAM) && defined(WOLFBOOT_ZYNQMP_BBRAM_SELFTEST)
@@ -3241,6 +3616,9 @@ int hal_dts_fixup(void* dts_addr, uint32_t capacity)
 {
     fdt_ctx ctx;
     int ret;
+#ifdef WOLFBOOT_ZYNQMP_SEC_STATE
+    zynqmp_sec_state state;
+#endif
 
     /* Validate the blob against the window it actually occupies. Every
      * bound the parser applies below comes from `capacity`, not from the
@@ -3270,6 +3648,25 @@ int hal_dts_fixup(void* dts_addr, uint32_t capacity)
         wolfBoot_printf("FDT: Failed to set bootargs (%d)\n", ret);
         return ret;
     }
+#ifdef WOLFBOOT_ZYNQMP_SEC_STATE
+    /* An unreadable state is published as 0, not left as the DTB had it */
+    if (zynqmp_sec_state_get(&state) != 0) {
+        state.sec_ctrl = 0;
+    }
+    ret = fdt_fixup_chosen_val(&ctx, "wolfboot,sec-ctrl", state.sec_ctrl);
+    if (ret != 0) {
+        wolfBoot_printf("FDT: Failed to set wolfboot,sec-ctrl (%d)\n", ret);
+        return ret;
+    }
+#endif
+#ifdef ZYNQMP_SEC_POLICY
+    ret = fdt_fixup_chosen_val(&ctx, "wolfboot,sec-policy",
+        (uint32_t)zynqmp_sec_policy_met);
+    if (ret != 0) {
+        wolfBoot_printf("FDT: Failed to set wolfboot,sec-policy (%d)\n", ret);
+        return ret;
+    }
+#endif
 #ifdef WOLFBOOT_UPDATE_DISK
     (void)wolfBoot_disk_dts_fixup(&ctx);
 #endif

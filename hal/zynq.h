@@ -880,8 +880,9 @@ static inline int zynqmp_l2_block_range(uint64_t start, uint64_t end,
 }
 
 /* Device security state, and BBRAM AES key provisioning. Defined in hal/zynq.c
- * under WOLFBOOT_ZYNQMP_FSBL_SEC and WOLFBOOT_ZYNQMP_BBRAM respectively. */
-#ifdef WOLFBOOT_ZYNQMP_FSBL_SEC
+ * under WOLFBOOT_ZYNQMP_FSBL_SEC or WOLFBOOT_ZYNQMP_SEC_STATE, and
+ * WOLFBOOT_ZYNQMP_BBRAM respectively. */
+#if defined(WOLFBOOT_ZYNQMP_FSBL_SEC) || defined(WOLFBOOT_ZYNQMP_SEC_STATE)
 void zynqmp_efuse_dump(void);
 /* 0 when every bit in "required" is set in SEC_CTRL */
 int zynqmp_sec_policy_check(uint32_t required);

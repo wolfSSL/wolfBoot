@@ -559,6 +559,80 @@ int hal_flash_erase(uintptr_t address, int len)
     return 0;
 }
 
+#if defined(WOLFBOOT_KEY_REVOCATION) || defined(WOLFBOOT_SECURITY_VERSION)
+/* Policy state is kept in a file; only a missing file reads as 0 */
+static int sim_policy_read(const char *path, uint32_t *value)
+{
+    int ret = -1;
+    int fd = open(path, O_RDONLY);
+
+    *value = 0;
+    if (fd == -1)
+        return (errno == ENOENT) ? 0 : -1;
+    if (pread(fd, value, sizeof(*value), 0) == (ssize_t)sizeof(*value))
+        ret = 0;
+    close(fd);
+    return ret;
+}
+
+static int sim_policy_write(const char *path, uint32_t value)
+{
+    int ret = -1;
+    int fd = open(path, O_RDWR | O_CREAT, 0644);
+    if (fd == -1)
+        return -1;
+    if (pwrite(fd, &value, sizeof(value), 0) == (ssize_t)sizeof(value))
+        ret = 0;
+    close(fd);
+    return ret;
+}
+#endif
+
+#ifdef WOLFBOOT_KEY_REVOCATION
+#define SIM_REVOKED_KEYS_FILE "./sim_revoked_keys.dd"
+
+/* Write-once: bits can be set, never cleared */
+uint32_t hal_get_revoked_keys(void)
+{
+    uint32_t revoked;
+
+    /* Unreadable store: treat every key as revoked */
+    if (sim_policy_read(SIM_REVOKED_KEYS_FILE, &revoked) != 0)
+        return 0xFFFFFFFFU;
+    return revoked;
+}
+
+int hal_revoke_keys(uint32_t revoked)
+{
+    uint32_t cur;
+
+    if (sim_policy_read(SIM_REVOKED_KEYS_FILE, &cur) != 0)
+        return -1;
+    return sim_policy_write(SIM_REVOKED_KEYS_FILE, revoked | cur);
+}
+#endif
+
+#ifdef WOLFBOOT_SECURITY_VERSION
+#define SIM_SECURITY_VERSION_FILE "./sim_security_version.dd"
+
+/* Monotonic: the stored floor never decreases */
+int hal_get_security_version(uint32_t *svn)
+{
+    return sim_policy_read(SIM_SECURITY_VERSION_FILE, svn);
+}
+
+int hal_raise_security_version(uint32_t svn)
+{
+    uint32_t cur;
+
+    if (sim_policy_read(SIM_SECURITY_VERSION_FILE, &cur) != 0)
+        return -1;
+    if (svn <= cur)
+        return 0;
+    return sim_policy_write(SIM_SECURITY_VERSION_FILE, svn);
+}
+#endif
+
 void hal_init(void)
 {
     int ret;

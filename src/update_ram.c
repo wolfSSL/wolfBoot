@@ -64,6 +64,26 @@ extern uint8_t _end[];  /* linker symbol: end of wolfBoot BSS */
     #define WOLFBOOT_USE_RAMBOOT
 #endif
 
+#if defined(WOLFBOOT_CONFIRMED_IMAGE_POLICY) && \
+    !defined(WOLFBOOT_SKIP_BOOT_VERIFY) && \
+    defined(HAVE_PARTITION_TRAILERS) && defined(WOLFBOOT_DUALBOOT) && \
+    defined(WOLFBOOT_FIXED_PARTITIONS)
+    #define RAM_COMMIT_CONFIRMED
+#endif
+/* Without a partition state no RAM-booted image is ever confirmed, so the
+ * floor and the mask would be checked but never written */
+#if defined(WOLFBOOT_CONFIRMED_IMAGE_POLICY) && \
+    !defined(WOLFBOOT_SKIP_BOOT_VERIFY) && !defined(HAVE_PARTITION_TRAILERS)
+#error "KEY_REVOCATION and SECURITY_VERSION on RAM boot need partition trailers (WOLFBOOT_FIXED_PARTITIONS or CUSTOM_PARTITION_TRAILER)"
+#endif
+/* The pass that commits the confirmed image's policy before a newer
+ * candidate is verified addresses fixed partitions */
+#if defined(WOLFBOOT_CONFIRMED_IMAGE_POLICY) && \
+    !defined(WOLFBOOT_SKIP_BOOT_VERIFY) && defined(WOLFBOOT_DUALBOOT) && \
+    !defined(WOLFBOOT_FIXED_PARTITIONS)
+#error "KEY_REVOCATION and SECURITY_VERSION with RAM dual boot need WOLFBOOT_FIXED_PARTITIONS"
+#endif
+
 #if defined(WOLFBOOT_DUALBOOT) && defined(WOLFBOOT_FIXED_PARTITIONS)
 /* Slot the verified image was taken from, for the booted image to confirm. */
 static int ramboot_part = -1;
@@ -287,6 +307,12 @@ void RAMFUNCTION wolfBoot_start(void)
     /* Candidates already tried this boot; a failed RAM image cannot be
      * erased to invalidate it like the flash path does. */
     int tried_boot = 0, tried_update = 0;
+#ifdef RAM_COMMIT_CONFIRMED
+    /* Confirmed partition whose policy is applied before a fresh update in
+     * the other partition is verified, and that update partition. */
+    int commit_part = -1, trial_part = -1;
+    uint8_t trial_state = 0, other_state = 0;
+#endif
     struct wolfBoot_image os_image;
     BENCHMARK_DECLARE();
 #ifdef WOLFBOOT_UBOOT_LEGACY
@@ -332,6 +358,21 @@ void RAMFUNCTION wolfBoot_start(void)
      * sub-image. If present, hand off to BL31 instead of jumping to the
      * kernel directly. */
     uintptr_t bl31_entry = 0;
+#endif
+#ifdef RAM_COMMIT_CONFIRMED
+    trial_part = wolfBoot_dualboot_candidate();
+    active = trial_part;
+    /* Any candidate not yet booted, staged or not: an unreadable trailer
+     * counts as such. A TESTING one had its commit pass when it was staged. */
+    if ((trial_part >= 0) &&
+            ((wolfBoot_get_partition_state(trial_part, &trial_state) != 0) ||
+             ((trial_state != IMG_STATE_SUCCESS) &&
+              (trial_state != IMG_STATE_TESTING))) &&
+            (wolfBoot_get_partition_state(trial_part ^ 1, &other_state) == 0) &&
+            (other_state == IMG_STATE_SUCCESS)) {
+        commit_part = trial_part ^ 1;
+        active = commit_part;
+    }
 #endif
     for (;;) {
         /* Each open needs fresh image state: wolfBoot_open_image_address()
@@ -433,6 +474,17 @@ void RAMFUNCTION wolfBoot_start(void)
 
 #endif
 
+#ifdef RAM_COMMIT_CONFIRMED
+        if ((commit_part >= 0) && (active == commit_part)) {
+            if ((os_image.sha_ok == 1U) && (os_image.signature_ok == 1U) &&
+                    (wolfBoot_apply_confirmed_image(&os_image, 1) != 0)) {
+                wolfBoot_panic();
+            }
+            commit_part = -1;
+            active = trial_part;
+            continue;
+        }
+#endif
         {
             /* Success - integrity and signature valid */
         #if !defined(WOLFBOOT_NO_LOAD_ADDRESS) && defined(WOLFBOOT_LOAD_ADDRESS)
@@ -449,6 +501,13 @@ void RAMFUNCTION wolfBoot_start(void)
 backup_on_failure:
         wolfBoot_printf("Failure %d: Part %d, Hdr %d, Hash %d, Sig %d\n", ret,
             active, os_image.hdr_ok, os_image.sha_ok, os_image.signature_ok);
+#ifdef RAM_COMMIT_CONFIRMED
+        if ((commit_part >= 0) && (active == commit_part)) {
+            commit_part = -1;
+            active = trial_part;
+            continue;
+        }
+#endif
         /* panic if authentication fails and no backup */
         if (!wolfBoot_fallback_is_possible()) {
             wolfBoot_printf("Impossible recovery with fallback.\n");
@@ -483,6 +542,20 @@ backup_on_failure:
     wolfBoot_printf("Firmware Valid\n");
 #if defined(WOLFBOOT_DUALBOOT) && defined(WOLFBOOT_FIXED_PARTITIONS)
     ramboot_part = active;
+#endif
+
+#if defined(WOLFBOOT_CONFIRMED_IMAGE_POLICY) && \
+    !defined(WOLFBOOT_SKIP_BOOT_VERIFY)
+    {
+        int confirmed = 0;
+    #ifdef HAVE_PARTITION_TRAILERS
+        uint8_t rst = 0;
+        confirmed = (wolfBoot_get_partition_state(active, &rst) == 0) &&
+            (rst == IMG_STATE_SUCCESS);
+    #endif
+        if (wolfBoot_apply_confirmed_image(&os_image, confirmed) != 0)
+            wolfBoot_panic();
+    }
 #endif
 
     /* First time we boot this update, set to TESTING to await

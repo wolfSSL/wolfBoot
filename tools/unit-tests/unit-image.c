@@ -1080,6 +1080,44 @@ START_TEST(test_image_part_matches_rejects_wolfboot)
 }
 END_TEST
 
+/* The header of a non-mapped external partition is a device offset */
+START_TEST(test_image_part_matches_ext)
+{
+    struct wolfBoot_image test_img;
+    uint8_t buf[sizeof(test_img_v200000000_signed_bin)];
+    int ret;
+
+    memcpy(buf, test_img_v200000000_signed_bin, sizeof(buf));
+    find_header_mocked = 0;
+    hdr_cpy_done = 0;
+    ext_flash_erase(0, 2 * WOLFBOOT_SECTOR_SIZE);
+    ext_flash_write(0, buf, sizeof(buf));
+    memset(&test_img, 0, sizeof(test_img));
+    test_img.part = PART_UPDATE;
+    ret = wolfBoot_image_part_matches(&test_img);
+    ck_assert_int_eq(ret, 0);
+
+    patch_image_type_part(buf, sizeof(buf), 2);
+    hdr_cpy_done = 0;
+    ext_flash_erase(0, 2 * WOLFBOOT_SECTOR_SIZE);
+    ext_flash_write(0, buf, sizeof(buf));
+    ret = wolfBoot_image_part_matches(&test_img);
+    ck_assert_int_eq(ret, -1);
+
+    /* A header already in RAM (disk loader) is read in place even though
+     * the partition is external: external flash is erased here */
+    memcpy(buf, test_img_v200000000_signed_bin, sizeof(buf));
+    hdr_cpy_done = 0;
+    ext_flash_erase(0, 2 * WOLFBOOT_SECTOR_SIZE);
+    memset(&test_img, 0, sizeof(test_img));
+    test_img.part = PART_UPDATE;
+    test_img.not_ext = 1;
+    test_img.hdr = buf;
+    ret = wolfBoot_image_part_matches(&test_img);
+    ck_assert_int_eq(ret, 0);
+}
+END_TEST
+
 START_TEST(test_image_part_matches_null)
 {
     struct wolfBoot_image test_img;
@@ -1467,6 +1505,7 @@ Suite *wolfboot_suite(void)
     tcase_add_test(tcase_verify_authenticity,
             test_image_part_matches_rejects_wolfboot);
     tcase_add_test(tcase_verify_authenticity, test_image_part_matches_null);
+    tcase_add_test(tcase_verify_authenticity, test_image_part_matches_ext);
 #endif /* WOLFBOOT_HASH_SHA256 */
     suite_add_tcase(s, tcase_verify_authenticity);
 #endif
