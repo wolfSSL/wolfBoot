@@ -275,6 +275,32 @@ int hal_flash_protect(haladdr_t address, int len)
     return 0;
 }
 
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+#define MOCK_MAX_RECORDS 16
+static struct wolfBoot_failure_record mock_records[MOCK_MAX_RECORDS];
+static int mock_record_count;
+
+int wolfBoot_record_failure(uint8_t phase, uint8_t cause, uint8_t partition,
+    uint32_t fw_version)
+{
+    if (mock_record_count < MOCK_MAX_RECORDS) {
+        mock_records[mock_record_count].phase = phase;
+        mock_records[mock_record_count].cause = cause;
+        mock_records[mock_record_count].partition = partition;
+        mock_records[mock_record_count].fw_version = fw_version;
+    }
+    mock_record_count++;
+    return 0;
+}
+
+int wolfBoot_get_failure(int index, struct wolfBoot_failure_record *out)
+{
+    (void)index;
+    (void)out;
+    return -1;
+}
+#endif
+
 #include "update_disk.c"
 
 /* A header that declares fw_size larger than the RAM load region must not be
@@ -341,6 +367,26 @@ START_TEST(test_update_disk_amp_rejects_overlap)
     ck_assert_int_gt(wolfBoot_panicked, 0);
 }
 END_TEST
+
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+START_TEST(test_update_disk_amp_overlap_is_recorded)
+{
+    reset_mocks();
+    memset(mock_records, 0, sizeof(mock_records));
+    mock_record_count = 0;
+    build_part_a(7, AMP_TEST_OFF + 1, 0xEE);
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(mock_do_boot_called, 0);
+    ck_assert_int_ge(mock_record_count, 1);
+    ck_assert_uint_eq(mock_records[0].phase, WOLFBOOT_FAILURE_PHASE_BOOT);
+    ck_assert_uint_eq(mock_records[0].cause, WOLFBOOT_FAILURE_CAUSE_HEADER);
+    ck_assert_uint_eq(mock_records[0].partition, 0);
+    ck_assert_uint_eq(mock_records[0].fw_version, 7);
+}
+END_TEST
+#endif
 
 /* An image that ends right below the AMP memory still boots. */
 START_TEST(test_update_disk_amp_accepts_adjacent)
@@ -441,6 +487,9 @@ Suite *wolfboot_suite(void)
     tcase_add_test(tc, test_update_disk_oob_rejects_oversize_fw_size);
 #ifdef UNIT_DISK_AMP
     tcase_add_test(tc, test_update_disk_amp_rejects_overlap);
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+    tcase_add_test(tc, test_update_disk_amp_overlap_is_recorded);
+#endif
     tcase_add_test(tc, test_update_disk_amp_accepts_adjacent);
     tcase_add_test(tc, test_update_disk_amp_rejects_elf);
     tcase_add_test(tc, test_update_disk_amp_ddr_windows);
