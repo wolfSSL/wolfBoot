@@ -99,7 +99,7 @@ int do_cmd(const char *cmd)
         /* boot partition and skip the image header offset (8 bytes) */
         uint8_t* imageHdr = (uint8_t*)WOLFBOOT_PARTITION_BOOT_ADDRESS + IMAGE_HEADER_OFFSET;
         uint8_t* ptr = NULL;
-        uint16_t tlv = 0x34; /* default */
+        uint16_t tlv = 0x30; /* default */
         int size;
         int i;
 
