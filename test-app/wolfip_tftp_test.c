@@ -560,6 +560,11 @@ static int speed_udp_fd = -1;
 static struct speed_state speed;
 static uint32_t speed_ended[SPEED_ENDED_NUM];  /* last UDP tests that ended */
 static uint32_t speed_ended_idx;
+/* Cycle counts of the server loop pass running now: when it ended and
+ * when its poll started, so speed_stop() can count the pass that ends a
+ * test */
+static uint32_t speed_c_prev;
+static uint32_t speed_c_poll;
 static struct wolfIP_sockaddr_in speed_peer;
 static uint8_t speed_rxbuf[SPEED_UDP_MAX];
 static uint8_t speed_txbuf[SPEED_UDP_MAX];
@@ -705,8 +710,17 @@ static int speed_session_ended(uint32_t session)
 
 static void speed_stop(uint64_t now)
 {
+    uint32_t c;
+
     if (speed.active == 0U)
         return;
+    /* the loop counts only passes that end with the test still active */
+    if (speed.started != 0U) {
+        c = SPEED_CYCLES();
+        speed.cyc_busy += c - speed_c_poll;
+        speed.cyc_total += c - speed_c_prev;
+        speed.polls++;
+    }
     speed.active = 0U;
     speed.streaming = 0U;
     speed.end_ms = now;
@@ -1051,6 +1065,7 @@ static int run_speed_server(struct wolfIP *s)
 
     abort_check = now_ms() + SPEED_ABORT_POLL_MS;
     c_prev = SPEED_CYCLES();
+    speed_c_prev = c_prev;
     for (;;) {
         now = now_ms();
         if (now >= abort_check) {
@@ -1059,6 +1074,7 @@ static int run_speed_server(struct wolfIP *s)
                 break;
         }
         c_poll = SPEED_CYCLES();
+        speed_c_poll = c_poll;
         (void)wolfIP_poll(s, now);
         speed_tcp_pump(s, now);
         speed_udp_recv(s, now);
@@ -1070,6 +1086,7 @@ static int run_speed_server(struct wolfIP *s)
             speed.polls++;
         }
         c_prev = c_done;
+        speed_c_prev = c_prev;
     }
     speed_close(s);
     wolfBoot_printf("SPEED: stopped\r\n");

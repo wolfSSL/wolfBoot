@@ -162,14 +162,17 @@ class Pacer:
         self.gap = bits / (rate_mbps * 1e6) if rate_mbps > 0 else 0.0
         self.next = time.perf_counter()
 
-    def wait(self, idle=None):
-        """idle, if given, runs while waiting (at least once per call)."""
+    def wait(self, idle=None, deadline=None):
+        """idle, if given, runs while waiting (at least once per call).
+        Returns early at deadline (time.monotonic()), for low rates."""
         if idle is not None:
             idle()
         if self.gap == 0.0:
             return
         self.next += self.gap
         while time.perf_counter() < self.next:
+            if deadline is not None and time.monotonic() >= deadline:
+                return
             if idle is not None:
                 idle()
 
@@ -292,7 +295,7 @@ def udp_test(sock, addr, mode, secs, size, rate, session):
                     idle()
                 continue
             seq += 1
-            pacer.wait(idle)
+            pacer.wait(idle, stop)
         sent[0] = seq
         if mode == "b":
             receiver(time.monotonic() + 5)  # the board's tail
