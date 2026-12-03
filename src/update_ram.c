@@ -967,6 +967,9 @@ backup_on_failure:
      * wolfBoot set them up. */
     wolfBoot_hook_preboot(&os_image);
 #endif
+#ifdef WOLFBOOT_TPM_POLICY_NV
+    wolfBoot_tpm2_deinit();
+#endif
     hal_prepare_boot();
 
 #ifdef WOLFBOOT_HOOK_BOOT
