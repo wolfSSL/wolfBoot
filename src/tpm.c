@@ -28,6 +28,7 @@
 #include <stdlib.h>
 
 #include "image.h"
+#include "loader.h"
 #include "printf.h"
 #include "spi_drv.h"
 #include "tpm.h"
@@ -1821,7 +1822,7 @@ void wolfBoot_tpm2_deinit(void)
 #ifdef WOLFBOOT_TPM_KEYSTORE
     /* Anti-rollback has already disabled the platform hierarchy. */
     #if !defined(ARCH_SIM) && !defined(WOLFBOOT_TPM_NO_CHG_PLAT_AUTH) && \
-        !defined(WOLFBOOT_ANTI_ROLLBACK)
+        !defined(WOLFBOOT_ANTI_ROLLBACK) && !defined(WOLFBOOT_TPM_POLICY_NV)
     /* Password (empty platform auth) in slot 0; ChangePlatformAuth puts the
      * parameter-encryption session in slot 1. */
     int rc = wolfTPM2_SetAuthPassword(&wolftpm_dev, 0, NULL);
@@ -1838,6 +1839,14 @@ void wolfBoot_tpm2_deinit(void)
     wolfTPM2_UnloadHandle(&wolftpm_dev, &wolftpm_session.handle);
     wolfTPM2_UnloadHandle(&wolftpm_dev, &wolftpm_srk.handle);
 #endif /* WOLFBOOT_TPM_KEYSTORE */
+#if defined(WOLFBOOT_TPM_POLICY_NV) && !defined(WOLFBOOT_ANTI_ROLLBACK) && \
+    !defined(ARCH_SIM)
+    /* With platform auth the OS could undefine the policy indices */
+    if (wolfBoot_tpm_policy_nv_lock() != 0) {
+        wolfBoot_printf("Error locking the TPM platform hierarchy\n");
+        wolfBoot_panic();
+    }
+#endif
 
     wolfTPM2_Cleanup(&wolftpm_dev);
 
