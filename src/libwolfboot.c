@@ -3336,8 +3336,11 @@ int aes_init(void)
 
     XMEMSET(&aes_enc, 0, sizeof(aes_enc));
     XMEMSET(&aes_dec, 0, sizeof(aes_dec));
-    wc_AesInit(&aes_enc, NULL, WOLFBOOT_DEVID_CRYPT);
-    wc_AesInit(&aes_dec, NULL, WOLFBOOT_DEVID_CRYPT);
+    if ((wc_AesInit(&aes_enc, NULL, WOLFBOOT_DEVID_CRYPT) != 0) ||
+            (wc_AesInit(&aes_dec, NULL, WOLFBOOT_DEVID_CRYPT) != 0)) {
+        ret = -1;
+        goto exit;
+    }
 
     if (!encrypt_key_is_valid(key, ENCRYPT_KEY_SIZE)) {
         ret = -1;
@@ -3369,14 +3372,26 @@ int aes_init(void)
 
     /* AES_ENCRYPTION is used for both directions in CTR
      * IV is set later with "wc_AesSetIV" */
-    wc_AesSetKeyDirect(&aes_enc, key, ENCRYPT_KEY_SIZE, NULL, AES_ENCRYPTION);
-    wc_AesSetKeyDirect(&aes_dec, key, ENCRYPT_KEY_SIZE, NULL, AES_ENCRYPTION);
+    if ((wc_AesSetKeyDirect(&aes_enc, key, ENCRYPT_KEY_SIZE, NULL,
+                AES_ENCRYPTION) != 0) ||
+            (wc_AesSetKeyDirect(&aes_dec, key, ENCRYPT_KEY_SIZE, NULL,
+                AES_ENCRYPTION) != 0)) {
+        ret = -1;
+        goto exit;
+    }
 
     /* Set global IV nonce used in aes_set_iv */
     XMEMCPY(encrypt_iv_nonce, stored_nonce, ENCRYPT_NONCE_SIZE);
     encrypt_initialized = 1;
 
 exit:
+    if (ret != 0) {
+        wc_AesFree(&aes_enc);
+        wc_AesFree(&aes_dec);
+        ForceZero(&aes_enc, sizeof(aes_enc));
+        ForceZero(&aes_dec, sizeof(aes_dec));
+        encrypt_initialized = 0;
+    }
 #if defined(CUSTOM_ENCRYPT_KEY) && !defined(WOLFBOOT_RENESAS_TSIP)
     ForceZero(key, sizeof(key));
     ForceZero(stored_nonce, sizeof(stored_nonce));
