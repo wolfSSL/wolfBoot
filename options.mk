@@ -1474,6 +1474,60 @@ ifeq ($(VTOR),0)
   CFLAGS+=-D"NO_VTOR"
 endif
 
+# PKA=1 (ECDSA verify) and STM32_HASH=1 (image hash) run on the STM32H5/U5
+# peripherals through wolfCrypt's register-level port, which needs only the
+# CMSIS device header from an STM32Cube tree. wolfBoot only, not the test-app.
+ifeq ($(WOLFBOOT_TARGET_BUILD),1)
+  ifneq ($(filter stm32h5 stm32u5,$(TARGET)),)
+    ifneq ($(filter 1,$(PKA) $(STM32_HASH)),)
+      ifeq ($(TARGET),stm32h5)
+        STM32CUBE_H5?=$(shell ls -d $(HOME)/STM32Cube/Repository/STM32Cube_FW_H5_V* 2>/dev/null | sort -V | tail -n 1)
+        STM32CUBE_FW=$(STM32CUBE_H5)
+        STM32_CMSIS_DEVICE=$(STM32CUBE_FW)/Drivers/CMSIS/Device/ST/STM32H5xx/Include
+        ifeq ($(STM32H5_BOARD),h573i_dk)
+          STM32_DEVICE?=STM32H573xx
+        else
+          STM32_DEVICE?=STM32H563xx
+        endif
+        STM32_FAMILY=WOLFSSL_STM32H5
+      else
+        STM32CUBE_U5?=$(shell ls -d $(HOME)/STM32Cube/Repository/STM32Cube_FW_U5_V* 2>/dev/null | sort -V | tail -n 1)
+        STM32CUBE_FW=$(STM32CUBE_U5)
+        STM32_CMSIS_DEVICE=$(STM32CUBE_FW)/Drivers/CMSIS/Device/ST/STM32U5xx/Include
+        STM32_DEVICE?=STM32U585xx
+        STM32_FAMILY=WOLFSSL_STM32U5
+      endif
+      ifeq ($(wildcard $(STM32_CMSIS_DEVICE)),)
+        $(error PKA=1/STM32_HASH=1 need the STM32Cube CMSIS headers: set STM32CUBE_H5 or STM32CUBE_U5)
+      endif
+      OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/port/st/stm32.o
+      STM32_PORT_CFLAGS:=-DWOLFSSL_STM32_BARE -D$(STM32_FAMILY) -D$(STM32_DEVICE) \
+          -DNO_STM32_RNG -DNO_STM32_CRYPTO -DNO_STM32_HMAC \
+          -I$(STM32_CMSIS_DEVICE) -I$(STM32CUBE_FW)/Drivers/CMSIS/Include
+      ifeq ($(PKA),1)
+        STM32_PORT_CFLAGS+=-DWOLFSSL_STM32_PKA
+        # PKA init needs the RNG kernel clock, which hal_init starts
+        CFLAGS+=-DSTM32_PKA_HSI48
+      endif
+      ifeq ($(STM32_HASH),1)
+        ifneq ($(filter 1,$(WOLFTPM) $(SPI_FLASH) $(QSPI_FLASH) $(OCTOSPI_FLASH) \
+            $(WOLFCRYPT_TZ_PSA) $(WOLFCRYPT_TZ_WOLFHSM)),)
+          $(error STM32_HASH=1 is not supported with WOLFTPM, SPI/QSPI/OCTOSPI flash, WOLFCRYPT_TZ_PSA or WOLFCRYPT_TZ_WOLFHSM)
+        endif
+        # The hash context layout changes, so every object sees the port;
+        # the register-level HAL objects hide it again.
+        STM32_HASH_BLOCK_SIZE?=4096
+        CFLAGS+=$(STM32_PORT_CFLAGS) -DWOLFBOOT_SHA_BLOCK_SIZE=$(STM32_HASH_BLOCK_SIZE)
+        hal/%.o src/flash_otp_keystore.o: CFLAGS+=-include hal/stm32_hwcrypto.h
+      else
+        # The PKA leaves the public wolfCrypt types unchanged, so only
+        # wolfCrypt itself needs the port.
+        $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/%.o: CFLAGS+=$(STM32_PORT_CFLAGS) -DNO_STM32_HASH
+      endif
+    endif
+  endif
+endif
+
 ifeq ($(PKA),1)
   OBJS += $(PKA_EXTRA_OBJS)
   CFLAGS+=$(PKA_EXTRA_CFLAGS)

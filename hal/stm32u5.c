@@ -291,6 +291,40 @@ static void clock_pll_off(void)
     DMB();
 }
 
+#if defined(BOOT_BENCHMARK) && defined(__WOLFBOOT)
+#define DEMCR         (*(volatile uint32_t *)(0xE000EDFCUL))
+#define DEMCR_TRCENA  (1UL << 24)
+#define DWT_CTRL      (*(volatile uint32_t *)(0xE0001000UL))
+#define DWT_CYCCNTENA (1UL << 0)
+#define DWT_CYCCNT    (*(volatile uint32_t *)(0xE0001004UL))
+
+static uint32_t sysclk_mhz;
+
+/* DWT cycle counter scaled by SYSCLK. CYCCNT wraps every ~26 s at 160 MHz;
+ * the elapsed cycles are accumulated here, so callers must read more often
+ * than that. */
+uint64_t hal_get_timer_us(void)
+{
+    static uint32_t last;
+    static uint64_t cycles;
+    static int started;
+    uint32_t now;
+
+    /* DWT_CTRL survives a system reset but DEMCR.TRCENA does not, so
+     * CYCCNTENA alone does not mean the counter runs */
+    if (!started) {
+        DEMCR |= DEMCR_TRCENA;
+        DWT_CTRL |= DWT_CYCCNTENA;
+        last = DWT_CYCCNT;
+        started = 1;
+    }
+    now = DWT_CYCCNT;
+    cycles += (uint32_t)(now - last);
+    last = now;
+    return cycles / sysclk_mhz;
+}
+#endif
+
 /* This implementation will setup MSI 48 MHz as PLL Source Mux, PLLCLK as
  * System Clock Source */
 static void clock_pll_on(int powersave)
@@ -378,6 +412,9 @@ static void clock_pll_on(int powersave)
     pll1q = 2;
     pll1r = 1;
     pll1fracn = 0;
+#if defined(BOOT_BENCHMARK) && defined(__WOLFBOOT)
+    sysclk_mhz = (48 * pll1n) / (pll1m * pll1r); /* MSIS range 0: 48 MHz */
+#endif
     pll1rge = RCC_PLL1VCIRANGE_1;
     hpre  = RCC_AHB_PRESCALER_DIV_NONE;
     apb1pre = RCC_APB_PRESCALER_DIV_NONE;
@@ -617,6 +654,15 @@ void hal_init(void)
         fork_bootloader();
 #endif
     clock_pll_on(0);
+#ifdef STM32_PKA_HSI48
+    {
+        /* bounded: without HSI48 the PKA fails to init and verify fails */
+        uint32_t timeout = 1000000;
+        RCC_CR |= RCC_CR_HSI48ON;
+        while (((RCC_CR & RCC_CR_HSI48RDY) == 0) && (--timeout != 0))
+            ;
+    }
+#endif
 
 #ifdef DEBUG_UART
     uart_init(115200, 8, 'N', 1);

@@ -389,6 +389,9 @@ mon reset init
 
 The STM32U5 is a Cortex-M33 (ARMv8-M).
 
+For PKA signature verification and HASH image digests see
+[STM32H5/U5 hardware crypto](#stm32h5u5-hardware-crypto-pka-hash).
+
 Note: We have seen issues with vector table alignment, so the default image header size (IMAGE_HEADER_SIZE) has been increased to 1024 bytes to avoid potential issues.
 
 ### Scenario 1: TrustZone enabled, staging non-secure application
@@ -1522,6 +1525,45 @@ STM32_Programmer_CLI -c port=swd -d trigger_magic.bin 0x0819FFFB -hardRst
 
 The `success` command of the test application confirms the new version. An
 update that is not confirmed is rolled back on the next reset.
+
+### STM32H5/U5 hardware crypto (PKA, HASH)
+
+`PKA=1` verifies the ECDSA signature on the PKA peripheral and `STM32_HASH=1`
+computes the SHA-256 image digest on the HASH peripheral, both through
+wolfCrypt's register-level STM32 port (`WOLFSSL_STM32_BARE`). The port needs
+only the CMSIS device headers of an STM32Cube firmware package: the newest
+`STM32Cube_FW_H5_V*` or `STM32Cube_FW_U5_V*` under `~/STM32Cube/Repository`
+is used unless `STM32CUBE_H5` or `STM32CUBE_U5` is set. `STM32_DEVICE` selects
+the device header: `STM32H563xx` by default, `STM32H573xx` with
+`STM32H5_BOARD=h573i_dk`, and `STM32U585xx` on the STM32U5.
+
+```sh
+cp config/examples/stm32h5-dk.config .config
+make PKA=1 STM32_HASH=1
+```
+
+- The STM32H563 PKA can only verify, which is all wolfBoot needs.
+- With `PKA=1`, `hal_init()` starts HSI48: PKA initialization needs the RNG
+  kernel clock.
+- With `STM32_HASH=1` the image is hashed in 4 KB blocks
+  (`STM32_HASH_BLOCK_SIZE`), because the HASH engine saves and restores its
+  context on every update. `WOLFBOOT_IMG_HASH_ONESHOT=1` hashes the image in
+  one update.
+- `STM32_HASH=1` changes the layout of the wolfCrypt hash context and is not
+  supported with `WOLFTPM`, SPI/QSPI/OCTOSPI flash, `WOLFCRYPT_TZ_PSA` or
+  `WOLFCRYPT_TZ_WOLFHSM`. `PKA=1` works with all of them.
+
+Integrity check plus signature verification time, ECC256 with SHA-256,
+measured with `BOOT_BENCHMARK=1` (DWT cycle counter) over 10 boots:
+
+| Board (config) | SYSCLK | Image | Software | `PKA=1` | `PKA=1 STM32_HASH=1` |
+|---|---|---|---|---|---|
+| STM32H573I-DK (`stm32h5-dk`) | 250 MHz | 256 KB | 131 + 20 ms | 131 + 12 ms | 38 + 12 ms |
+| NUCLEO-H563ZI (`stm32h5-tz`) | 248 MHz | 263 KB | 159 + 17 ms | 147 + 12 ms | 17 + 12 ms |
+| B-U585I-IOT02A (`stm32u5-nonsecure-dualbank`) | 160 MHz | 128 KB | 56 + 19 ms | 56 + 19 ms | 27 + 19 ms |
+
+`PKA=1` also removes the software ECC code: wolfBoot for `stm32h5-dk` is 30 KB
+with software crypto, 21 KB with `PKA=1` and 17 KB with both options.
 
 ### STM32H5 Debugging
 
