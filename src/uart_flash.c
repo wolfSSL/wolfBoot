@@ -52,10 +52,14 @@ static int wait_ack_cycles(int cycles)
     uint8_t c;
 
 #ifdef WOLFHAL
-    (void)cycles;
-    if ((uart_rx(&c) == 1) && (c == CMD_ACK))
-        return 0;
-
+    int timeouts = cycles / WAIT_CYCLES;
+    int count = 0;
+    while ((timeouts > 0) && (++count < cycles)) {
+        if (uart_rx(&c) != 1)
+            timeouts--;
+        else if (c == CMD_ACK)
+            return 0;
+    }
 #else
     volatile int count = 0;
     while(++count < cycles) {
@@ -163,13 +167,8 @@ int  ext_flash_erase(uintptr_t address, int len)
             return -1;
     }
     /* Wait for extra ack at the end of Erase */
-#ifdef WOLFHAL
-    if (wait_ack() == 0)
-        return 0;
-#else
     if (wait_ack_cycles(WAIT_CYCLES * ERASE_TIMEOUT) == 0)
         return 0;
-#endif
     return -1;
 }
 

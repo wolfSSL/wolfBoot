@@ -310,7 +310,7 @@ top of the wolfHAL UART API and `BOARD_UART_FLASH_DEV`:
 
 | Function | Behavior |
 |---|---|
-| `uart_init` | No-op; the board configures the UART in `hal_init` |
+| `uart_init` | No-op; the board configures the UART in `hal_init`, so `UART_FLASH_BITRATE` is ignored and the board's baud rate setting applies |
 | `uart_tx` | Sends one byte with `whal_Uart_Send`; returns `1` on success, `-1` on error |
 | `uart_rx` | Receives one byte with `whal_Uart_Recv`; returns `1` on success, `0` on timeout |
 
@@ -319,9 +319,11 @@ With `WOLFHAL=1`, the build defines `WOLFHAL` and does not link the legacy
 
 On legacy targets, `uart_rx` returns immediately and `src/uart_flash.c` builds
 its timeouts by calling it in a loop. With `WOLFHAL` defined, `uart_rx` waits
-on the board's UART timeout instead, so `src/uart_flash.c` calls it once per
-wait: each ACK, each read byte, and the final erase ACK get one board timeout.
-`ext_flash_lock` and `ext_flash_unlock` also wait for an ACK that
+on the board's UART timeout instead, so `src/uart_flash.c` counts board
+timeouts rather than loop iterations. Each ACK and each read byte get one board
+timeout, and the final erase ACK gets `ERASE_TIMEOUT` (5) board timeouts.
+While waiting for an ACK, bytes other than ACK are skipped rather than ending
+the wait. `ext_flash_lock` and `ext_flash_unlock` also wait for an ACK that
 `uart-flash-server` does not send, so each one costs a full timeout.
 
 ### Board Requirements
