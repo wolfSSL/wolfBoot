@@ -2059,8 +2059,8 @@ board_$(BOARD).o: $(BOARD_DIR)/wolfHAL_board.c
 	@echo "\t[CC-$(ARCH)] $@"
 	$(Q)$(CC) $(CFLAGS) -c $(OUTPUT_FLAG) $@ $^
 
-# app_s32k1xx.c includes the XMODEM receiver
-app_s32k1xx.o: app_s32k1xx.c xmodem_rx.c
+# app_s32k1xx.c and app_mcxe31b.c include the XMODEM receiver
+app_s32k1xx.o app_mcxe31b.o: %.o: %.c xmodem_rx.c
 	@echo "\t[CC-$(ARCH)] $@"
 	$(Q)$(CC) $(CFLAGS) -c $(OUTPUT_FLAG) $@ $<
 
