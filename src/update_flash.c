@@ -40,6 +40,13 @@
 #endif
 #include "printf.h"
 
+/* A monolithic self-update replaces the application without committing its
+ * pending policy, and keeps BOOT's SUCCESS state for the new one */
+#if defined(WOLFBOOT_SELF_UPDATE_MONOLITHIC) && \
+    defined(WOLFBOOT_CONFIRMED_IMAGE_POLICY)
+#error "KEY_REVOCATION and SECURITY_VERSION are not supported with SELF_UPDATE_MONOLITHIC"
+#endif
+
 /* Bytes at the end of each partition that hold the trailer */
 #define TRAILER_LEN (WOLFBOOT_TRAILER_SECTORS * WOLFBOOT_SECTOR_SIZE)
 
@@ -124,6 +131,42 @@ int WP11_Library_Init(void);
 
 #ifdef __CCRX__
 #pragma section FRAM
+#endif
+
+#if defined(WOLFBOOT_CONFIRMED_IMAGE_POLICY) && \
+    !defined(WOLFBOOT_SELF_UPDATE_MONOLITHIC)
+/* Commit the policy of a confirmed boot image before a staged update, of the
+ * application or of wolfBoot itself, is verified against it */
+static void RAMFUNCTION wolfBoot_commit_pending_policy(void)
+{
+    struct wolfBoot_image boot;
+    uint8_t bootState = 0, updateState = 0;
+    int bootRet, updateRet;
+
+#ifdef NVM_FLASH_WRITEONCE
+    hal_flash_unlock();
+#ifdef EXT_FLASH
+    ext_flash_unlock();
+#endif
+#endif
+    bootRet = wolfBoot_get_partition_state(PART_BOOT, &bootState);
+    updateRet = wolfBoot_get_partition_state(PART_UPDATE, &updateState);
+#ifdef NVM_FLASH_WRITEONCE
+    hal_flash_lock();
+#ifdef EXT_FLASH
+    ext_flash_lock();
+#endif
+#endif
+    if ((bootRet == 0) && (bootState == IMG_STATE_SUCCESS) &&
+            (updateRet == 0) && (updateState == IMG_STATE_UPDATING)) {
+        memset(&boot, 0, sizeof(boot));
+        if (wolfBoot_open_image(&boot, PART_BOOT) == 0)
+            (void)wolfBoot_commit_confirmed_image(&boot);
+    #ifdef EXT_FLASH
+        wolfBoot_invalidate_hdr_cache();
+    #endif
+    }
+}
 #endif
 
 #ifdef RAM_CODE
@@ -2271,6 +2314,10 @@ void RAMFUNCTION wolfBoot_start(void)
 #endif
 
 #ifdef RAM_CODE
+#if defined(WOLFBOOT_CONFIRMED_IMAGE_POLICY) && \
+    !defined(WOLFBOOT_SELF_UPDATE_MONOLITHIC)
+    wolfBoot_commit_pending_policy();
+#endif
     wolfBoot_check_self_update();
 #endif
 
@@ -2297,6 +2344,10 @@ void RAMFUNCTION wolfBoot_start(void)
 #ifdef EXT_FLASH
     ext_flash_lock();
 #endif
+#endif
+
+#if defined(WOLFBOOT_CONFIRMED_IMAGE_POLICY) && !defined(RAM_CODE)
+    wolfBoot_commit_pending_policy();
 #endif
 
 #if !defined(DISABLE_BACKUP) && !defined(CUSTOM_PARTITION_TRAILER)
@@ -2417,6 +2468,16 @@ void RAMFUNCTION wolfBoot_start(void)
         wolfBoot_panic();
     }
     PART_SANITY_CHECK(&boot);
+#ifdef WOLFBOOT_CONFIRMED_IMAGE_POLICY
+    {
+        uint8_t rst = 0;
+        if (wolfBoot_apply_confirmed_image(&boot,
+                (wolfBoot_get_partition_state(PART_BOOT, &rst) == 0) &&
+                (rst == IMG_STATE_SUCCESS)) != 0) {
+            wolfBoot_panic();
+        }
+    }
+#endif
 #else
     if (bootRet < 0) {
         wolfBoot_panic();
@@ -2453,6 +2514,14 @@ void RAMFUNCTION wolfBoot_start(void)
 #if defined(WOLFBOOT_TPM) && !defined(WOLFCRYPT_SECURE_MODE)
     /* leave TPM2 available to be called from non-secure callable */
     wolfBoot_tpm2_deinit();
+#elif defined(WOLFBOOT_TPM_POLICY_NV) && !defined(WOLFBOOT_ANTI_ROLLBACK) && \
+    !defined(ARCH_SIM)
+    /* The TPM stays up for the secure services, but the application must
+     * not be able to undefine the policy indices */
+    if (wolfBoot_tpm_policy_nv_lock() != 0) {
+        wolfBoot_printf("Error locking the TPM platform hierarchy\n");
+        wolfBoot_panic();
+    }
 #endif
 
 #ifdef ENCRYPT_PKCS11

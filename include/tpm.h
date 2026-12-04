@@ -43,6 +43,12 @@ extern WOLFTPM2_KEY     wolftpm_srk;
 #ifndef WOLFBOOT_TPM_BOOT_STATE_NV_BASE
     #define WOLFBOOT_TPM_BOOT_STATE_NV_BASE 0x01400400
 #endif
+#ifndef WOLFBOOT_TPM_REVOKE_NV_INDEX
+    #define WOLFBOOT_TPM_REVOKE_NV_INDEX  0x01400401
+#endif
+#ifndef WOLFBOOT_TPM_SVN_NV_INDEX
+    #define WOLFBOOT_TPM_SVN_NV_INDEX     0x01400402
+#endif
 /* The PCR bank algorithm and its digest size must always agree. They used to
  * be defined together under a single #ifndef on the algorithm, which meant
  * overriding only WOLFBOOT_TPM_PCR_ALG left WOLFBOOT_TPM_PCR_DIG_SZ undefined
@@ -140,6 +146,11 @@ int CSME_NSE_API wolfBoot_tpm2_parse_attest(const TPM2B_ATTEST* in, TPMS_ATTEST*
 /* Internal wolfBoot TPM API's */
 int  wolfBoot_tpm2_init(void);
 void wolfBoot_tpm2_deinit(void);
+#ifdef WOLFBOOT_TPM_POLICY_NV
+/* Disables the platform hierarchy so the OS cannot undefine the policy NV
+ * indices (src/tpm_policy_nv.c). */
+int wolfBoot_tpm_policy_nv_lock(void);
+#endif
 
 int wolfBoot_tpm2_clear(void);
 
