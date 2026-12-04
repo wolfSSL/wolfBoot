@@ -72,6 +72,7 @@
 #define WOLFIP_NETDEV_PHY_ADDR  nxp_mcxe_emac_phy_addr
 #define WOLFIP_NETDEV_PHY_READ  nxp_mcxe_emac_phy_read
 #define WOLFIP_NETDEV_LINK_UP   nxp_mcxe_emac_link_up
+#define WOLFIP_NETDEV_STOP      nxp_mcxe_emac_stop
 #define WOLFIP_NETDEV_NAME      "MCXE31B EMAC"
 #if NXP_MCXE_EMAC_STATS
 #define WOLFIP_NETDEV_STATS     struct nxp_mcxe_emac_stats
@@ -720,7 +721,7 @@ static void speed_start(uint8_t proto, uint8_t mode, uint64_t now)
     speed.active = 1U;
 #if SPEED_PROFILE
     /* also for a test whose window never starts */
-    nxp_mcxe_enet_stats_reset();
+    WOLFIP_NETDEV_STATS_RESET();
 #endif
     if (proto == SPEED_PROTO_TCP || mode == 't')
         speed_window_start(now);
