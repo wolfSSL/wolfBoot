@@ -1092,7 +1092,7 @@ static int run_speed_server(struct wolfIP *s)
     wolfBoot_printf("SPEED: TCP and UDP throughput server on port %d\r\n",
         SPEED_PORT);
     wolfBoot_printf("  host: python3 tools/scripts/wolfip_speed.py <ip>\r\n");
-#ifdef WOLFIP_PORT_MCXE_ENET
+#ifdef WOLFIP_TEST_APP_TIMEBASE
     wolfBoot_printf("  Ctrl-C stops the server\r\n");
 #endif
 

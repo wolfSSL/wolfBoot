@@ -138,9 +138,10 @@ void isr_reset(void)
         "2:\n\t"
 #ifdef APP_RAMCODE_ITCM
         /* The ITCM holds no valid ECC either: clear it before the hot
-         * code is copied in, also with 64-bit stores */
+         * code is copied in, also with 64-bit stores (r2 and r3 zero) */
         "ldr r0, =_start_ecc_itcm\n\t"
         "ldr r1, =_end_ecc_itcm\n\t"
+        "movs r3, #0\n\t"
         "3:\n\t"
         "cmp r0, r1\n\t"
         "bhs 4f\n\t"
