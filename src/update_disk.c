@@ -287,25 +287,30 @@ static void disk_crypto_set_iv(uint32_t block_offset)
 #if defined(ENCRYPT_WITH_CHACHA)
     wc_Chacha_SetIV(&chacha, disk_encrypt_nonce, block_offset);
 #elif defined(ENCRYPT_WITH_AES128) || defined(ENCRYPT_WITH_AES256)
-    /* For AES CTR, we need to construct the IV with the counter.
-     * The sign tool uses the IV directly without byte-reversal,
-     * so we must match that behavior here. */
+    /* For AES-CTR, wolfCrypt (and tools/keytools/sign.c) increments the full
+     * 128-bit big-endian counter across all 16 bytes. Add block_offset with
+     * an unconditional, branch-free carry across all four 32-bit big-endian
+     * words (matching aes_set_iv() in src/libwolfboot.c). */
     uint8_t iv[ENCRYPT_BLOCK_SIZE];
-    uint32_t ctr;
+    uint32_t word, prev, carry;
+    int i;
 
-    /* Copy nonce/IV (first 12 bytes for CTR nonce, last 4 for counter) */
     memcpy(iv, disk_encrypt_nonce, ENCRYPT_NONCE_SIZE);
 
-    /* Add block offset to the counter portion (last 4 bytes, big-endian) */
-    /* The IV from sign.c is already in the correct format, we just need
-     * to add the block offset to the counter portion */
-    ctr = ((uint32_t)iv[12] << 24) | ((uint32_t)iv[13] << 16) |
-          ((uint32_t)iv[14] << 8) | (uint32_t)iv[15];
-    ctr += block_offset;
-    iv[12] = (uint8_t)(ctr >> 24);
-    iv[13] = (uint8_t)(ctr >> 16);
-    iv[14] = (uint8_t)(ctr >> 8);
-    iv[15] = (uint8_t)(ctr);
+    carry = block_offset;
+    for (i = 3; i >= 0; i--) {
+        int off = i * 4;
+        prev = ((uint32_t)iv[off] << 24) |
+               ((uint32_t)iv[off + 1] << 16) |
+               ((uint32_t)iv[off + 2] << 8) |
+               ((uint32_t)iv[off + 3]);
+        word = prev + carry;
+        carry = (uint32_t)(word < prev);
+        iv[off]     = (uint8_t)(word >> 24);
+        iv[off + 1] = (uint8_t)(word >> 16);
+        iv[off + 2] = (uint8_t)(word >> 8);
+        iv[off + 3] = (uint8_t)(word);
+    }
 
     wc_AesSetIV(&aes_dec, iv);
     /* Scrub the stack copy: the counter bytes are derived from the
