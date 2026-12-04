@@ -40,6 +40,22 @@
 #include "wolfboot/wolfboot.h"
 #include "target.h"
 
+#ifdef WOLFCRYPT_TEST
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfcrypt/test/test.h>
+int wolfcrypt_test(void *args);
+#endif
+
+#ifdef WOLFCRYPT_BENCHMARK
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfcrypt/benchmark/benchmark.h>
+int benchmark_test(void *args);
+#endif
+
+#if defined(WOLFCRYPT_TEST) || defined(WOLFCRYPT_BENCHMARK)
+#include <wolfssl/wolfcrypt/wc_port.h>
+#endif
+
 #define SET_BIT(REG, BIT)   ((REG) |= (BIT))
 #define CLEAR_BIT(REG, BIT) ((REG) &= ~(BIT))
 #define READ_BIT(REG, BIT)  ((REG) & (BIT))
@@ -65,8 +81,12 @@
 
 /* GENERAL DEFINITIONS */
 /* ====================================================================== */
+#ifndef FIRMWARE_A
 #define FIRMWARE_A  1
+#endif
+#ifndef FIRMWARE_B
 #define FIRMWARE_B  0
+#endif
 
 #define LED_OFF     0
 #define LED_INIT    1
@@ -337,7 +357,7 @@ int uart_setup(uint32_t bitrate)
         return -1;
 }
 
-static void uart_write(const char c)
+static void uart_putc(const char c)
 {
     /* USART transmit data register(TDR), bit 0-8 contains the data character
      * to be transmitted.
@@ -359,9 +379,22 @@ void uart_print(const char *s)
 {
     int i = 0;
     while (s[i]) {
-        uart_write(s[i++]);
+        uart_putc(s[i++]);
     }
 }
+
+#if (defined(WOLFCRYPT_TEST) || defined(WOLFCRYPT_BENCHMARK)) && \
+    !defined(DEBUG_UART)
+void uart_write(const char *buf, unsigned int sz)
+{
+    unsigned int i;
+    for (i = 0; i < sz; i++) {
+        if (buf[i] == '\n')
+            uart_putc('\r');
+        uart_putc(buf[i]);
+    }
+}
+#endif
 
 #ifdef WOLFBOOT_TEST_FILLER
 #define FILLER_SIZE (64 * 1024)
@@ -409,7 +442,7 @@ void main(void)
 
     uart_print("\tFIRMWARE VERSION: ");
     if (firmware_version <= 9) {
-        uart_write(firmware_version + '0');
+        uart_putc(firmware_version + '0');
         uart_print(" \n\n\r");
     }
     else {
@@ -424,7 +457,7 @@ void main(void)
 
     char_temp = READ_REG(UPDATE_CHARACTER_1);
     uart_print("[DATA] Content of 0x08060000 (1 byte): ");
-    uart_write(char_temp);
+    uart_putc(char_temp);
     uart_print("\n\r");
 
     if ((char_temp == 'W') && FIRMWARE_A) {
@@ -434,6 +467,21 @@ void main(void)
     else if (FIRMWARE_B) {
         uart_print("[INFO] User application B is running and update cannot be triggered\n\r");
     }
+
+#if defined(WOLFCRYPT_TEST) || defined(WOLFCRYPT_BENCHMARK)
+    wolfCrypt_Init();
+#ifdef WOLFCRYPT_TEST
+    uart_print("\n\rRunning wolfCrypt tests...\n\r");
+    wolfcrypt_test(NULL);
+    uart_print("Tests complete.\n\r");
+#endif
+#ifdef WOLFCRYPT_BENCHMARK
+    uart_print("\n\rRunning wolfCrypt benchmarks...\n\r");
+    benchmark_test(NULL);
+    uart_print("Benchmarks complete.\n\r");
+#endif
+    wolfCrypt_Cleanup();
+#endif
 
     /* busy wait */
     while (1)
