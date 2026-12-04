@@ -187,6 +187,9 @@ tools/unit-tests/unit-pkcs11_store
 tools/unit-tests/unit-sectorflags
 tools/unit-tests/unit-spi-flash
 tools/unit-tests/unit-string
+tools/unit-tests/unit-string-unaligned
+tools/unit-tests/unit-wolfip-speed
+tools/unit-tests/unit-xmodem-rx
 tools/unit-tests/unit-update-flash
 tools/unit-tests/unit-update-flash-enc
 tools/unit-tests/unit-update-flash-enc-cache

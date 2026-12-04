@@ -74,6 +74,7 @@ endif
 
 
 TESTS:=unit-parser unit-parser-large-header unit-fdt unit-extflash unit-string \
+       unit-string-unaligned unit-wolfip-speed unit-xmodem-rx \
        unit-spi-flash unit-aes128 \
        unit-uart-flash \
        unit-aes256 unit-chacha20 unit-pci unit-pci-4gib unit-mock-state \
@@ -378,6 +379,7 @@ run: $(TESTS)
 	python3 unit-sign-delta-cert-inv-off.py || exit 1
 	python3 unit-sign-delta-basehash-cleanup.py || exit 1
 	python3 unit-delta-sector-align.py || exit 1
+	python3 unit-wolfip-speed-host.py || exit 1
 	python3 unit-elf-scatter-db-build.py || exit 1
 	python3 unit-image-wolfhsm-client-build.py || exit 1
 	python3 unit-update-flash-diag-build.py || exit 1
@@ -709,6 +711,7 @@ unit-image-elf-scatter:CFLAGS+=-DMOCK_PARTITIONS -DWOLFBOOT_NO_SIGN -DUNIT_TEST_
 	-DWOLFBOOT_HASH_SHA256 -DPRINTF_ENABLED -DWOLFBOOT_ELF_FLASH_SCATTER -DWOLFBOOT_ELF \
 	-DIMAGE_HEADER_SIZE=256
 unit-string:CFLAGS+=-fno-builtin
+unit-string-unaligned:CFLAGS+=-fno-builtin
 
 WOLFCRYPT_CFLAGS+=-DWOLFBOOT_SIGN_ECC256 -DWOLFBOOT_SIGN_ECC256 -DHAVE_ECC_KEY_IMPORT -D__WOLFBOOT
 
@@ -933,6 +936,22 @@ unit-nxp-hse: ../../include/target.h unit-nxp-hse.c ../../hal/nxp_hse.c
 
 unit-nxp-hse-addr32: ../../include/target.h unit-nxp-hse.c ../../hal/nxp_hse.c
 	gcc -o $@ unit-nxp-hse.c -I../.. -DUNIT_NXP_HSE_ADDR32 $(CFLAGS) $(LDFLAGS)
+
+unit-wolfip-speed: ../../include/target.h unit-wolfip-speed.c \
+		../../test-app/wolfip_tftp_test.c wolfip_stub/wolfip.h \
+		wolfip_stub/nxp_mcxe_enet.h
+	gcc -o $@ unit-wolfip-speed.c $(CFLAGS) -Iwolfip_stub -Wall -Wextra \
+		$(LDFLAGS)
+
+unit-xmodem-rx: ../../include/target.h unit-xmodem-rx.c \
+		../../test-app/xmodem_rx.c
+	gcc -o $@ unit-xmodem-rx.c $(CFLAGS) -Wall -Wextra $(LDFLAGS)
+
+unit-string-unaligned: ../../include/target.h unit-string.c
+	gcc -o $@ $^ $(CFLAGS) -DDEBUG_UART -DPRINTF_ENABLED \
+		-DUNIT_STRING_UNALIGNED -DFAST_MEMCPY_UNALIGNED \
+		-U__ARM_FEATURE_UNALIGNED -D__ARM_FEATURE_UNALIGNED=1 \
+		-U__ARM_ARCH_PROFILE "-D__ARM_ARCH_PROFILE='M'" $(LDFLAGS)
 
 unit-arm-tee-psa-ipc: ../../include/target.h unit-arm-tee-psa-ipc.c ../../src/arm_tee_psa_ipc.c
 	gcc -o $@ unit-arm-tee-psa-ipc.c $(CFLAGS) -I$(WOLFBOOT_LIB_WOLFPSA)/wolfpsa \

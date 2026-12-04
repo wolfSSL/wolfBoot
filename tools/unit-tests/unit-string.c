@@ -34,6 +34,11 @@
 
 #include "string.c"
 
+/* the unaligned build must test the unaligned word copy */
+#if defined(UNIT_STRING_UNALIGNED) && !defined(WOLFBOOT_MEMCPY_UNALIGNED)
+#error "unit-string-unaligned: WOLFBOOT_MEMCPY_UNALIGNED is not defined"
+#endif
+
 static char uart_buf[256];
 static size_t uart_len;
 
@@ -382,6 +387,111 @@ START_TEST(test_memcpy_aligned_buffers)
 }
 END_TEST
 
+/* Every source and destination offset 0-3 against an aligned base, for
+ * lengths around the 4-byte word and 16-byte block sizes, with guard bytes
+ * on both sides of the destination and a source left untouched. Covers the
+ * byte prologue, the 16-byte loop, the word remainder and the byte tail of
+ * the FAST_MEMCPY paths (the unaligned one in unit-string-unaligned). */
+#define MEMCPY_GUARD     8
+#define MEMCPY_MAX_LEN   72
+START_TEST(test_memcpy_offsets_lengths)
+{
+    union {
+        unsigned long align;
+        unsigned char buf[MEMCPY_MAX_LEN + 2 * MEMCPY_GUARD + 4];
+    } src_mem, dst_mem;
+    unsigned char ref[sizeof(src_mem.buf)];
+    unsigned char *src;
+    unsigned char *dst;
+    unsigned char expect;
+    size_t so, doff, len, i;
+    void *ret;
+
+    for (i = 0; i < sizeof(src_mem.buf); i++) {
+        src_mem.buf[i] = (unsigned char)(0x5A ^ (i * 7U));
+        ref[i] = src_mem.buf[i];     /* not memcpy: it is under test */
+    }
+    for (so = 0; so < 4; so++) {
+        for (doff = 0; doff < 4; doff++) {
+            for (len = 0; len <= MEMCPY_MAX_LEN; len++) {
+                src = src_mem.buf + MEMCPY_GUARD + so;
+                dst = dst_mem.buf + MEMCPY_GUARD + doff;
+                for (i = 0; i < sizeof(dst_mem.buf); i++)
+                    dst_mem.buf[i] = 0xEE;
+                ret = memcpy(dst, src, len);
+                ck_assert_ptr_eq(ret, dst);
+                /* one assert per copy: a passing ck_assert costs a write */
+                for (i = 0; i < sizeof(dst_mem.buf); i++) {
+                    if (&dst_mem.buf[i] >= dst && &dst_mem.buf[i] < dst + len)
+                        expect = src[&dst_mem.buf[i] - dst];
+                    else
+                        expect = 0xEE;
+                    if (dst_mem.buf[i] != expect)
+                        break;
+                }
+                ck_assert_msg(i == sizeof(dst_mem.buf),
+                    "so %zu doff %zu len %zu: byte %zu wrong", so, doff, len,
+                    i);
+                ck_assert_int_eq(memcmp(src_mem.buf, ref, sizeof(ref)), 0);
+            }
+        }
+    }
+}
+END_TEST
+
+/* Overlapping moves both ways, gaps 1-17 (inside and past one 16-byte
+ * block), destination offsets 0-3: a forward move (source above the
+ * destination) goes through memcpy and its word loops. The whole buffer is
+ * compared, so bytes outside the destination must not change. */
+#define MEMMOVE_MAX_GAP  17
+START_TEST(test_memmove_overlap_offsets)
+{
+    union {
+        unsigned long align;
+        unsigned char buf[MEMCPY_MAX_LEN + MEMMOVE_MAX_GAP +
+            2 * MEMCPY_GUARD + 4];
+    } mem;
+    unsigned char ref[sizeof(mem.buf)];
+    unsigned char tmp[MEMCPY_MAX_LEN];
+    unsigned char *src;
+    unsigned char *dst;
+    size_t fwd, gap, doff, len, i, so, dof;
+    void *ret;
+
+    for (fwd = 0; fwd < 2; fwd++) {
+        for (gap = 1; gap <= MEMMOVE_MAX_GAP; gap++) {
+            for (doff = 0; doff < 4; doff++) {
+                for (len = 0; len <= MEMCPY_MAX_LEN; len++) {
+                    so = MEMCPY_GUARD + doff + ((fwd != 0) ? gap : 0);
+                    dof = MEMCPY_GUARD + doff + ((fwd != 0) ? 0 : gap);
+                    for (i = 0; i < sizeof(mem.buf); i++) {
+                        mem.buf[i] = (unsigned char)(0x3C ^ (i * 13U));
+                        ref[i] = mem.buf[i];
+                    }
+                    /* reference move through a separate buffer */
+                    for (i = 0; i < len; i++)
+                        tmp[i] = ref[so + i];
+                    for (i = 0; i < len; i++)
+                        ref[dof + i] = tmp[i];
+                    src = mem.buf + so;
+                    dst = mem.buf + dof;
+                    ret = memmove(dst, src, len);
+                    ck_assert_ptr_eq(ret, dst);
+                    /* one assert per move: a passing ck_assert costs a
+                     * write */
+                    i = 0;
+                    while (i < sizeof(mem.buf) && mem.buf[i] == ref[i])
+                        i++;
+                    ck_assert_msg(i == sizeof(mem.buf),
+                        "fwd %zu gap %zu doff %zu len %zu: byte %zu wrong",
+                        fwd, gap, doff, len, i);
+                }
+            }
+        }
+    }
+}
+END_TEST
+
 START_TEST(test_write_num_basic)
 {
     reset_uart_buf();
@@ -553,6 +663,8 @@ Suite *string_suite(void)
 #endif
 #endif
     tcase_add_test(tcase_misc, test_memcpy_aligned_buffers);
+    tcase_add_test(tcase_misc, test_memcpy_offsets_lengths);
+    tcase_add_test(tcase_misc, test_memmove_overlap_offsets);
     tcase_add_test(tcase_misc, test_write_num_basic);
     tcase_add_test(tcase_misc, test_log_printf_formats);
     tcase_add_test(tcase_misc, test_log_printf_64bit_args);

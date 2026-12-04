@@ -302,13 +302,72 @@ size_t strlen(const char *s)
  #undef  RAMFUNCTION
  #define RAMFUNCTION
 #endif
+/* Word copies from unaligned sources, opt-in with FAST_MEMCPY_UNALIGNED and
+ * M-profile only. Its cores load words from any Normal memory address
+ * (CCR.UNALIGN_TRP clear at reset); an A-profile core with the MMU off
+ * faults on any unaligned access, and AArch64 defines
+ * __ARM_FEATURE_UNALIGNED without -mstrict-align. Unaligned loads from
+ * Device memory (peripheral registers) are not allowed either, so a port
+ * that copies from peripherals with memcpy must not set it. Nor may its
+ * linker script place one object across a memory map region boundary (an
+ * unaligned access across one is UNPREDICTABLE): the loads stay inside the
+ * source buffer. */
+#if defined(FAST_MEMCPY) && defined(FAST_MEMCPY_UNALIGNED) && \
+    defined(__GNUC__) && defined(__ARM_FEATURE_UNALIGNED) && \
+    defined(__ARM_ARCH_PROFILE) && (__ARM_ARCH_PROFILE == 'M')
+ #define WOLFBOOT_MEMCPY_UNALIGNED
+#endif
+#ifdef WOLFBOOT_MEMCPY_UNALIGNED
+/* A 32-bit word at any address. aligned(1) lets the compiler emit a plain
+ * (unaligned) word access; may_alias lets it alias the byte buffers. */
+typedef uint32_t __attribute__((aligned(1), may_alias)) wb_u32_unaligned;
+/* An aligned 32-bit word that may alias the byte buffers */
+typedef uint32_t __attribute__((may_alias)) wb_u32_alias;
+#endif
 void RAMFUNCTION *memcpy(void *dst, const void *src, size_t n)
 {
     size_t i;
     const char *s = (const char *)src;
     char *d = (char *)dst;
+#ifdef WOLFBOOT_MEMCPY_UNALIGNED
+    const wb_u32_unaligned *sw;
+    wb_u32_alias *dw;
+    uint32_t w0, w1, w2, w3;
+    size_t blocks;
+#endif
 
-#ifdef FAST_MEMCPY
+#ifdef WOLFBOOT_MEMCPY_UNALIGNED
+    /* The core loads words from any address, so the source alignment does
+     * not matter: align the destination, then copy words. Network stacks
+     * copy payloads at 2 mod 4 offsets, which the aligned-only path below
+     * never speeds up. Normal memory only, as for any word access. */
+    if (n >= 2 * sizeof(uint32_t)) {
+        while (((size_t)d & (sizeof(uint32_t) - 1)) != 0) {
+            *d++ = *s++;
+            n--;
+        }
+        sw = (const wb_u32_unaligned *)s;
+        dw = (wb_u32_alias *)d;
+        /* 16 bytes per pass with post-incremented pointers */
+        for (blocks = n / (4 * sizeof(uint32_t)); blocks > 0; blocks--) {
+            w0 = *sw++;
+            w1 = *sw++;
+            w2 = *sw++;
+            w3 = *sw++;
+            *dw++ = w0;
+            *dw++ = w1;
+            *dw++ = w2;
+            *dw++ = w3;
+        }
+        n %= 4 * sizeof(uint32_t);
+        for (blocks = n / sizeof(uint32_t); blocks > 0; blocks--) {
+            *dw++ = *sw++;
+        }
+        n %= sizeof(uint32_t);
+        s = (const char *)sw;
+        d = (char *)dw;
+    }
+#elif defined(FAST_MEMCPY)
     /* is 32-bit aligned pointer */
     if (((size_t)dst & (sizeof(unsigned long)-1)) == 0 &&
         ((size_t)src & (sizeof(unsigned long)-1)) == 0)
