@@ -791,7 +791,11 @@ ifeq ($(TARGET),stm32h5)
   LDFLAGS+=-mcpu=cortex-m33
   LDFLAGS+=-Wl,-gc-sections -Wl,-Map=image.map
   CFLAGS+=-I..
-  APP_OBJS+=../hal/uart/uart_drv_$(UART_TARGET).o
+  ifeq ($(TZEN),1)
+    APP_OBJS+=../hal/uart/uart_drv_$(UART_TARGET)_ns.o
+  else
+    APP_OBJS+=../hal/uart/uart_drv_$(UART_TARGET).o
+  endif
   ifneq ($(SIGN),NONE)
     ifeq ($(FLASH_OTP_KEYSTORE),1)
       APP_OBJS+=../src/flash_otp_keystore.o

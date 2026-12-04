@@ -45,7 +45,11 @@ extern void isr_tim2(void);
 #endif
 
 #ifdef TARGET_stm32h5
+#ifdef STM32H573I_DK
+extern void isr_usart1(void);
+#else
 extern void isr_usart3(void);
+#endif
 #endif
 
 #ifdef TARGET_s32k1xx
@@ -449,9 +453,15 @@ void (* const IV[])(void) =
     isr_empty, //	SPI1_IRQHandler
     isr_empty, //	SPI2_IRQHandler
     isr_empty, //	SPI3_IRQHandler
+#ifdef STM32H573I_DK
+    isr_usart1, //	USART1_IRQHandler
+    isr_empty, //	USART2_IRQHandler
+    isr_empty, //	USART3_IRQHandler
+#else
     isr_empty, //	USART1_IRQHandler
     isr_empty, //	USART2_IRQHandler
     isr_usart3, //	USART3_IRQHandler
+#endif
     isr_empty, //	UART4_IRQHandler
     isr_empty, //	UART5_IRQHandler
     isr_empty, //	LPUART1_IRQHandler

@@ -25,7 +25,13 @@
 
 #include "stm32h5_lifecycle.h"
 
-#define PERIPH_CLOCK_FREQ (64000000)
+#define HSI_FREQ (64000000) /* before HSIDIV */
+#define CSI_FREQ (4000000)
+#ifdef STM32H573I_DK
+#define HSE_FREQ (25000000)
+#else
+#define HSE_FREQ (8000000)
+#endif
 
 /* Assembly helpers */
 #ifndef DMB
@@ -176,6 +182,8 @@
 #define RCC_CCIPR3_SPI1SEL_MASK (0x7)
 #define RCC_CCIPR1_USART3SEL_SHIFT (6)
 #define RCC_CCIPR1_USART3SEL_MASK (0x7)
+#define RCC_CCIPR1_USART1SEL_SHIFT (0)
+#define RCC_CCIPR1_USART1SEL_MASK (0x7)
 #define RCC_CCIPR3_LPUART1SEL_SHIFT (24)
 #define RCC_CCIPR3_LPUART1SEL_MASK (0x7)
 
@@ -243,6 +251,7 @@
 #define TZSC_SECCFGR1_USART3SEC (1 << 14) /* USART3 */
 #define TZSC_SECCFGR2   *((volatile uint32_t *)(0x50032414))
 #define TZSC_SECCFGR2_LPUART1SEC (1 << 25) /* LPUART1 */
+#define TZSC_SECCFGR2_USART1SEC (1 << 11) /* USART1 */
 
 /* Mapping FLASH_SECCR for bank swapping */
 #define FLASH_CCR            (*(volatile uint32_t *)(FLASH_BASE + 0x34))
@@ -368,6 +377,9 @@
 #define GPIOH_BASE (GPIO_BASE + 0x1C00)
 #define GPIOI_BASE (GPIO_BASE + 0x2000)
 
+#define GPIOA_MODE  (*(volatile uint32_t *)(GPIOA_BASE + 0x00))
+#define GPIOA_AFH   (*(volatile uint32_t *)(GPIOA_BASE + 0x24))
+
 #define GPIOB_MODE  (*(volatile uint32_t *)(GPIOB_BASE + 0x00))
 #define GPIOB_OTYPE (*(volatile uint32_t *)(GPIOB_BASE + 0x04))
 #define GPIOB_OSPD  (*(volatile uint32_t *)(GPIOB_BASE + 0x08))
@@ -395,6 +407,7 @@
 #define GPIOD_AHB2_CLOCK_ER (1 << 3)
 #define GPIOF_AHB2_CLOCK_ER (1 << 5)
 #define GPIOG_AHB2_CLOCK_ER (1 << 6)
+#define GPIOI_AHB2_CLOCK_ER (1 << 8)
 #define TRNG_AHB2_CLOCK_ER  (1 << 18)
 #define PKA_AHB2_CLOCK_ER   (1 << 19)
 #define SAES_AHB2_CLOCK_ER  (1 << 20)
@@ -404,7 +417,10 @@
 /* RCC: APB1 and APB2 */
 #define RCC_APB2_CLOCK_ER   (*(volatile uint32_t *)(RCC_BASE + 0xA4))
 #define RCC_APB2_CLOCK_RSTR (*(volatile uint32_t *)(RCC_BASE + 0x7C))
-#define UART1_APB2_CLOCK_ER_VAL (1 << 14)
+#define USART1_APB2_CLOCK_ER_VAL (1 << 14)
+
+#define RCC_APB3_CLOCK_ER   (*(volatile uint32_t *)(RCC_BASE + 0xA8))
+#define UART1_APB3_CLOCK_ER_VAL (1 << 6) /* LPUART1EN */
 
 #define RCC_APB1L_CLOCK_ER (*(volatile uint32_t *)(RCC_BASE + 0x9C))
 #define UART3_APB1L_CLOCK_ER_VAL (1 << 18)
@@ -434,6 +450,10 @@
 #define GPIOF_PUPDR (*(volatile uint32_t *)(GPIOF_BASE + 0x0C))
 #define GPIOF_BSRR  (*(volatile uint32_t *)(GPIOF_BASE + 0x18))
 
+#define GPIOI_MODER (*(volatile uint32_t *)(GPIOI_BASE + 0x00))
+#define GPIOI_PUPDR (*(volatile uint32_t *)(GPIOI_BASE + 0x0C))
+#define GPIOI_BSRR  (*(volatile uint32_t *)(GPIOI_BASE + 0x18))
+
 
 
 /* SPI */
@@ -443,17 +463,21 @@
 /* UART */
 #if (TZ_SECURE())
 #define UART1 (0x54002400) /* Using LPUART1 */
-#define UART3 (0x50005800) /* Using USART3 */
+#define UART3 (0x50004800) /* Using USART3 */
 #else
 #define UART1 (0x44002400)
 #define UART3 (0x40004800)
 #endif
+#define USART1 (APB2PERIPH_BASE + 0x3800UL)
 
 /* USE_UART1
  * Set to 0 for VCP over USB
  * Set to 1 for Arduino D0, D1 pins on nucleo
+ * STM32H573I-DK: VCP over USB is USART1
  */
-#if defined(USE_UART1) && USE_UART1 == 1
+#if defined(STM32H573I_DK)
+#define USE_UART USART1
+#elif defined(USE_UART1) && USE_UART1 == 1
 #define USE_UART UART1
 #else
 #define USE_UART UART3
@@ -484,6 +508,7 @@
 #define UART_CR3_IREN           (1 << 1)
 #define UART_CR3_RXFTIE         (1 << 28)
 #define UART_ISR_TX_EMPTY       (1 << 7)
+#define UART_ISR_TC             (1 << 6)
 #define UART_ISR_RX_NOTEMPTY    (1 << 5)
 #define UART_EPE                (1 << 0)    /* Parity error */
 #define UART_EFE                (1 << 1)    /* Framing error */
@@ -497,8 +522,8 @@
 #define OTP_SIZE             2048
 #define OTP_BLOCKS             32
 
-/* UART1 pin configuration */
-#define UART1_PIN_AF 7
+/* UART1 (LPUART1) pin configuration */
+#define UART1_PIN_AF 8
 #define UART1_RX_PIN 7
 #define UART1_TX_PIN 6
 
@@ -506,13 +531,25 @@
 #define UART3_RX_PIN 9
 #define UART3_TX_PIN 8
 
+#define USART1_PIN_AF 7
+#define USART1_RX_PIN 10
+#define USART1_TX_PIN 9
+
 /* GPIO secure configuration */
 #define GPIO_SECCFGR(base) (*(volatile uint32_t *)(base + 0x30))
+#ifdef STM32H573I_DK
+#define LED_AHB2_ENABLE (GPIOI_AHB2_CLOCK_ER | GPIOF_AHB2_CLOCK_ER | \
+                         GPIOG_AHB2_CLOCK_ER)
+#define LED_BOOT_PIN (8)  /* PI8 - Discovery board - Orange Led, active low */
+#define LED_USR_PIN (9)   /* PI9 - Discovery board - Green Led, active low */
+#define LED_EXTRA_PIN (4) /* PF4 - Discovery board - Blue Led, active low */
+#else
 #define LED_AHB2_ENABLE (GPIOG_AHB2_CLOCK_ER | GPIOB_AHB2_CLOCK_ER | \
         GPIOF_AHB2_CLOCK_ER)
 #define LED_BOOT_PIN (4)  /* PG4 - Nucleo board - Orange Led */
 #define LED_USR_PIN (0)   /* PB0  - Nucleo board  - Green Led */
 #define LED_EXTRA_PIN (4) /* PF4 - Nucleo board - Blue Led */
+#endif
 
 
 /* SysTick */

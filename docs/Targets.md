@@ -1477,6 +1477,52 @@ Any version except the first one will also turn on the orange LED.
 For a full Zephyr integration walkthrough (build + flash), see:
 [/zephyr/README.md](/zephyr/README.md)
 
+### STM32H573I-DK
+
+The STM32H573I-DK Discovery kit is selected with `STM32H5_BOARD=h573i_dk`, which
+builds wolfBoot and the test application with `-DSTM32H573I_DK`. Without this
+option the NUCLEO-H563ZI settings are used.
+
+Board settings:
+
+- HSE is a 25 MHz digital clock (`HSEBYP` and `HSEEXT`); PLL1 uses M=5, N=100,
+  P=2 for a 250 MHz system clock.
+- The console is USART1 on PA9 (TX) / PA10 (RX), 115200 8N1, routed to the
+  ST-LINK virtual COM port.
+- LEDs are active low: PI8 (orange) is the boot LED, PI9 (green) the user LED
+  and PF4 (blue) the extra LED.
+- With TrustZone enabled, wolfBoot releases USART1, its interrupt and ports
+  GPIOF/GPIOI to the non-secure domain before staging the application.
+
+Example configurations:
+
+- `config/examples/stm32h5-dk.config`: TrustZone disabled (`TZEN=0`), swap
+  update with the same partition layout as `stm32h5-no-tz.config`. Tested on
+  the STM32H573I-DK (boot, update, confirm and rollback).
+- `config/examples/stm32h5-dk-tz.config`: TrustZone enabled, same layout as
+  `stm32h5-tz.config`, with the option bytes and flashing steps of Scenario 1
+  above. Tested on the STM32H573I-DK (boot, update, confirm and rollback).
+
+```sh
+cp config/examples/stm32h5-dk.config .config
+make DEBUG_UART=1
+STM32_Programmer_CLI -c port=swd -d factory.bin 0x08000000
+```
+
+To test an update, sign a new version, write it to the update partition and
+set the update trigger at the end of the partition, then reset the board:
+
+```sh
+IMAGE_HEADER_SIZE=1024 WOLFBOOT_PARTITION_SIZE=0xA0000 WOLFBOOT_SECTOR_SIZE=0x4000 \
+    tools/keytools/sign --ecc256 --sha256 test-app/image.bin wolfboot_signing_private_key.der 2
+printf 'pBOOT' > trigger_magic.bin
+STM32_Programmer_CLI -c port=swd -d test-app/image_v2_signed.bin 0x08100000
+STM32_Programmer_CLI -c port=swd -d trigger_magic.bin 0x0819FFFB -hardRst
+```
+
+The `success` command of the test application confirms the new version. An
+update that is not confirmed is rolled back on the next reset.
+
 ### STM32H5 Debugging
 
 
