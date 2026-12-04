@@ -207,6 +207,7 @@ TESTS+=unit-samr21-flash-protect
 TESTS+=unit-hifive1-flash-write
 TESTS+=unit-hifive1-hfrosccfg
 TESTS+=unit-rp2350-flash-write
+TESTS+=unit-rp2040-flash-write
 TESTS+=unit-fwtpm-rsp-overrun
 TESTS+=unit-fwtpm-cmd-toctou
 TESTS+=unit-fdt-memrsv-wrap
@@ -2697,6 +2698,15 @@ rp2350_flash_write_extract.h: ../../hal/rp2350.c
 unit-rp2350-flash-write: unit-rp2350-flash-write.c rp2350_flash_write_extract.h
 	gcc -o $@ unit-rp2350-flash-write.c $(CFLAGS) $(LDFLAGS)
 
+# unit-rp2040-flash-write runs the real hal_flash_write() and
+# hal_flash_erase() from hal/rp2040.c against a mock of the RAM routine
+# that calls the boot ROM, which only takes whole pages and sectors.
+rp2040_flash_write_extract.h: ../../hal/rp2040.c
+	sed -n '/^int hal_flash_write/,/^}/p;/^int hal_flash_erase/,/^}/p' $< > $@
+
+unit-rp2040-flash-write: unit-rp2040-flash-write.c rp2040_flash_write_extract.h
+	gcc -o $@ unit-rp2040-flash-write.c $(CFLAGS) $(LDFLAGS)
+
 # unit-ecc-raw-der runs the real wolfCrypt raw-to-DER conversion and
 # verification (F-11024: the wolfHSM verify path in src/image.c passed
 # minimal field sizes with field-start pointers to
@@ -3056,7 +3066,7 @@ GENERATED_SRC:=aurix_erased_extract.h elf_store_extract.h \
 	kontron_spi_extract.h kontron_spi_fn_extract.h \
 	nrf5340_protect_fn_extract.h \
 	keystore_api_extract.h keystore_emitted.c keystore_gen \
-	rp2350_flash_write_extract.h \
+	rp2350_flash_write_extract.h rp2040_flash_write_extract.h \
 	sdhci_host.c \
 	stm32c0_write_extract.h stm32g0_write_extract.h stm32g4_write_extract.h stm32l4_write_extract.h \
 	stm32h7s_write_extract.h stm32h7_trailer_extract.h \

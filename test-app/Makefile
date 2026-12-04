@@ -873,6 +873,14 @@ ifeq ($(TARGET),stm32c5)
   CFLAGS+=-I..
 endif
 
+ifeq ($(TARGET),rp2040)
+  LSCRIPT_TEMPLATE=ARM-rp2040.ld
+  CFLAGS+=-mcpu=cortex-m0plus -ffunction-sections -fdata-sections -fno-common
+  LDFLAGS+=-mcpu=cortex-m0plus
+  LDFLAGS+=-Wl,-gc-sections -Wl,-Map=image.map
+  CFLAGS+=-I..
+endif
+
 ifeq ($(TARGET),psoc_c3)
   LSCRIPT_TEMPLATE=ARM-psoc_c3.ld
   CFLAGS+=-mcpu=cortex-m33 -ffunction-sections -fdata-sections -fno-common

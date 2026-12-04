@@ -1005,6 +1005,33 @@ ifeq ($(ARCH),ARM)
     PART_SWAP_EXT=1
   endif
 
+  ifeq ($(TARGET),rp2040)
+    # Bootloader self-update would erase boot2 and the flash-resident HAL.
+    ifeq ($(RAM_CODE),1)
+      $(error RAM_CODE=1 (bootloader self-update) is not supported on TARGET=rp2040)
+    endif
+    CORTEX_M0=1
+    CFLAGS+=-Ihal
+    ARCH_FLASH_OFFSET=0x10000000
+    WOLFBOOT_ORIGIN=0x10000000
+    RP2040_SYS_MHZ?=125
+    CFLAGS+=-DRP2040_SYS_MHZ=$(RP2040_SYS_MHZ)
+    ifneq ($(filter-out 0,$(RP2040_XIP_QUAD)),)
+      CFLAGS+=-DRP2040_XIP_QUAD=$(RP2040_XIP_QUAD)
+    endif
+    ifeq ($(RP2040_RAM_LOG),1)
+      CFLAGS+=-DRP2040_RAM_LOG
+    endif
+    ifeq ($(RP2040_BOOT_GUARD),1)
+      CFLAGS+=-DRP2040_BOOT_GUARD
+      # wolfBoot feeds the guard from its hash and sector-copy loops.
+      WATCHDOG=1
+    endif
+    ifeq ($(RP2040_BOOT_LOCK),1)
+      CFLAGS+=-DRP2040_BOOT_LOCK
+    endif
+  endif
+
   ifeq ($(TARGET),rp2350)
     CORTEX_M33=1
     CFLAGS+=-Ihal

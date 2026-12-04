@@ -693,6 +693,7 @@ tools/unit-tests/unit-pci-4gib
 tools/unit-tests/unit-pkcs11-pin-zeroize
 tools/unit-tests/unit-pkcs11_store-stalecache
 tools/unit-tests/unit-rp2350-flash-write
+tools/unit-tests/unit-rp2040-flash-write
 tools/unit-tests/unit-samr21-erase-advance
 tools/unit-tests/unit-samr21-flash-protect
 tools/unit-tests/unit-sdhci-acmd41-timeout
@@ -739,6 +740,7 @@ tools/unit-tests/p1021_erase_fn_extract.h
 tools/unit-tests/p1021_read_extract.h
 tools/unit-tests/p1021_read_fn_extract.h
 tools/unit-tests/rp2350_flash_write_extract.h
+tools/unit-tests/rp2040_flash_write_extract.h
 tools/unit-tests/stm32c0_write_extract.h
 tools/unit-tests/stm32g4_write_extract.h
 tools/unit-tests/stm32h7_flash_write_extract.h

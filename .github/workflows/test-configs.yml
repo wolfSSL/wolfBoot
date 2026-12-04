@@ -1967,6 +1967,19 @@ jobs:
       config-file: ./config/examples/sim.config
       make-args: WOLFTPM=1 SIM_TPM=1
 
+  rp2040_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/rp2040.config
+
+  rp2040_dev_aids_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/rp2040.config
+      make-args: RP2040_RAM_LOG=1 RP2040_BOOT_GUARD=1 RP2040_XIP_QUAD=2 RP2040_BOOT_LOCK=1 BOOT_BENCHMARK=1
+
   rp2350_test:
     uses: ./.github/workflows/test-build-pico-sdk.yml
     with:
