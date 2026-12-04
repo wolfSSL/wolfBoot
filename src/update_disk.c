@@ -282,10 +282,11 @@ static uint32_t get_decrypted_blob_version(uint8_t *hdr)
  *
  * @param block_offset Block offset for IV counter (0 = start of image).
  */
-static void disk_crypto_set_iv(uint32_t block_offset)
+static int disk_crypto_set_iv(uint32_t block_offset)
 {
+    int ret = 0;
 #if defined(ENCRYPT_WITH_CHACHA)
-    wc_Chacha_SetIV(&chacha, disk_encrypt_nonce, block_offset);
+    ret = wc_Chacha_SetIV(&chacha, disk_encrypt_nonce, block_offset);
 #elif defined(ENCRYPT_WITH_AES128) || defined(ENCRYPT_WITH_AES256)
     /* For AES CTR, we need to construct the IV with the counter.
      * The sign tool uses the IV directly without byte-reversal,
@@ -307,11 +308,12 @@ static void disk_crypto_set_iv(uint32_t block_offset)
     iv[14] = (uint8_t)(ctr >> 8);
     iv[15] = (uint8_t)(ctr);
 
-    wc_AesSetIV(&aes_dec, iv);
+    ret = wc_AesSetIV(&aes_dec, iv);
     /* Scrub the stack copy: the counter bytes are derived from the
      * secret disk-encryption nonce (matches aes_set_iv in libwolfboot.c). */
     wc_ForceZero(iv, sizeof(iv));
 #endif
+    return ret;
 }
 
 /**
@@ -330,10 +332,12 @@ static int decrypt_header(const uint8_t *src, uint8_t *dst)
     uint32_t magic;
 
     /* Reset IV to start of image (block 0) */
-    disk_crypto_set_iv(0);
+    if (disk_crypto_set_iv(0) != 0)
+        return -1;
 
     /* Decrypt header - CTR mode handles counter increment internally */
-    crypto_decrypt(dst, src, IMAGE_HEADER_SIZE);
+    if (crypto_decrypt(dst, src, IMAGE_HEADER_SIZE) != 0)
+        return -1;
 
     magic = *((uint32_t*)dst);
     if (magic != WOLFBOOT_MAGIC)
@@ -345,6 +349,19 @@ static void disk_crypto_clear(void)
 {
     wc_ForceZero(disk_encrypt_key, sizeof(disk_encrypt_key));
     wc_ForceZero(disk_encrypt_nonce, sizeof(disk_encrypt_nonce));
+}
+
+/* The cipher context holds the expanded key; wipe it before the handoff. */
+static void disk_crypto_clear_ctx(void)
+{
+#if defined(ENCRYPT_WITH_CHACHA)
+    wc_ForceZero(&chacha, sizeof(chacha));
+#elif defined(ENCRYPT_WITH_AES128) || defined(ENCRYPT_WITH_AES256)
+    wc_AesFree(&aes_dec);
+    wc_AesFree(&aes_enc);
+    wc_ForceZero(&aes_dec, sizeof(aes_dec));
+    wc_ForceZero(&aes_enc, sizeof(aes_enc));
+#endif
 }
 
 #ifdef DISK_GOLDEN_ENCRYPT_KEY
@@ -1339,9 +1356,15 @@ void RAMFUNCTION wolfBoot_start(void)
                 wolfBoot_printf("Encrypted disk images require aligned header size\r\n");
                 wolfBoot_panic();
             }
-            disk_crypto_set_iv(IMAGE_HEADER_SIZE / ENCRYPT_BLOCK_SIZE);
-            crypto_decrypt((uint8_t*)load_address, (uint8_t*)load_address,
-                os_image.fw_size);
+            if ((disk_crypto_set_iv(IMAGE_HEADER_SIZE / ENCRYPT_BLOCK_SIZE)
+                    != 0) ||
+                    (crypto_decrypt((uint8_t*)load_address,
+                        (uint8_t*)load_address, os_image.fw_size) != 0)) {
+                wolfBoot_printf("Error decrypting %s\r\n", part_name);
+                SET_FAILOVER(DISK_FAILOVER_VERIFY);
+                selected ^= 1;
+                continue;
+            }
             BENCHMARK_END("done");
         }
 #endif
@@ -1681,6 +1704,10 @@ void RAMFUNCTION wolfBoot_start(void)
     /* Before hal_prepare_boot(), so a hook still has the MMU and caches as
      * wolfBoot set them up. */
     wolfBoot_hook_preboot(&os_image);
+#endif
+#ifdef DISK_ENCRYPT
+    disk_crypto_clear();
+    disk_crypto_clear_ctx();
 #endif
     hal_prepare_boot();
 
