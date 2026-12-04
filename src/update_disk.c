@@ -419,6 +419,111 @@ struct boot_slot {
  * WOLFBOOT_SMALL_STACK=1. */
 static struct boot_slot boot_slots[DISK_SLOTS];
 
+#ifdef BOOT_BENCHMARK
+/* Stage stamps in microseconds of hal_get_timer_us(), passed to the OS */
+#define BOOT_TIME_ENTRY    0
+#define BOOT_TIME_LOAD     1
+#define BOOT_TIME_DECRYPT  2
+#define BOOT_TIME_HASH     3
+#define BOOT_TIME_VERIFY   4
+#define BOOT_TIME_HANDOFF  5
+#define BOOT_TIME_STAGES   6
+static uint32_t wolfBoot_boot_times[BOOT_TIME_STAGES];
+#define BOOT_TIME_MARK(stage) \
+    (wolfBoot_boot_times[(stage)] = (uint32_t)hal_get_timer_us())
+/* A new load attempt replaces whatever an earlier slot recorded */
+#define BOOT_TIME_RESTART() \
+    XMEMSET(&wolfBoot_boot_times[BOOT_TIME_LOAD], 0, \
+        (BOOT_TIME_STAGES - BOOT_TIME_LOAD) * sizeof(uint32_t))
+#else
+#define BOOT_TIME_MARK(stage) do {} while (0)
+#define BOOT_TIME_RESTART() do {} while (0)
+#endif
+
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+/* Cause and slot of the last refusal, reported again if no slot boots */
+static uint8_t disk_last_cause = 0;
+static int disk_last_slot = 0;
+/* Why the first header read of slot A or B failed, 0 if it did not */
+static uint8_t disk_probe_cause[2];
+/* Set when the first read of A, B or golden found an empty slot, which is
+ * never recorded */
+static uint8_t disk_probe_blank[3];
+/* Set once those are recorded: a retry of the same slot is not recorded */
+static int disk_probe_recorded = 0;
+
+/* Persist why a slot was refused. The partition field holds the slot (0 A,
+ * 1 B, 2 golden), the version the one its header declared. */
+static void disk_record_failure(uint8_t phase, uint8_t cause, int sel,
+    uint32_t ver)
+{
+    if ((phase != WOLFBOOT_FAILURE_PHASE_RECOVERY) && (sel >= 0) &&
+            (sel < 3) && disk_probe_blank[sel]) {
+        return;
+    }
+    disk_last_cause = cause;
+    disk_last_slot = sel;
+    if (disk_probe_recorded && (phase == WOLFBOOT_FAILURE_PHASE_BOOT) &&
+            (sel < 2) && (disk_probe_cause[sel] != 0)) {
+        return;
+    }
+    if (wolfBoot_record_failure(phase, cause, (uint8_t)sel, ver) != 0) {
+        wolfBoot_printf("Could not record the failure reason\r\n");
+    }
+}
+/* An all-0x00 or all-0xFF header is an empty slot, not a failure */
+static int disk_hdr_blank(const uint8_t *hdr)
+{
+    int i;
+
+    if ((hdr[0] != 0x00U) && (hdr[0] != 0xFFU)) {
+        return 0;
+    }
+    for (i = 1; i < IMAGE_HEADER_SIZE; i++) {
+        if (hdr[i] != hdr[0]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Note why the first read of a slot's header gave no version */
+static void disk_probe_note(int sel, uint8_t cause, uint32_t ver,
+    const uint8_t *hdr)
+{
+    if ((disk_probe_cause[sel] != 0U) || disk_probe_blank[sel]) {
+        return;
+    }
+    if (cause == WOLFBOOT_FAILURE_CAUSE_READ) {
+        disk_probe_cause[sel] = cause;
+    }
+    else if ((ver == 0U) && disk_hdr_blank(hdr)) {
+        disk_probe_blank[sel] = 1;
+    }
+    else if (ver == 0U) {
+        disk_probe_cause[sel] = (cause != 0U) ? cause :
+            WOLFBOOT_FAILURE_CAUSE_HEADER;
+    }
+}
+
+static void disk_record_probes(void)
+{
+    int i;
+
+    for (i = 0; i < 2; i++) {
+        if (disk_probe_cause[i] != 0U) {
+            disk_record_failure(WOLFBOOT_FAILURE_PHASE_BOOT,
+                disk_probe_cause[i], i, 0U);
+        }
+    }
+    disk_probe_recorded = 1;
+}
+#define DISK_PROBE_NOTE(sel, cause, ver, hdr) \
+    disk_probe_note((sel), (cause), (ver), (hdr))
+#else
+#define DISK_PROBE_NOTE(sel, cause, ver, hdr) do {} while (0)
+#endif
+
 #ifdef DISK_BOOT_CONFIRM
 /* Boot confirmation for the disk path. include/disk_trailer.h owns the
  * format: the offset, the magic and the four state values are defined there
@@ -566,6 +671,11 @@ static void disk_boot_state_reap(uint32_t *pA_ver, uint32_t *pB_ver)
         }
         wolfBoot_printf("Slot %c was not confirmed; skipping it\r\n",
             'A' + i);
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+        disk_record_failure(WOLFBOOT_FAILURE_PHASE_ROLLBACK,
+            WOLFBOOT_FAILURE_CAUSE_NOT_CONFIRMED, i,
+            (i == 0) ? *pA_ver : *pB_ver);
+#endif
         slot_reaped[i] = 1;
         SET_FAILOVER(DISK_FAILOVER_UNCONFIRMED);
         if (i == 0) {
@@ -797,6 +907,28 @@ static const char *disk_boot_file = NULL;
  * writing the staged DTB here: a HAL may edit a copy of it, and may replace
  * bootargs wholesale, so a /chosen property set in that pass is what
  * survives. Nothing is written before a slot has been verified. */
+#ifdef BOOT_BENCHMARK
+/* /chosen/wolfboot,boot-times: the BOOT_TIME_* stamps in stage order, in
+ * microseconds, so the OS can report what the boot chain cost. */
+static int disk_dts_boot_times(fdt_ctx* ctx)
+{
+    uint32_t be[BOOT_TIME_STAGES];
+    int i, off;
+
+    off = fdt_subnode_offset(ctx, 0, "chosen");
+    if (off == -FDT_ERR_NOTFOUND) {
+        off = fdt_add_subnode(ctx, 0, "chosen");
+    }
+    if (off < 0) {
+        return off;
+    }
+    for (i = 0; i < BOOT_TIME_STAGES; i++) {
+        be[i] = cpu_to_fdt32(wolfBoot_boot_times[i]);
+    }
+    return fdt_setprop(ctx, off, "wolfboot,boot-times", be, (int)sizeof(be));
+}
+#endif
+
 int wolfBoot_disk_dts_fixup(fdt_ctx* ctx)
 {
     int ret;
@@ -807,6 +939,13 @@ int wolfBoot_disk_dts_fixup(fdt_ctx* ctx)
     if (disk_boot_part < 0) {
         return 0;
     }
+#ifdef BOOT_BENCHMARK
+    ret = disk_dts_boot_times(ctx);
+    if (ret != 0) {
+        wolfBoot_printf("FDT: Failed to set wolfboot,boot-times (%d)\r\n",
+            ret);
+    }
+#endif
     ret = fdt_fixup_chosen_val(ctx, "wolfboot,boot-part",
         (uint32_t)disk_boot_part);
     if (ret != 0) {
@@ -876,6 +1015,37 @@ static const char *disk_signed_cmdline(const uint8_t *hdr)
 }
 #endif
 
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+static void disk_report_last_failure(void)
+{
+    struct wolfBoot_failure_record rec;
+
+    if (wolfBoot_get_failure(0, &rec) == 0) {
+        wolfBoot_printf("Last recorded failure: #%u phase %u cause %u "
+            "slot %u version %u\r\n", (unsigned int)rec.seq,
+            (unsigned int)rec.phase, (unsigned int)rec.cause,
+            (unsigned int)rec.partition, (unsigned int)rec.fw_version);
+    }
+}
+/* Neither A nor B has a usable header. Without a golden slot nothing can
+ * boot. */
+static void disk_record_no_image(void)
+{
+#ifndef DISK_GOLDEN_SLOT
+    disk_record_failure(WOLFBOOT_FAILURE_PHASE_RECOVERY,
+        (disk_last_cause != 0) ? disk_last_cause :
+            WOLFBOOT_FAILURE_CAUSE_HEADER,
+        disk_last_slot, 0U);
+#endif
+}
+
+#define DISK_RECORD_FAILURE(phase, cause) \
+    disk_record_failure((phase), (cause), selected, \
+        (selected == 0) ? pA_ver_u : ((selected == 1) ? pB_ver_u : 0U))
+#else
+#define DISK_RECORD_FAILURE(phase, cause) do {} while (0)
+#endif
+
 void RAMFUNCTION wolfBoot_start(void)
 {
     uint8_t p_hdr[IMAGE_HEADER_SIZE] XALIGNED_STACK(16);
@@ -935,6 +1105,7 @@ void RAMFUNCTION wolfBoot_start(void)
 #endif
     BENCHMARK_DECLARE();
 
+    BOOT_TIME_MARK(BOOT_TIME_ENTRY);
 #ifdef DISK_ENCRYPT
     /* Initialize encryption - this sets up the cipher with key from storage */
     if (wolfBoot_initialize_encryption() != 0) {
@@ -990,7 +1161,6 @@ void RAMFUNCTION wolfBoot_start(void)
         wolfBoot_printf("Error opening disk %d\r\n", BOOT_DISK);
         wolfBoot_panic();
     }
-
 #ifdef WOLFBOOT_FSP
     stage2_params = stage2_get_parameters();
 #endif
@@ -1032,6 +1202,9 @@ void RAMFUNCTION wolfBoot_start(void)
         BOOT_FILE_A, slot_max);
     (void)slot_prepare(&boot_slots[1], BOOT_PART_B, BOOT_LABEL_B,
         BOOT_FILE_B, slot_max);
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+    disk_report_last_failure();
+#endif
 
     wolfBoot_printf("Checking primary OS image in %d,%d...\r\n", BOOT_DISK,
             boot_slots[0].part);
@@ -1044,10 +1217,17 @@ void RAMFUNCTION wolfBoot_start(void)
             pA_ver = get_decrypted_blob_version(dec_hdr);
             slot_note_image(&boot_slots[0], dec_hdr);
         }
+        else {
+            DISK_PROBE_NOTE(0, WOLFBOOT_FAILURE_CAUSE_DECRYPT, 0U, p_hdr);
+        }
 #else
         pA_ver = wolfBoot_get_blob_version((uint8_t*)p_hdr);
         slot_note_image(&boot_slots[0], p_hdr);
 #endif
+        DISK_PROBE_NOTE(0, 0U, pA_ver, p_hdr);
+    }
+    else {
+        DISK_PROBE_NOTE(0, WOLFBOOT_FAILURE_CAUSE_READ, 0U, p_hdr);
     }
 
     wolfBoot_printf("Checking secondary OS image in %d,%d...\r\n", BOOT_DISK,
@@ -1061,12 +1241,22 @@ void RAMFUNCTION wolfBoot_start(void)
             pB_ver = get_decrypted_blob_version(dec_hdr);
             slot_note_image(&boot_slots[1], dec_hdr);
         }
+        else {
+            DISK_PROBE_NOTE(1, WOLFBOOT_FAILURE_CAUSE_DECRYPT, 0U, p_hdr);
+        }
 #else
         pB_ver = wolfBoot_get_blob_version((uint8_t*)p_hdr);
         slot_note_image(&boot_slots[1], p_hdr);
 #endif
+        DISK_PROBE_NOTE(1, 0U, pB_ver, p_hdr);
+    }
+    else {
+        DISK_PROBE_NOTE(1, WOLFBOOT_FAILURE_CAUSE_READ, 0U, p_hdr);
     }
 
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+    disk_record_probes();
+#endif
 #ifdef DISK_BOOT_CONFIRM
     disk_boot_state_reap(&pA_ver, &pB_ver);
 #endif
@@ -1074,6 +1264,9 @@ void RAMFUNCTION wolfBoot_start(void)
     if ((pB_ver == 0) && (pA_ver == 0)) {
         wolfBoot_printf("No valid OS image found in either partition %d or %d\r\n",
             boot_slots[0].part, boot_slots[1].part);
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+        disk_record_no_image();
+#endif
 #ifdef DISK_GOLDEN_SLOT
         /* Straight to the golden slot. A version-0 header is not a bootable
          * A/B image here any more than it was before this option existed. */
@@ -1154,6 +1347,8 @@ void RAMFUNCTION wolfBoot_start(void)
         if (!SLOT_IS_GOLDEN(selected) && slot_reaped[selected]) {
             wolfBoot_printf("Slot %c was not confirmed; not booting it\r\n",
                 'A' + selected);
+            DISK_RECORD_FAILURE(WOLFBOOT_FAILURE_PHASE_ROLLBACK,
+                WOLFBOOT_FAILURE_CAUSE_NOT_CONFIRMED);
             SET_FAILOVER(DISK_FAILOVER_UNCONFIRMED);
             selected ^= 1;
             continue;
@@ -1165,6 +1360,8 @@ void RAMFUNCTION wolfBoot_start(void)
             if (!SLOT_IS_GOLDEN(selected) && (max_ver > 0U) &&
                     (cur_ver < max_ver)) {
                 wolfBoot_printf("Rollback to lower version not allowed\r\n");
+                DISK_RECORD_FAILURE(WOLFBOOT_FAILURE_PHASE_BOOT,
+                    WOLFBOOT_FAILURE_CAUSE_VERSION);
 #ifdef DISK_GOLDEN_SLOT
                 /* Nothing newer can boot: only the golden slot is left. */
                 SET_FAILOVER(DISK_FAILOVER_ROLLBACK);
@@ -1174,6 +1371,10 @@ void RAMFUNCTION wolfBoot_start(void)
 #ifdef DISK_ENCRYPT
                 disk_decrypted_header_clear(dec_hdr);
                 disk_crypto_clear();
+#endif
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+                disk_record_failure(WOLFBOOT_FAILURE_PHASE_RECOVERY,
+                    disk_last_cause, disk_last_slot, 0U);
 #endif
 #if defined(WOLFBOOT_ANTI_ROLLBACK) && defined(WOLFBOOT_FSP)
                 boot_state_on_failure(BOOT_FAIL_ROLLBACK);
@@ -1197,10 +1398,17 @@ void RAMFUNCTION wolfBoot_start(void)
             != IMAGE_HEADER_SIZE) {
             wolfBoot_printf("Error reading image header from disk: p%d\r\n",
                     cur_part);
+            DISK_RECORD_FAILURE(WOLFBOOT_FAILURE_PHASE_BOOT,
+                WOLFBOOT_FAILURE_CAUSE_READ);
             SET_FAILOVER(DISK_FAILOVER_NO_IMAGE);
             selected ^= 1;
             continue;
         }
+#if defined(WOLFBOOT_PERSIST_FAILURE_STATUS) && defined(DISK_GOLDEN_SLOT)
+        if (SLOT_IS_GOLDEN(selected) && disk_hdr_blank(p_hdr)) {
+            disk_probe_blank[SLOT_GOLDEN] = 1;
+        }
+#endif
 
         hdr_ptr = p_hdr;
 #ifdef DISK_ENCRYPT
@@ -1208,6 +1416,8 @@ void RAMFUNCTION wolfBoot_start(void)
         /* Each slot carries its own key, so re-key before reading one. */
         if (disk_crypto_rekey(selected) != 0) {
             wolfBoot_printf("Error selecting the key for %s\r\n", part_name);
+            DISK_RECORD_FAILURE(WOLFBOOT_FAILURE_PHASE_BOOT,
+                WOLFBOOT_FAILURE_CAUSE_DECRYPT);
             SET_FAILOVER_IF_UNSET(DISK_FAILOVER_NO_KEY);
             selected ^= 1;
             continue;
@@ -1221,6 +1431,8 @@ void RAMFUNCTION wolfBoot_start(void)
         }
         else if (decrypt_header(p_hdr, dec_hdr) != 0) {
             wolfBoot_printf("Error decrypting header for %s\r\n", part_name);
+            DISK_RECORD_FAILURE(WOLFBOOT_FAILURE_PHASE_BOOT,
+                WOLFBOOT_FAILURE_CAUSE_DECRYPT);
             SET_FAILOVER(DISK_FAILOVER_NO_IMAGE);
             selected ^= 1;
             continue;
@@ -1233,6 +1445,8 @@ void RAMFUNCTION wolfBoot_start(void)
         ret = wolfBoot_open_image_address(&os_image, (void*)hdr_ptr);
         if (ret < 0) {
             wolfBoot_printf("Error parsing loaded image\r\n");
+            DISK_RECORD_FAILURE(WOLFBOOT_FAILURE_PHASE_BOOT,
+                WOLFBOOT_FAILURE_CAUSE_HEADER);
             SET_FAILOVER(DISK_FAILOVER_NO_IMAGE);
             selected ^= 1;
             continue;
@@ -1246,6 +1460,8 @@ void RAMFUNCTION wolfBoot_start(void)
         if (wolfBoot_image_part_matches(&os_image) < 0) {
             wolfBoot_printf("Image partition mismatch for %s\r\n",
                     part_name);
+            DISK_RECORD_FAILURE(WOLFBOOT_FAILURE_PHASE_BOOT,
+                WOLFBOOT_FAILURE_CAUSE_HEADER);
             selected ^= 1;
             continue;
         }
@@ -1264,6 +1480,8 @@ void RAMFUNCTION wolfBoot_start(void)
                 (((uint64_t)os_image.fw_size + (uint64_t)IMAGE_HEADER_SIZE) >
                     fs_size(&slot->f))) {
             wolfBoot_printf("Image larger than file for %s\r\n", part_name);
+            DISK_RECORD_FAILURE(WOLFBOOT_FAILURE_PHASE_BOOT,
+                WOLFBOOT_FAILURE_CAUSE_HEADER);
             SET_FAILOVER(DISK_FAILOVER_NO_IMAGE);
             selected ^= 1;
             continue;
@@ -1274,6 +1492,8 @@ void RAMFUNCTION wolfBoot_start(void)
         if (os_image.fw_size > WOLFBOOT_RAMBOOT_MAX_SIZE) {
             wolfBoot_printf("Image size %u exceeds max RAM load size\r\n",
                 os_image.fw_size);
+            DISK_RECORD_FAILURE(WOLFBOOT_FAILURE_PHASE_BOOT,
+                WOLFBOOT_FAILURE_CAUSE_HEADER);
             SET_FAILOVER(DISK_FAILOVER_NO_IMAGE);
             selected ^= 1;
             continue;
@@ -1287,6 +1507,8 @@ void RAMFUNCTION wolfBoot_start(void)
         if (os_image.fw_size > slot_max) {
             wolfBoot_printf("Image size %u doesn't fit in low memory\r\n",
                 os_image.fw_size);
+            DISK_RECORD_FAILURE(WOLFBOOT_FAILURE_PHASE_BOOT,
+                WOLFBOOT_FAILURE_CAUSE_HEADER);
             SET_FAILOVER(DISK_FAILOVER_NO_IMAGE);
             selected ^= 1;
             continue;
@@ -1299,6 +1521,7 @@ void RAMFUNCTION wolfBoot_start(void)
 
         /* Read the payload into RAM (skip header) */
         wolfBoot_printf("Loading image from disk...");
+        BOOT_TIME_RESTART();
         BENCHMARK_START();
         load_off = 0;
         do {
@@ -1322,11 +1545,14 @@ void RAMFUNCTION wolfBoot_start(void)
             wolfBoot_printf("Error reading image from disk: p%d "
                     "(%u of %u bytes)\r\n", cur_part,
                     (unsigned int)load_off, (unsigned int)os_image.fw_size);
+            DISK_RECORD_FAILURE(WOLFBOOT_FAILURE_PHASE_BOOT,
+                WOLFBOOT_FAILURE_CAUSE_READ);
             SET_FAILOVER(DISK_FAILOVER_NO_IMAGE);
             selected ^= 1;
             continue;
         }
         BENCHMARK_END("done");
+        BOOT_TIME_MARK(BOOT_TIME_LOAD);
 
 #ifdef DISK_ENCRYPT
         /* Decrypt the payload in RAM */
@@ -1343,6 +1569,7 @@ void RAMFUNCTION wolfBoot_start(void)
             crypto_decrypt((uint8_t*)load_address, (uint8_t*)load_address,
                 os_image.fw_size);
             BENCHMARK_END("done");
+            BOOT_TIME_MARK(BOOT_TIME_DECRYPT);
         }
 #endif
 
@@ -1350,6 +1577,8 @@ void RAMFUNCTION wolfBoot_start(void)
         ret = wolfBoot_open_image_address(&os_image, (void*)hdr_ptr);
         if (ret < 0) {
             wolfBoot_printf("Error parsing loaded image\r\n");
+            DISK_RECORD_FAILURE(WOLFBOOT_FAILURE_PHASE_BOOT,
+                WOLFBOOT_FAILURE_CAUSE_HEADER);
             SET_FAILOVER(DISK_FAILOVER_NO_IMAGE);
             selected ^= 1;
             continue;
@@ -1364,22 +1593,28 @@ void RAMFUNCTION wolfBoot_start(void)
         BENCHMARK_START();
         if (wolfBoot_verify_integrity(&os_image) != 0) {
             wolfBoot_printf("Error validating integrity for %s\r\n", part_name);
+            DISK_RECORD_FAILURE(WOLFBOOT_FAILURE_PHASE_BOOT,
+                WOLFBOOT_FAILURE_CAUSE_HASH);
             SET_FAILOVER(DISK_FAILOVER_VERIFY);
             selected ^= 1;
             continue;
         }
         BENCHMARK_END("done");
+        BOOT_TIME_MARK(BOOT_TIME_HASH);
 
         wolfBoot_printf("Verifying image signature...");
         BENCHMARK_START();
         if (wolfBoot_verify_authenticity(&os_image) != 0) {
             wolfBoot_printf("Error validating authenticity for %s\r\n",
                 part_name);
+            DISK_RECORD_FAILURE(WOLFBOOT_FAILURE_PHASE_BOOT,
+                WOLFBOOT_FAILURE_CAUSE_SIGNATURE);
             SET_FAILOVER(DISK_FAILOVER_VERIFY);
             selected ^= 1;
             continue;
         } else {
             BENCHMARK_END("done");
+            BOOT_TIME_MARK(BOOT_TIME_VERIFY);
             failures = 0;
             break; /* Success case */
         }
@@ -1395,6 +1630,10 @@ void RAMFUNCTION wolfBoot_start(void)
         disk_crypto_clear();
 #endif
         wolfBoot_printf("Unable to find a valid partition!\r\n");
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+        disk_record_failure(WOLFBOOT_FAILURE_PHASE_RECOVERY, disk_last_cause,
+            disk_last_slot, 0U);
+#endif
 #if defined(WOLFBOOT_ANTI_ROLLBACK) && defined(WOLFBOOT_FSP)
         boot_state_on_failure(BOOT_FAIL_VERIFY_BOTH);
 #endif
@@ -1682,6 +1921,7 @@ void RAMFUNCTION wolfBoot_start(void)
      * wolfBoot set them up. */
     wolfBoot_hook_preboot(&os_image);
 #endif
+    BOOT_TIME_MARK(BOOT_TIME_HANDOFF);
     hal_prepare_boot();
 
 #ifdef WOLFBOOT_HOOK_BOOT

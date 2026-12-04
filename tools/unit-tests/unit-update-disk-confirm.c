@@ -288,6 +288,28 @@ int hal_flash_protect(haladdr_t address, int len)
     return 0;
 }
 
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+static int mock_records;
+
+int wolfBoot_record_failure(uint8_t phase, uint8_t cause, uint8_t partition,
+    uint32_t fw_version)
+{
+    (void)phase;
+    (void)cause;
+    (void)partition;
+    (void)fw_version;
+    mock_records++;
+    return 0;
+}
+
+int wolfBoot_get_failure(int index, struct wolfBoot_failure_record *out)
+{
+    (void)index;
+    (void)out;
+    return -1;
+}
+#endif
+
 #include "update_disk.c"
 
 
@@ -592,6 +614,39 @@ START_TEST(test_failover_does_not_land_on_a_testing_slot)
 }
 END_TEST
 
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+START_TEST(test_diag_refused_slot_is_recorded)
+{
+    reset_mocks();
+    mock_records = 0;
+    build_image(part_a_image, 4, 0xA1);
+    build_image(part_b_image, 5, 0xB2);
+    mock_verify_authenticity_ret = -1;
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(wolfBoot_panicked, 1);
+    ck_assert_int_gt(mock_records, 0);
+}
+END_TEST
+
+START_TEST(test_diag_unconfirmed_slot_is_recorded)
+{
+    reset_mocks();
+    mock_records = 0;
+    build_image(part_a_image, 5, 0xA1);
+    build_image(part_b_image, 4, 0xB2);
+    set_state_at(part_a_image, (size_t)mock_part_size, ST_TESTING);
+    set_state_at(part_b_image, (size_t)mock_part_size, ST_SUCCESS);
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(mock_do_boot_called, 1);
+    ck_assert_int_eq(mock_records, 1);
+}
+END_TEST
+#endif
+
 Suite *wolfboot_suite(void)
 {
     Suite *s = suite_create("wolfBoot");
@@ -608,6 +663,10 @@ Suite *wolfboot_suite(void)
     tcase_add_test(tc, test_partition_too_small_for_a_trailer_still_boots);
     tcase_add_test(tc, test_two_unconfirmed_slots_boot_neither);
     tcase_add_test(tc, test_failover_does_not_land_on_a_testing_slot);
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+    tcase_add_test(tc, test_diag_refused_slot_is_recorded);
+    tcase_add_test(tc, test_diag_unconfirmed_slot_is_recorded);
+#endif
     suite_add_tcase(s, tc);
 
     return s;
