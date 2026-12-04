@@ -288,6 +288,28 @@ int hal_flash_protect(haladdr_t address, int len)
     return 0;
 }
 
+#ifdef WOLFBOOT_CONFIRMED_IMAGE_POLICY
+/* Order of confirmed-image policy calls made by wolfBoot_start() */
+#define MAX_POLICY_CALLS 4
+static int policy_calls;
+static uint32_t policy_version[MAX_POLICY_CALLS];
+static int policy_confirmed[MAX_POLICY_CALLS];
+
+int wolfBoot_apply_confirmed_image(struct wolfBoot_image *img, int confirmed)
+{
+    if (policy_calls < MAX_POLICY_CALLS) {
+        /* build_image() puts the version TLV first */
+        memcpy(&policy_version[policy_calls],
+            img->hdr + IMAGE_HEADER_OFFSET + 2 * sizeof(uint16_t),
+            sizeof(uint32_t));
+        policy_confirmed[policy_calls] = confirmed;
+    }
+    policy_calls++;
+    return 0;
+}
+#endif
+
+
 #include "update_disk.c"
 
 
@@ -592,6 +614,81 @@ START_TEST(test_failover_does_not_land_on_a_testing_slot)
 }
 END_TEST
 
+#ifdef WOLFBOOT_CONFIRMED_IMAGE_POLICY
+/* A confirmed slot's policy is applied before a fresh update in the other
+ * slot is verified, so the update is checked against it. */
+START_TEST(test_confirmed_policy_before_trial)
+{
+    reset_mocks();
+    policy_calls = 0;
+    build_image(part_a_image, 4, 0xA1);
+    build_image(part_b_image, 5, 0xB2);
+    set_state(part_a_image, ST_SUCCESS);
+    set_state(part_b_image, ST_UPDATING);
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(wolfBoot_panicked, 0);
+    ck_assert_int_eq(mock_do_boot_called, 1);
+    ck_assert_int_eq(memcmp(load_buffer, part_b_image + IMAGE_HEADER_SIZE,
+        TEST_PAYLOAD_SIZE), 0);
+    ck_assert_int_eq(policy_calls, 2);
+    ck_assert_uint_eq(policy_version[0], 4U);
+    ck_assert_int_eq(policy_confirmed[0], 1);
+    ck_assert_uint_eq(policy_version[1], 5U);
+    ck_assert_int_eq(policy_confirmed[1], 0);
+}
+END_TEST
+
+/* A newer slot written without staging (NEW trailer) gets the same pass */
+START_TEST(test_confirmed_policy_before_unstaged_slot)
+{
+    reset_mocks();
+    policy_calls = 0;
+    build_image(part_a_image, 4, 0xA1);
+    build_image(part_b_image, 5, 0xB2);
+    set_state(part_a_image, ST_SUCCESS);
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(wolfBoot_panicked, 0);
+    ck_assert_int_eq(mock_do_boot_called, 1);
+    ck_assert_int_eq(memcmp(load_buffer, part_b_image + IMAGE_HEADER_SIZE,
+        TEST_PAYLOAD_SIZE), 0);
+    ck_assert_int_eq(policy_calls, 2);
+    ck_assert_uint_eq(policy_version[0], 4U);
+    ck_assert_int_eq(policy_confirmed[0], 1);
+    ck_assert_uint_eq(policy_version[1], 5U);
+    ck_assert_int_eq(policy_confirmed[1], 0);
+}
+END_TEST
+
+/* A confirmed slot that cannot be read is skipped: the update still boots
+ * and nothing is applied from the unread slot. */
+START_TEST(test_unreadable_confirmed_slot_still_boots_trial)
+{
+    reset_mocks();
+    policy_calls = 0;
+    build_image(part_a_image, 4, 0xA1);
+    build_image(part_b_image, 5, 0xB2);
+    set_state(part_a_image, ST_SUCCESS);
+    set_state(part_b_image, ST_UPDATING);
+    mock_fail_payload_part = BOOT_PART_A;
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(wolfBoot_panicked, 0);
+    ck_assert_int_eq(mock_do_boot_called, 1);
+    ck_assert_int_eq(memcmp(load_buffer, part_b_image + IMAGE_HEADER_SIZE,
+        TEST_PAYLOAD_SIZE), 0);
+    ck_assert_int_eq(policy_calls, 1);
+    ck_assert_uint_eq(policy_version[0], 5U);
+    ck_assert_int_eq(policy_confirmed[0], 0);
+}
+END_TEST
+#endif
+
+
 Suite *wolfboot_suite(void)
 {
     Suite *s = suite_create("wolfBoot");
@@ -608,6 +705,11 @@ Suite *wolfboot_suite(void)
     tcase_add_test(tc, test_partition_too_small_for_a_trailer_still_boots);
     tcase_add_test(tc, test_two_unconfirmed_slots_boot_neither);
     tcase_add_test(tc, test_failover_does_not_land_on_a_testing_slot);
+#ifdef WOLFBOOT_CONFIRMED_IMAGE_POLICY
+    tcase_add_test(tc, test_confirmed_policy_before_trial);
+    tcase_add_test(tc, test_confirmed_policy_before_unstaged_slot);
+    tcase_add_test(tc, test_unreadable_confirmed_slot_still_boots_trial);
+#endif
     suite_add_tcase(s, tc);
 
     return s;

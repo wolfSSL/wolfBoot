@@ -330,6 +330,12 @@ extern "C" {
 /* Signature-covered digest of a raw (non-FIT) device tree, binding it to this
  * image. Length = image hash size (WOLFBOOT_SHA_DIGEST_SIZE). */
 #define HDR_DEVICE_TREE_DIGEST      0x35
+/* Signature-covered 32-bit mask of keystore slots to revoke on this device
+ * (bit n = slot n), applied once the carrying image is confirmed. */
+#define HDR_KEY_REVOKE              0x36
+/* Signature-covered 32-bit security version, checked against a monotonic
+ * device floor that is raised once the carrying image is confirmed. */
+#define HDR_SECURITY_VERSION        0x37
 #define HDR_PADDING                 0xFF
 
 /* HDR_IMG_COMPRESSION algorithm ids */
@@ -847,6 +853,8 @@ int wolfBoot_get_partition_state(uint8_t part, uint8_t *st);
 #define WOLFBOOT_FAILURE_CAUSE_SIGNATURE     3 /* signature/auth check failed */
 #define WOLFBOOT_FAILURE_CAUSE_NOT_CONFIRMED 4 /* image never confirmed via
                                                 * wolfBoot_success() */
+#define WOLFBOOT_FAILURE_CAUSE_POLICY        7 /* device security state does
+                                                * not meet the build policy */
 
 /* Persisted failure record. */
 struct wolfBoot_failure_record {

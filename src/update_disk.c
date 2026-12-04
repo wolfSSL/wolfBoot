@@ -51,6 +51,16 @@
 #ifdef DISK_BOOT_CONFIRM
 #include "disk_trailer.h"
 #endif
+#if defined(WOLFBOOT_CONFIRMED_IMAGE_POLICY) && \
+    !defined(WOLFBOOT_SKIP_BOOT_VERIFY) && defined(DISK_BOOT_CONFIRM)
+    #define DISK_COMMIT_CONFIRMED
+#endif
+/* Without it no disk image is ever confirmed, so the floor and the mask
+ * would be checked but never written */
+#if defined(WOLFBOOT_CONFIRMED_IMAGE_POLICY) && \
+    !defined(WOLFBOOT_SKIP_BOOT_VERIFY) && !defined(DISK_BOOT_CONFIRM)
+#error "KEY_REVOCATION and SECURITY_VERSION on disk boot need DISK_BOOT_CONFIRM=1"
+#endif
 #ifdef WOLFBOOT_DISK_FS
 #include "disk_fs.h"
 #endif
@@ -895,6 +905,11 @@ void RAMFUNCTION wolfBoot_start(void)
     int selected;
     uint32_t *load_address;
     int failures = 0;
+#ifdef DISK_COMMIT_CONFIRMED
+    /* Confirmed slot whose policy is applied before a fresh update in the
+     * other slot is verified, and that update slot. */
+    int commit_slot = -1, trial_slot = -1;
+#endif
 #ifdef DISK_FAILOVER_ZEROIZE
     int failover_done = 0;
 #endif
@@ -1109,9 +1124,26 @@ void RAMFUNCTION wolfBoot_start(void)
 
     /* Choose partition with higher version */
     selected = (pB_ver_u > pA_ver_u) ? 1 : 0;
+#ifdef DISK_COMMIT_CONFIRMED
+    /* Any candidate not yet booted, staged or not */
+    if ((slot_state[selected] != DISK_STATE_SUCCESS) &&
+            (slot_state[selected] != DISK_STATE_TESTING) &&
+            (slot_state[selected ^ 1] == DISK_STATE_SUCCESS)) {
+        trial_slot = selected;
+        commit_slot = selected ^ 1;
+        selected = commit_slot;
+    }
+#endif
 
     do {
         failures++;
+#ifdef DISK_COMMIT_CONFIRMED
+        if ((commit_slot >= 0) && (selected != commit_slot)) {
+            /* The confirmed slot failed: boot as if it had not been tried */
+            commit_slot = -1;
+            failures = 1;
+        }
+#endif
 #ifdef DISK_GOLDEN_SLOT
         if (failures > MAX_FAILURES) {
             selected = SLOT_GOLDEN;
@@ -1163,7 +1195,11 @@ void RAMFUNCTION wolfBoot_start(void)
         {
             uint32_t cur_ver = selected ? pB_ver_u : pA_ver_u;
             if (!SLOT_IS_GOLDEN(selected) && (max_ver > 0U) &&
-                    (cur_ver < max_ver)) {
+                    (cur_ver < max_ver)
+#ifdef DISK_COMMIT_CONFIRMED
+                    && (selected != commit_slot)
+#endif
+                    ) {
                 wolfBoot_printf("Rollback to lower version not allowed\r\n");
 #ifdef DISK_GOLDEN_SLOT
                 /* Nothing newer can boot: only the golden slot is left. */
@@ -1237,6 +1273,8 @@ void RAMFUNCTION wolfBoot_start(void)
             selected ^= 1;
             continue;
         }
+        /* The header was read from disk into RAM, not external flash */
+        os_image.not_ext = 1;
 
         /* The image must target this core's partition: the key mask only
          * restricts which partition ids the signing key may claim, not
@@ -1380,6 +1418,22 @@ void RAMFUNCTION wolfBoot_start(void)
             continue;
         } else {
             BENCHMARK_END("done");
+#ifdef DISK_COMMIT_CONFIRMED
+            if ((commit_slot >= 0) && (selected == commit_slot)) {
+                if (wolfBoot_apply_confirmed_image(&os_image, 1) != 0) {
+#ifdef DISK_ENCRYPT
+                    disk_decrypted_header_clear(dec_hdr);
+                    disk_crypto_clear();
+#endif
+                    wolfBoot_panic();
+                    return;
+                }
+                commit_slot = -1;
+                selected = trial_slot;
+                failures = 0;
+                continue;
+            }
+#endif
             failures = 0;
             break; /* Success case */
         }
@@ -1411,6 +1465,26 @@ void RAMFUNCTION wolfBoot_start(void)
 #if defined(WOLFBOOT_DISK_FS) && defined(DISK_BOOT_CONFIRM)
     if (boot_slots[selected].vol.type != FS_TYPE_RAW) {
         disk_boot_file = boot_slots[selected].file;
+    }
+#endif
+
+#if defined(WOLFBOOT_CONFIRMED_IMAGE_POLICY) && \
+    !defined(WOLFBOOT_SKIP_BOOT_VERIFY)
+    {
+        int confirmed = 0;
+    #ifdef DISK_BOOT_CONFIRM
+        /* The golden slot is a recovery image and never changes policy. */
+        confirmed = (selected < 2) &&
+            (slot_state[selected] == DISK_STATE_SUCCESS);
+    #endif
+        if (wolfBoot_apply_confirmed_image(&os_image, confirmed) != 0) {
+#ifdef DISK_ENCRYPT
+            disk_decrypted_header_clear(dec_hdr);
+            disk_crypto_clear();
+#endif
+            wolfBoot_panic();
+            return;
+        }
     }
 #endif
 
