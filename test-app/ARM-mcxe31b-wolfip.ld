@@ -40,8 +40,12 @@ SECTIONS
         . = ALIGN(8);
         _start_ramcode_itcm = .;
         KEEP(*string.o(.ramcode))
+        _end_ramcode_itcm_string = .;
         *string.o(.text.memset .text.memcmp)
-        *wolfip.o(.text.csum_add .text.transport_checksum)
+        _start_ramcode_itcm_csum = .;
+        *wolfip.o(.text.csum_add)
+        _end_ramcode_itcm_csum = .;
+        *wolfip.o(.text.transport_checksum)
         *wolfip.o(.text.iphdr_set_checksum .text.wolfIP_poll)
         *wolfip.o(.text.fifo_next .text.fifo_peek .text.fifo_push)
         *wolfip.o(.text.fifo_pop .text.fifo_can_push_len)
@@ -53,6 +57,13 @@ SECTIONS
         . = ALIGN(8);
         _end_ramcode_itcm = .;
     } > ITCM
+    /* Both rules can match nothing without an error: memcpy needs string.o
+     * built with RAM_CODE and __WOLFBOOT, and csum_add (static) could be
+     * inlined */
+    ASSERT(memcpy >= _start_ramcode_itcm && memcpy < _end_ramcode_itcm_string,
+        "memcpy is not in .ramcode_itcm")
+    ASSERT(_end_ramcode_itcm_csum > _start_ramcode_itcm_csum,
+        "wolfIP csum_add is not in .ramcode_itcm")
 
     .text :
     {
@@ -65,6 +76,10 @@ SECTIONS
         . = ALIGN(4);
         _end_text = .;
     } > FLASH
+    /* The vector table is used in place, and with up to 163 entries VTOR
+     * needs it 1 KB aligned: IMAGE_HEADER_SIZE=1024 (mcxe31b.config) */
+    ASSERT(_start_text % 1024 == 0,
+        "vector table not 1 KB aligned: set IMAGE_HEADER_SIZE=1024")
 
     .keystore :
     {
@@ -136,6 +151,11 @@ _end_ecc_itcm = 0x00008000;
 /* SRAM cleared at reset with APP_RAM_ECC_INIT */
 _start_ecc_ram = ORIGIN(SRAM);
 _end_ecc_ram = ORIGIN(SRAM) + LENGTH(SRAM);
+
+/* The load images after .text are placed by address, so ld does not count
+ * them against FLASH */
+ASSERT(_stored_data + SIZEOF(.data) <= ORIGIN(FLASH) + LENGTH(FLASH),
+    "the .ramcode_itcm and .data load images overflow FLASH")
 
 /* The EMAC driver's buffers must be in the DTCM */
 ASSERT(_end_bss <= ORIGIN(RAM) + LENGTH(RAM), "DTCM overflow")

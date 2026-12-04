@@ -8094,9 +8094,19 @@ board.
   1 KB into the boot partition. The application's vector table is used in
   place, and with up to 163 entries it must be 1 KB aligned: with the default
   256-byte header the core fetches the vectors of some interrupts (the EMAC,
-  IRQ 105, among them) from the wrong slots.
-- `mcxe31b.config` sets `FAST_MEMCPY`, the word-at-a-time `memcpy` and
-  `memset` of `src/string.c`, for wolfBoot and the test application.
+  IRQ 105, among them) from the wrong slots. The test application's linker
+  scripts stop the build when the vector table is not 1 KB aligned.
+  A bootloader finds the application at its own header size, so wolfBoot
+  built with one header size cannot boot an image signed with another. To
+  change the size, rebuild with the new `IMAGE_HEADER_SIZE`, program
+  `factory.bin` with `e31b_flash_factory_bin.cmm` (which also erases the
+  update partition and swap sector), and sign every update image again with
+  the new size (see [Testing an update](#nxp-mcxe31b-testing-an-update)).
+- `mcxe31b.config` sets `FAST_MEMCPY` and `FAST_MEMCPY_UNALIGNED`, the
+  word-at-a-time `memcpy` and `memset` of `src/string.c`, for wolfBoot and the
+  test application. The Cortex-M7 loads unaligned words from RAM and flash, so
+  `memcpy` copies words even when the source and destination alignments
+  differ. Without `FAST_MEMCPY_UNALIGNED` it copies those bytes one at a time.
 
 ### NXP MCXE31B: Memory Layout
 
@@ -8125,7 +8135,8 @@ programmed at `0x00400000`.
 The console is on the MCU-Link VCOM port (LPUART5, PTE14 TX, PTE3 RX, 115200
 8N1). The test application shows green on the RGB LED for version 1 and blue
 for later versions, and has the same console as the
-[S32K1xx test application](#nxp-s32k1xx-test-application).
+[S32K1xx test application](#nxp-s32k1xx-test-application), including
+`network` (see [Network test](#nxp-mcxe31b-network-test)).
 
 ### NXP MCXE31B: Configuration Options
 
@@ -8150,10 +8161,13 @@ reaches through its backdoor port, and places the wolfIP stack state, with
 9 KB TCP receive and transmit buffers per socket, the TFTP receive buffer and
 libwolfboot's 8 KB flash sector buffer (`NVM_CACHE`) in SRAM. SRAM is ECC
 protected: the reset handler clears all 320 KB of it with 64-bit stores
-(`APP_RAM_ECC_INIT`) before it is used. The hottest network code (8.7 KB:
-runs from the ITCM: the reset handler clears the ITCM and copies it there
-(`APP_RAMCODE_ITCM`). wolfIP takes at most 16 frames per `wolfIP_poll()`
-(`WOLFIP_POLL_BUDGET=16`). The driver uses 8 transmit and 4 receive
+(`APP_RAM_ECC_INIT`) before it is used. The hottest network code:
+(`memcpy`, `memset` and `memcmp`, wolfIP's checksum, poll loop, FIFO and TCP
+send path, and the driver's poll, send and interrupt handler) runs from the
+ITCM: the reset handler clears the ITCM and copies it there
+(`APP_RAMCODE_ITCM`). The linker script stops the build when `memcpy` or the
+wolfIP checksum is missing from the ITCM. wolfIP takes at most 16 frames per
+`wolfIP_poll()` (`WOLFIP_POLL_BUDGET=16`). The driver uses 8 transmit and 4 receive
 descriptors (19 KB of DTCM).
 Set `ENABLE_WOLFIP=1` in `mcxe31b.config` and check the wolfIP path:
 

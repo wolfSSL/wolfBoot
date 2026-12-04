@@ -1867,8 +1867,11 @@ ifeq ($(ENABLE_WOLFIP),1)
     LSCRIPT_TEMPLATE=ARM-mcxe31b-wolfip.ld
     # Clear all of SRAM at reset, before it is read (ECC)
     CFLAGS+=-DAPP_RAM_ECC_INIT
-    # Hot code in the ITCM (.ramcode_itcm in ARM-mcxe31b-wolfip.ld)
+    # Hot code in the ITCM (.ramcode_itcm in ARM-mcxe31b-wolfip.ld). memcpy
+    # is in .ramcode only with __WOLFBOOT, also when the test-app builds
+    # string.o itself.
     CFLAGS+=-DAPP_RAMCODE_ITCM
+    ../src/string.o: CFLAGS+=-D__WOLFBOOT
     # NXP_MCXE_EMAC_IRQ=0 polls the EMAC instead of using its interrupt
     NXP_MCXE_EMAC_IRQ?=1
     CFLAGS+=-DWOLFIP_PORT_MCXE_EMAC

@@ -26,6 +26,10 @@ SECTIONS
         . = ALIGN(4);
         _end_text = .;
     } > FLASH
+    /* The vector table is used in place, and with up to 163 entries VTOR
+     * needs it 1 KB aligned: IMAGE_HEADER_SIZE=1024 (mcxe31b.config) */
+    ASSERT(_start_text % 1024 == 0,
+        "vector table not 1 KB aligned: set IMAGE_HEADER_SIZE=1024")
 
     .edidx :
     {
@@ -68,3 +72,8 @@ _wolfboot_partition_swap_address = @WOLFBOOT_PARTITION_SWAP_ADDRESS@;
 /* Stack and heap indicators */
 _start_heap = _end;
 _end_stack = ORIGIN(RAM) + LENGTH(RAM);
+
+/* The .data load image is placed by address, so ld does not count it
+ * against FLASH */
+ASSERT(_stored_data + SIZEOF(.data) <= ORIGIN(FLASH) + LENGTH(FLASH),
+    "the .data load image overflows FLASH")
