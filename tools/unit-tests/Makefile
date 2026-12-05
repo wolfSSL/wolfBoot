@@ -243,6 +243,7 @@ TESTS+=unit-sdhci-cmd-inhibit
 TESTS+=unit-sdhci-cmd-inhibit-uhs
 TESTS+=unit-sdhci-wait-busy
 TESTS+=unit-sdhci-acmd41-timeout
+TESTS+=unit-sdhci-sdsc
 TESTS+=unit-ti-hercules-write
 TESTS+=unit-ti-hercules-erase
 TESTS+=unit-p1021-qe-firmware
@@ -2833,6 +2834,14 @@ unit-sdhci-wait-busy: unit-sdhci-wait-busy.c sdhci_host.c
 # infinite loop into an abort.
 unit-sdhci-acmd41-timeout: unit-sdhci-acmd41-timeout.c sdhci_host.c
 	gcc -o $@ unit-sdhci-acmd41-timeout.c -DDISK_SDCARD -DWOLFBOOT_NO_PRINTF $(CFLAGS) $(LDFLAGS)
+
+# unit-sdhci-sdsc checks standard-capacity card handling in src/sdhci.c:
+# CMD16 back to 512 after the SCR read, byte addresses for data commands
+# when OCR CCS is clear, the transfer clock with and without CMD6, and
+# disk_read() bouncing a buffer that is not SDHCI_DMA_ALIGN aligned. Same
+# sdhci_host.c generation as above.
+unit-sdhci-sdsc: unit-sdhci-sdsc.c sdhci_host.c
+	gcc -o $@ unit-sdhci-sdsc.c -DDISK_SDCARD -DWOLFBOOT_NO_PRINTF -DSDHCI_DMA_ALIGN=32 $(CFLAGS) $(LDFLAGS)
 
 # unit-ti-hercules-write runs the real hal_flash_write() staging logic
 # from hal/ti_hercules.c (a short write crossing a block
