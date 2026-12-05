@@ -8164,8 +8164,9 @@ protected: the reset handler clears all 320 KB of it with 64-bit stores
 (`APP_RAM_ECC_INIT`) before it is used. The hottest network code:
 (`memcpy`, `memset` and `memcmp`, wolfIP's checksum, poll loop, FIFO and TCP
 send path, and the driver's poll, send and interrupt handler) runs from the
-ITCM: the reset handler clears the ITCM and copies it there
-(`APP_RAMCODE_ITCM`). The linker script stops the build when `memcpy` or the
+ITCM: the reset handler clears the ITCM, which is also ECC protected
+(`APP_ITCM_ECC_INIT`), and copies the code there (`APP_RAMCODE_ITCM`).
+The linker script stops the build when `memcpy` or the
 wolfIP checksum is missing from the ITCM. wolfIP takes at most 16 frames per
 `wolfIP_poll()` (`WOLFIP_POLL_BUDGET=16`). The driver uses 8 transmit and 4 receive
 descriptors (19 KB of DTCM).

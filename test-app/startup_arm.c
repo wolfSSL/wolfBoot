@@ -111,51 +111,54 @@ static unsigned int sp;
 
 extern void main(void);
 
-#ifdef APP_RAM_ECC_INIT
-/* ECC SRAM words not written since power-on hold no valid ECC.
- * Clear [_start_ecc_ram, _end_ecc_ram) */
+#if defined(APP_RAM_ECC_INIT) || defined(APP_ITCM_ECC_INIT)
+/* ECC memory not written since power-on holds no valid ECC: clear it
+ * before C code runs.
+ * APP_RAM_ECC_INIT: [_start_ecc_ram, _end_ecc_ram), before .data, .bss
+ * and the stack are used.
+ * APP_ITCM_ECC_INIT: [_start_ecc_itcm, _end_ecc_itcm), with 64-bit stores,
+ * before APP_RAMCODE_ITCM copies code in. An ITCM without ECC needs only
+ * APP_RAMCODE_ITCM. */
 extern void isr_reset_c(void);
 __attribute__((naked, used, noreturn))
 void isr_reset(void)
 {
     __asm__ volatile(
+        "movs r2, #0\n\t"
+        "movs r3, #0\n\t"
+# ifdef APP_RAM_ECC_INIT
         "ldr r0, =_start_ecc_ram\n\t"
         "ldr r1, =_end_ecc_ram\n\t"
-        "movs r2, #0\n\t"
-#ifdef TARGET_mcxe31b
-        /* SRAM ECC words are 64 bits: [_start, _end) is 8-byte aligned */
-        "movs r3, #0\n\t"
-#endif
         "1:\n\t"
         "cmp r0, r1\n\t"
         "bhs 2f\n\t"
-#ifdef TARGET_mcxe31b
+#  ifdef TARGET_mcxe31b
+        /* SRAM ECC words are 64 bits: [_start, _end) is 8-byte aligned */
         "strd r2, r3, [r0], #8\n\t"
-#else
+#  else
         "str r2, [r0], #4\n\t"
-#endif
+#  endif
         "b 1b\n\t"
         "2:\n\t"
-#ifdef APP_RAMCODE_ITCM
-        /* The ITCM holds no valid ECC either: clear it before the hot
-         * code is copied in, also with 64-bit stores (r2 and r3 zero) */
+# endif /* APP_RAM_ECC_INIT */
+# ifdef APP_ITCM_ECC_INIT
+        /* [_start, _end) is 8-byte aligned */
         "ldr r0, =_start_ecc_itcm\n\t"
         "ldr r1, =_end_ecc_itcm\n\t"
-        "movs r3, #0\n\t"
         "3:\n\t"
         "cmp r0, r1\n\t"
         "bhs 4f\n\t"
         "strd r2, r3, [r0], #8\n\t"
         "b 3b\n\t"
         "4:\n\t"
-#endif
+# endif /* APP_ITCM_ECC_INIT */
         "b isr_reset_c\n\t"
         );
 }
 void isr_reset_c(void)
 #else
 void isr_reset(void)
-#endif
+#endif /* APP_RAM_ECC_INIT || APP_ITCM_ECC_INIT */
 {
     register unsigned int *src, *dst;
 
@@ -163,7 +166,6 @@ void isr_reset(void)
     extern void boot_time_pin_on_early(void);
     boot_time_pin_on_early();
 #endif
-
 
     src = (unsigned int *) &_stored_data;
     dst = (unsigned int *) &_start_data;

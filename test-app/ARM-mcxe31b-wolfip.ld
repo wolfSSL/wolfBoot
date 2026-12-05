@@ -144,9 +144,12 @@ _wolfboot_partition_swap_address = @WOLFBOOT_PARTITION_SWAP_ADDRESS@;
 _start_heap = _end;
 _end_stack = ORIGIN(RAM) + LENGTH(RAM);
 
-/* ITCM cleared at reset with APP_RAMCODE_ITCM, before the code is copied */
+/* ITCM cleared at reset with APP_ITCM_ECC_INIT, before the code is copied,
+ * with 64-bit stores */
 _start_ecc_itcm = 0x00000000;
 _end_ecc_itcm = 0x00008000;
+ASSERT(_start_ecc_itcm % 8 == 0 && _end_ecc_itcm % 8 == 0,
+       "ITCM clear range must be 8-byte aligned")
 
 /* SRAM cleared at reset with APP_RAM_ECC_INIT */
 _start_ecc_ram = ORIGIN(SRAM);

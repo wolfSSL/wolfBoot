@@ -1875,6 +1875,8 @@ ifeq ($(ENABLE_WOLFIP),1)
     # is in .ramcode only with __WOLFBOOT, also when the test-app builds
     # string.o itself.
     CFLAGS+=-DAPP_RAMCODE_ITCM
+    # The ITCM is ECC protected too: clear it at reset, before the copy
+    CFLAGS+=-DAPP_ITCM_ECC_INIT
     ../src/string.o: CFLAGS+=-D__WOLFBOOT
     # NXP_MCXE_EMAC_IRQ=0 polls the EMAC instead of using its interrupt
     NXP_MCXE_EMAC_IRQ?=1
