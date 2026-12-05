@@ -774,8 +774,10 @@ void main(void)
     hal_init();
 
 #ifdef DEBUG_UART
-    /* Enable interrupt-based RX buffering for reliable XMODEM transfers */
-    uart_rx_irq_enable();
+    /* Enable interrupt-based RX buffering for reliable XMODEM transfers.
+     * Without LPUART5 (clock failure) the console stays silent. */
+    if (uart_ready())
+        uart_rx_irq_enable();
     /* Disable stdout buffering to prevent delayed output during XMODEM */
     setvbuf(stdout, NULL, _IONBF, 0);
 #endif

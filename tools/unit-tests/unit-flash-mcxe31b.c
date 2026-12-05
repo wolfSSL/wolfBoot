@@ -294,8 +294,27 @@ START_TEST(test_write_propagates_failure)
 }
 END_TEST
 
-/* The erase rounds the address down to a sector and erases whole sectors
- * up to address + len */
+/* Changed data over a programmed segment (e.g. after a failed erase) fails
+ * the write and programs nothing */
+START_TEST(test_write_programmed_segment_fails)
+{
+    uint8_t data[16];
+    uint8_t other[16];
+
+    fill(data, sizeof(data), 10);
+    ck_assert_int_eq(hal_flash_write(0x450000, data, sizeof(data)), 0);
+    ck_assert_int_eq(program_calls, 1);
+    fill(other, sizeof(other), 11);
+    ck_assert_int_eq(hal_flash_write(0x450000, other, sizeof(other)), -1);
+    /* Second half of the first segment, programmed by the first write */
+    ck_assert_int_eq(hal_flash_write(0x450000 + 4, other, 4), -1);
+    ck_assert_int_eq(program_calls, 1);
+    ck_assert_int_eq(reprograms, 0);
+    ck_assert_mem_eq(mock_flash_ptr(0x450000), data, sizeof(data));
+}
+END_TEST
+
+/* The erase covers every sector that overlaps [address, address + len) */
 START_TEST(test_erase_rounds_to_sectors)
 {
     ck_assert_int_eq(hal_flash_erase(0x410000 + 0x100, 1), 0);
@@ -307,6 +326,13 @@ START_TEST(test_erase_rounds_to_sectors)
     ck_assert_int_eq(erase_calls, 2);
     ck_assert_uint_eq(erase_log[0], 0x410000);
     ck_assert_uint_eq(erase_log[1], 0x410000 + FLASH_SECTOR_SIZE);
+
+    /* Unaligned start, crossing into the next sector */
+    erase_calls = 0;
+    ck_assert_int_eq(hal_flash_erase(0x411F00, 0x200), 0);
+    ck_assert_int_eq(erase_calls, 2);
+    ck_assert_uint_eq(erase_log[0], 0x410000);
+    ck_assert_uint_eq(erase_log[1], 0x412000);
 }
 END_TEST
 
@@ -339,6 +365,10 @@ START_TEST(test_erase_range_limits)
     ck_assert_int_eq(hal_flash_erase(FLASH_BASE - FLASH_SECTOR_SIZE,
                                      FLASH_SECTOR_SIZE), -1);
     ck_assert_int_eq(hal_flash_erase(DATA_END, 1), -1);
+    /* Unaligned: the last sector plus the bytes below the address */
+    ck_assert_int_eq(hal_flash_erase(CODE_END - FLASH_SECTOR_SIZE + 0x100,
+                                     FLASH_SECTOR_SIZE), -1);
+    ck_assert_int_eq(hal_flash_erase(0x410000, 0x7FFFFFFF), -1);
     ck_assert_int_eq(hal_flash_erase(0x410000, 0), -1);
     ck_assert_int_eq(hal_flash_erase(0x410000, -1), -1);
     ck_assert_int_eq(erase_calls, 2);
@@ -369,6 +399,7 @@ static Suite *mcxe31b_flash_suite(void)
     tcase_add_test(tw, test_write_data_flash);
     tcase_add_test(tw, test_write_range_limits);
     tcase_add_test(tw, test_write_propagates_failure);
+    tcase_add_test(tw, test_write_programmed_segment_fails);
     suite_add_tcase(s, tw);
 
     tcase_add_checked_fixture(te, setup, NULL);

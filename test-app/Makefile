@@ -1159,7 +1159,7 @@ ifeq ($(TARGET),mcxe31b)
         APP_OBJS+=../src/keystore.o
     endif
     CFLAGS+=-DAPP_HAS_SYSTICK
-    CFLAGS+=-DRAM_CODE -DDEBUG_UART
+    CFLAGS+=-DRAM_CODE
 endif
 
 ifeq ($(TARGET),stm32n6)
@@ -1812,7 +1812,8 @@ WOLFHSM_CFLAGS:=$(CFLAGS)
 
 # Optional wolfIP network stack in the test-app.
 #   ENABLE_WOLFIP=1       wolfIP ethernet port (nxp_fman, nxp_enetc on LS1028A,
-#                         or nxp_mcxe_enet on MCXE247) + a link/PHY smoke test.
+#                         nxp_mcxe_enet on MCXE247 or nxp_mcxe_emac on
+#                         MCXE31B) + a link/PHY smoke test.
 #   WOLFBOOT_TEST_TFTP=1  additionally pull in wolfIP core + TFTP client for
 #                         the full network TFTP-fetch test.
 # Point WOLFBOOT_LIB_WOLFIP at a wolfIP checkout, e.g.

@@ -34,6 +34,13 @@ SECTIONS
         _end_text = .;
     } > FLASH
 
+    /* Placed explicitly so it cannot land after _stored_data as an orphan */
+    .keystore :
+    {
+        . = ALIGN(4);
+        KEEP(*(.keystore*))
+    } > FLASH
+
     .edidx :
     {
         . = ALIGN(4);
@@ -67,6 +74,11 @@ SECTIONS
 }
 
 END_STACK = ORIGIN(RAM) + LENGTH(RAM);
+
+/* .data (with the RAM_CODE routines) is placed by address, so ld does not
+ * count its load image against FLASH */
+ASSERT(_stored_data + SIZEOF(.data) <= ORIGIN(FLASH) + LENGTH(FLASH),
+       "the .data load image overflows the bootloader partition")
 
 ASSERT(hal_flash_write >= ORIGIN(RAM) && hal_flash_erase >= ORIGIN(RAM),
        "MCXE31B flash routines must run from RAM (RAM_CODE=1)")

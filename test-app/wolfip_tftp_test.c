@@ -2,8 +2,8 @@
  *
  * Optional wolfIP network test for the wolfBoot test-app. Ethernet port and ms
  * timebase are compile-time selected: NXP QorIQ FMan (T2080/T1024/T1040,
- * big-endian PowerPC), NXP Layerscape ENETC (LS1028A, AArch64) or the
- * NXP MCX E247 ENET (Cortex-M4). Modes:
+ * big-endian PowerPC), NXP Layerscape ENETC (LS1028A, AArch64), the
+ * NXP MCX E247 ENET (Cortex-M4) or the NXP MCX E31B EMAC (Cortex-M7). Modes:
  *   default              DHCP lease only
  *   WOLFBOOT_TEST_TFTP   + TFTP RRQ fetch into RAM, report size+checksum
  *                          (optionally verify them via TFTP_EXPECT_SIZE/SUM)

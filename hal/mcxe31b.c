@@ -297,6 +297,10 @@ static void cache_disable(void)
 #define UART_BAUDRATE 115200
 #endif
 
+/* Set once LPUART5 is clocked and configured. An LPUART5 without clock
+ * faults on access, so the console functions do nothing until then. */
+static int uart_up;
+
 /* LPUART5 functional clock, from the clock configuration actually in use
  * (the PLL setup may have failed and left the system on FIRC) */
 static uint32_t aips_slow_clk(void)
@@ -329,7 +333,8 @@ void uart_init(void)
         }
     }
 
-    /* An LPUART5 without clock faults on access: leave it alone */
+    uart_up = 0;
+    /* Leave LPUART5 alone without its clock: the console stays off */
     if (mc_me_clock_enable(MC_ME_REQ_LPUART5) != 0)
         return;
 
@@ -342,10 +347,19 @@ void uart_init(void)
     LPUART_BAUD = ((best_osr - 1) << LPUART_BAUD_OSR_SHIFT) |
                   (best_sbr << LPUART_BAUD_SBR_SHIFT);
     LPUART_CTRL = LPUART_CTRL_TE | LPUART_CTRL_RE;
+    uart_up = 1;
+}
+
+/* Returns 1 when the console is usable, 0 when uart_init() failed */
+int uart_ready(void)
+{
+    return uart_up;
 }
 
 void RAMFUNCTION uart_tx(uint8_t byte)
 {
+    if (!uart_up)
+        return;
     while (!(LPUART_STAT & LPUART_STAT_TDRE)) {}
     LPUART_DATA = byte;
 }
@@ -353,6 +367,9 @@ void RAMFUNCTION uart_tx(uint8_t byte)
 void uart_write(const char* buf, unsigned int sz)
 {
     unsigned int i;
+
+    if (!uart_up)
+        return;
     for (i = 0; i < sz; i++) {
         if (buf[i] == '\n') {
             uart_tx('\r');
@@ -365,8 +382,11 @@ void uart_write(const char* buf, unsigned int sz)
 /* Non-blocking read: returns 1 if a character was read, 0 otherwise */
 int RAMFUNCTION uart_read(char* c)
 {
-    uint32_t stat = LPUART_STAT;
+    uint32_t stat;
 
+    if (!uart_up)
+        return 0;
+    stat = LPUART_STAT;
     if (stat & (LPUART_STAT_OR | LPUART_STAT_NF | LPUART_STAT_FE |
                 LPUART_STAT_PF)) {
         LPUART_STAT = stat; /* write 1 to clear */
@@ -555,8 +575,10 @@ void hal_prepare_boot(void)
 {
 #ifdef DEBUG_UART
     /* Leave the UART idle so the application can reinitialize it */
-    while (!(LPUART_STAT & LPUART_STAT_TC)) {}
-    LPUART_CTRL = 0;
+    if (uart_up) {
+        while (!(LPUART_STAT & LPUART_STAT_TC)) {}
+        LPUART_CTRL = 0;
+    }
 #endif
     /* The application starts with the clocks left at 160 MHz and with both
      * caches off */
@@ -564,10 +586,21 @@ void hal_prepare_boot(void)
 }
 #endif /* !WOLFBOOT_UNIT_TEST_FLASH */
 
+/* Non-zero when the 64-bit ECC segment at addr reads as erased */
+static int RAMFUNCTION flash_dword_erased(uint32_t addr)
+{
+    uint32_t w[FLASH_DWORD_SIZE / 4];
+
+    memcpy(w, FLASH_PTR(addr), sizeof(w));
+    return (w[0] == 0xFFFFFFFFUL) && (w[1] == 0xFFFFFFFFUL);
+}
+
 /* Program any length at any address. Writes are split per quad page; each
  * 64-bit ECC segment that changes is merged with the current flash contents
  * and programmed once. Segments that are unchanged are skipped, because the
- * C40ASF allows only one program per ECC segment between erases. */
+ * C40ASF allows only one program per ECC segment between erases. A segment
+ * that must change but is already programmed (e.g. after a failed erase)
+ * fails the write: programming it again would corrupt its ECC. */
 int RAMFUNCTION hal_flash_write(uint32_t address, const uint8_t *data, int len)
 {
     uint32_t words[FLASH_QUAD_PAGE_SIZE / 4];
@@ -593,6 +626,8 @@ int RAMFUNCTION hal_flash_write(uint32_t address, const uint8_t *data, int len)
                 off += FLASH_DWORD_SIZE) {
             if (memcmp(buf + off, FLASH_PTR(qpage + off),
                     FLASH_DWORD_SIZE) != 0) {
+                if (!flash_dword_erased(qpage + off))
+                    return -1;
                 mask |= 3UL << (off / 4);
             }
         }
@@ -612,12 +647,14 @@ int RAMFUNCTION hal_flash_erase(uint32_t address, int len)
 {
     int ret;
 
-    if (len <= 0)
+    if (len <= 0 || (uint32_t)len > FLASH_NUM_BLOCKS * FLASH_BLOCK_SIZE)
         return -1;
 
-    address &= ~(FLASH_SECTOR_SIZE - 1);
-    /* Whole sectors from the aligned address. flash_lock_reg() indexes the
+    /* Every sector that overlaps [address, address + len): the bytes below
+     * an unaligned address are added to len. flash_lock_reg() indexes the
      * lock registers by address. */
+    len += (int)(address & (FLASH_SECTOR_SIZE - 1));
+    address &= ~(FLASH_SECTOR_SIZE - 1);
     if (!flash_range_ok(address, ((uint32_t)len + FLASH_SECTOR_SIZE - 1U) &
                                  ~(FLASH_SECTOR_SIZE - 1U))) {
         return -1;

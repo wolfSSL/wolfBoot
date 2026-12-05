@@ -282,6 +282,7 @@
 
 #ifdef DEBUG_UART
 void uart_init(void);
+int uart_ready(void);
 void uart_tx(uint8_t byte);
 void uart_write(const char* buf, unsigned int sz);
 int uart_read(char* c);

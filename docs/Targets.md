@@ -8089,7 +8089,8 @@ board.
   wolfBoot stays on FIRC and prints a warning.
 - The I-cache and D-cache are on while wolfBoot runs; flash program and erase
   invalidate the D-cache over the modified range. Both caches are cleaned and
-  turned off before the jump to the application. The clocks stay at 160 MHz.
+  turned off before the jump to the application. The clocks stay at 160 MHz:
+  `WOLFBOOT_RESTORE_CLOCK` has no effect on this target.
 - `mcxe31b.config` sets `IMAGE_HEADER_SIZE=1024`, so the application starts
   1 KB into the boot partition. The application's vector table is used in
   place, and with up to 163 entries it must be 1 KB aligned: with the default
@@ -8161,7 +8162,7 @@ reaches through its backdoor port, and places the wolfIP stack state, with
 9 KB TCP receive and transmit buffers per socket, the TFTP receive buffer and
 libwolfboot's 8 KB flash sector buffer (`NVM_CACHE`) in SRAM. SRAM is ECC
 protected: the reset handler clears all 320 KB of it with 64-bit stores
-(`APP_RAM_ECC_INIT`, `APP_RAM_ECC_64BIT`) before it is used. The hottest network code:
+(`APP_RAM_ECC_INIT`, `APP_RAM_ECC_64BIT`) before it is used. The hottest network code
 (`memcpy`, `memset` and `memcmp`, wolfIP's checksum, poll loop, FIFO and TCP
 send path, and the driver's poll, send and interrupt handler) runs from the
 ITCM: the reset handler clears the ITCM, which is also ECC protected

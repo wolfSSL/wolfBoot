@@ -83,7 +83,13 @@ extern void nxp_mcxe_enet_irq_handler(void);
 #endif
 
 #ifdef TARGET_mcxe31b
+/* LPUART5 console receive interrupt, only with a console */
+#ifdef DEBUG_UART
 extern void isr_debug_uart(void);
+#define isr_lpuart5 isr_debug_uart
+#else
+#define isr_lpuart5 isr_empty
+#endif
 /* MCXE31B EMAC common interrupt (IRQ 105) */
 #if defined(NXP_MCXE_EMAC_IRQ) && (NXP_MCXE_EMAC_IRQ == 1)
 extern void nxp_mcxe_emac_irq_handler(void);
@@ -719,7 +725,7 @@ void (* const IV[])(void) =
     /* IRQs 0-145 unused except 105 = EMAC, 146 = LPUART5 (console) */
     [16 ... (16 + 145)] = isr_empty,
     [16 + 105] = isr_emac,
-    [16 + 146] = isr_debug_uart,
+    [16 + 146] = isr_lpuart5,
 
 #elif defined(TARGET_va416x0) /* For Vorago VA416xx */
     /* IRQ 0 through TXEV_IRQn (195), for 212 entries. wolfBoot points VTOR

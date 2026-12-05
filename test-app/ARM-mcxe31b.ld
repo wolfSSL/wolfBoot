@@ -31,6 +31,13 @@ SECTIONS
     ASSERT(_start_text % 1024 == 0,
         "vector table not 1 KB aligned: set IMAGE_HEADER_SIZE=1024")
 
+    /* Placed explicitly so it cannot land after _stored_data as an orphan */
+    .keystore :
+    {
+        . = ALIGN(4);
+        KEEP(*(.keystore*))
+    } > FLASH
+
     .edidx :
     {
         . = ALIGN(4);
