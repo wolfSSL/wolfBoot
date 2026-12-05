@@ -1157,6 +1157,15 @@ ifeq ($(TARGET),s32k1xx)
     CFLAGS+=-DRAM_CODE -DDEBUG_UART
 endif
 
+ifeq ($(TARGET),mcxe31b)
+    LSCRIPT_TEMPLATE=ARM-mcxe31b.ld
+    ifneq ($(SIGN),NONE)
+        APP_OBJS+=../src/keystore.o
+    endif
+    CFLAGS+=-DAPP_HAS_SYSTICK
+    CFLAGS+=-DRAM_CODE
+endif
+
 ifeq ($(TARGET),stm32n6)
     CFLAGS+=-DRAM_CODE -DDEBUG_UART
     APP_OBJS+=syscalls.o
@@ -1807,7 +1816,8 @@ WOLFHSM_CFLAGS:=$(CFLAGS)
 
 # Optional wolfIP network stack in the test-app.
 #   ENABLE_WOLFIP=1       wolfIP ethernet port (nxp_fman, nxp_enetc on LS1028A,
-#                         or nxp_mcxe_enet on MCXE247) + a link/PHY smoke test.
+#                         nxp_mcxe_enet on MCXE247 or nxp_mcxe_emac on
+#                         MCXE31B) + a link/PHY smoke test.
 #   WOLFBOOT_TEST_TFTP=1  additionally pull in wolfIP core + TFTP client for
 #                         the full network TFTP-fetch test.
 # Point WOLFBOOT_LIB_WOLFIP at a wolfIP checkout, e.g.
@@ -1854,6 +1864,40 @@ ifeq ($(ENABLE_WOLFIP),1)
     # Driver cycle counters for the throughput test's CPU breakdown
     ifeq ($(WOLFIP_SPEED_TEST),1)
       CFLAGS+=-DNXP_MCXE_ENET_STATS=1
+    endif
+  else ifeq ($(TARGET),mcxe31b)
+    # The network test is started and reports on the console
+    ifneq ($(DEBUG_UART),1)
+      $(error ENABLE_WOLFIP=1 on mcxe31b needs DEBUG_UART=1)
+    endif
+    WOLFIP_PORT:=nxp_mcxe_emac
+    WOLFIP_PORT_OBJ:=nxp_mcxe_emac.o
+    # wolfIP state in SRAM, EMAC rings in the DTCM (ARM-mcxe31b-wolfip.ld)
+    LSCRIPT_TEMPLATE=ARM-mcxe31b-wolfip.ld
+    # Clear all of SRAM at reset, before it is read (ECC), with 64-bit
+    # stores: the SRAM ECC words are 64 bits
+    CFLAGS+=-DAPP_RAM_ECC_INIT -DAPP_RAM_ECC_64BIT
+    # Hot code in the ITCM (.ramcode_itcm in ARM-mcxe31b-wolfip.ld). memcpy
+    # is in .ramcode only with __WOLFBOOT, also when the test-app builds
+    # string.o itself.
+    CFLAGS+=-DAPP_RAMCODE_ITCM
+    # The ITCM is ECC protected too: clear it at reset, before the copy
+    CFLAGS+=-DAPP_ITCM_ECC_INIT
+    ../src/string.o: CFLAGS+=-D__WOLFBOOT
+    # NXP_MCXE_EMAC_IRQ=0 polls the EMAC instead of using its interrupt
+    NXP_MCXE_EMAC_IRQ?=1
+    CFLAGS+=-DWOLFIP_PORT_MCXE_EMAC
+    CFLAGS+=-DNXP_MCXE_EMAC_IRQ=$(NXP_MCXE_EMAC_IRQ)
+    CFLAGS+=-DTFTP_RAM_MAX=0xA000U
+    # Six full segments of TCP buffering per socket.
+    CFLAGS+=-DRXBUF_SIZE=9216 -DTXBUF_SIZE=9216
+    # remove -ffreestanding so small memcpy's can be inlined
+    WOLFIP_CFLAGS_FILTEROUT:=-ffreestanding
+    # Take at most 16 frames per wolfIP_poll()
+    WOLFIP_CFLAGS_ADD:=-O2 -DWOLFIP_POLL_BUDGET=16
+    # Driver cycle counters for the throughput test's CPU breakdown
+    ifeq ($(WOLFIP_SPEED_TEST),1)
+      CFLAGS+=-DNXP_MCXE_EMAC_STATS=1
     endif
   else
     WOLFIP_PORT:=nxp_fman
@@ -2027,8 +2071,8 @@ board_$(BOARD).o: $(BOARD_DIR)/wolfHAL_board.c
 	@echo "\t[CC-$(ARCH)] $@"
 	$(Q)$(CC) $(CFLAGS) -c $(OUTPUT_FLAG) $@ $^
 
-# app_s32k1xx.c includes the XMODEM receiver
-app_s32k1xx.o: app_s32k1xx.c xmodem_rx.c
+# app_s32k1xx.c and app_mcxe31b.c include the XMODEM receiver
+app_s32k1xx.o app_mcxe31b.o: %.o: %.c xmodem_rx.c
 	@echo "\t[CC-$(ARCH)] $@"
 	$(Q)$(CC) $(CFLAGS) -c $(OUTPUT_FLAG) $@ $<
 
