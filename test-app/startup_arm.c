@@ -115,7 +115,8 @@ extern void main(void);
 /* ECC memory not written since power-on holds no valid ECC: clear it
  * before C code runs.
  * APP_RAM_ECC_INIT: [_start_ecc_ram, _end_ecc_ram), before .data, .bss
- * and the stack are used.
+ * and the stack are used, with 32-bit stores, or with 64-bit stores for
+ * 64-bit ECC words with APP_RAM_ECC_64BIT.
  * APP_ITCM_ECC_INIT: [_start_ecc_itcm, _end_ecc_itcm), with 64-bit stores,
  * before APP_RAMCODE_ITCM copies code in. An ITCM without ECC needs only
  * APP_RAMCODE_ITCM. */
@@ -132,8 +133,8 @@ void isr_reset(void)
         "1:\n\t"
         "cmp r0, r1\n\t"
         "bhs 2f\n\t"
-#  ifdef TARGET_mcxe31b
-        /* SRAM ECC words are 64 bits: [_start, _end) is 8-byte aligned */
+#  ifdef APP_RAM_ECC_64BIT
+        /* [_start, _end) is 8-byte aligned */
         "strd r2, r3, [r0], #8\n\t"
 #  else
         "str r2, [r0], #4\n\t"

@@ -1869,8 +1869,9 @@ ifeq ($(ENABLE_WOLFIP),1)
     WOLFIP_PORT_OBJ:=nxp_mcxe_emac.o
     # wolfIP state in SRAM, EMAC rings in the DTCM (ARM-mcxe31b-wolfip.ld)
     LSCRIPT_TEMPLATE=ARM-mcxe31b-wolfip.ld
-    # Clear all of SRAM at reset, before it is read (ECC)
-    CFLAGS+=-DAPP_RAM_ECC_INIT
+    # Clear all of SRAM at reset, before it is read (ECC), with 64-bit
+    # stores: the SRAM ECC words are 64 bits
+    CFLAGS+=-DAPP_RAM_ECC_INIT -DAPP_RAM_ECC_64BIT
     # Hot code in the ITCM (.ramcode_itcm in ARM-mcxe31b-wolfip.ld). memcpy
     # is in .ramcode only with __WOLFBOOT, also when the test-app builds
     # string.o itself.

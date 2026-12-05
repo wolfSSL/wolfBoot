@@ -151,9 +151,12 @@ _end_ecc_itcm = 0x00008000;
 ASSERT(_start_ecc_itcm % 8 == 0 && _end_ecc_itcm % 8 == 0,
        "ITCM clear range must be 8-byte aligned")
 
-/* SRAM cleared at reset with APP_RAM_ECC_INIT */
+/* SRAM cleared at reset with APP_RAM_ECC_INIT, with 64-bit stores
+ * (APP_RAM_ECC_64BIT) */
 _start_ecc_ram = ORIGIN(SRAM);
 _end_ecc_ram = ORIGIN(SRAM) + LENGTH(SRAM);
+ASSERT(_start_ecc_ram % 8 == 0 && _end_ecc_ram % 8 == 0,
+       "SRAM clear range must be 8-byte aligned")
 
 /* The load images after .text are placed by address, so ld does not count
  * them against FLASH */

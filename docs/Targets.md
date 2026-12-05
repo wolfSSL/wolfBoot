@@ -8161,7 +8161,7 @@ reaches through its backdoor port, and places the wolfIP stack state, with
 9 KB TCP receive and transmit buffers per socket, the TFTP receive buffer and
 libwolfboot's 8 KB flash sector buffer (`NVM_CACHE`) in SRAM. SRAM is ECC
 protected: the reset handler clears all 320 KB of it with 64-bit stores
-(`APP_RAM_ECC_INIT`) before it is used. The hottest network code:
+(`APP_RAM_ECC_INIT`, `APP_RAM_ECC_64BIT`) before it is used. The hottest network code:
 (`memcpy`, `memset` and `memcmp`, wolfIP's checksum, poll loop, FIFO and TCP
 send path, and the driver's poll, send and interrupt handler) runs from the
 ITCM: the reset handler clears the ITCM, which is also ECC protected
