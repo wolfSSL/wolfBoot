@@ -76,9 +76,14 @@ _wolfboot_partition_size = @WOLFBOOT_PARTITION_SIZE@;
 _wolfboot_partition_update_address = @WOLFBOOT_PARTITION_UPDATE_ADDRESS@;
 _wolfboot_partition_swap_address = @WOLFBOOT_PARTITION_SWAP_ADDRESS@;
 
-/* Stack and heap indicators */
+/* Stack and heap: the stack grows down from the top of the DTCM into a
+ * reserved 16 KB region; the heap (printf) grows up from .bss to the
+ * bottom of that region, which _sbrk() does not cross */
+_stack_size = 0x4000;
 _start_heap = _end;
 _end_stack = ORIGIN(RAM) + LENGTH(RAM);
+_end_heap = _end_stack - _stack_size;
+ASSERT(_end <= _end_heap, "not enough RAM left for the stack")
 
 /* The .data load image is placed by address, so ld does not count it
  * against FLASH */

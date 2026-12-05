@@ -799,20 +799,25 @@ void main(void)
     printf("\r\n");
     printf("========================================\r\n");
     printf("MCXE31B wolfBoot Test Application\r\n");
-    printf("Copyright 2025-2026 wolfSSL Inc.\r\n");
+    printf("Copyright 2026 wolfSSL Inc.\r\n");
     printf("========================================\r\n");
     printf("Firmware Version: %lu\r\n", (unsigned long)version);
+#endif
 
-    /* Auto-mark success for testing if version > 1 */
+    /* Auto-mark success for testing if version > 1
+     * An update left in TESTING is rolled back at the next reset */
     if (version > 1) {
         uint8_t state = 0;
-        wolfBoot_get_partition_state(PART_BOOT, &state);
-        if (state == IMG_STATE_TESTING) {
+        if (wolfBoot_get_partition_state(PART_BOOT, &state) == 0 &&
+                state == IMG_STATE_TESTING) {
+#ifdef DEBUG_UART
             printf("Testing state detected, marking success...\r\n");
+#endif
             wolfBoot_success();
         }
     }
 
+#ifdef DEBUG_UART
     /* Show initial info */
     print_partition_info();
 
@@ -900,7 +905,7 @@ int _fstat(int file, struct stat *st)
 
 /* Back-end for malloc, used for printf */
 extern unsigned int _end;  /* From linker script: end of BSS */
-extern unsigned int _end_stack;  /* From linker script: end of RAM */
+extern unsigned int _end_heap;   /* From linker script: stack region start */
 
 void *_sbrk(int incr)
 {
@@ -917,8 +922,8 @@ void *_sbrk(int incr)
     if (((incr >> 2) << 2) != incr)
         incr = ((incr >> 2) + 1) << 2;
 
-    /* Check we don't overflow into the stack */
-    if ((heap + incr) > (unsigned char *)&_end_stack) {
+    /* Stay below the reserved stack region */
+    if (incr < 0 || incr > (unsigned char *)&_end_heap - heap) {
         return (void *)-1;
     }
 

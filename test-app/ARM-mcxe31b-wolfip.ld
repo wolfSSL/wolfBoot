@@ -140,9 +140,14 @@ _wolfboot_partition_size = @WOLFBOOT_PARTITION_SIZE@;
 _wolfboot_partition_update_address = @WOLFBOOT_PARTITION_UPDATE_ADDRESS@;
 _wolfboot_partition_swap_address = @WOLFBOOT_PARTITION_SWAP_ADDRESS@;
 
-/* Stack and heap indicators */
+/* Stack and heap: the stack grows down from the top of the DTCM into a
+ * reserved 16 KB region; the heap (printf) grows up from .bss to the
+ * bottom of that region, which _sbrk() does not cross */
+_stack_size = 0x4000;
 _start_heap = _end;
 _end_stack = ORIGIN(RAM) + LENGTH(RAM);
+_end_heap = _end_stack - _stack_size;
+ASSERT(_end <= _end_heap, "not enough RAM left for the stack")
 
 /* ITCM cleared at reset with APP_ITCM_ECC_INIT, before the code is copied,
  * with 64-bit stores */
@@ -165,5 +170,5 @@ ASSERT(_stored_data + SIZEOF(.data) <= ORIGIN(FLASH) + LENGTH(FLASH),
 
 /* The EMAC driver's buffers must be in the DTCM */
 ASSERT(_end_bss <= ORIGIN(RAM) + LENGTH(RAM), "DTCM overflow")
-/* Keep room above .bss for the stack and the heap used by printf */
-ASSERT(_end_stack - _end >= 0x2000, "not enough RAM left for the stack")
+/* Keep room for the heap used by printf too */
+ASSERT(_end_heap - _end >= 0x1000, "not enough RAM left for the heap")
