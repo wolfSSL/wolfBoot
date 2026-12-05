@@ -383,6 +383,40 @@ START_TEST(test_erase_propagates_failure)
 }
 END_TEST
 
+/* Lock register and bit for each kind of sector boundary */
+static void check_lock(uint32_t address, uint32_t blk, int super, uint32_t bit)
+{
+    uint32_t got_blk = 0xFF;
+    int got_super = -1;
+
+    ck_assert_uint_eq(flash_lock_bit(address, &got_blk, &got_super), bit);
+    ck_assert_uint_eq(got_blk, blk);
+    ck_assert_int_eq(got_super, super);
+}
+
+START_TEST(test_lock_bit_mapping)
+{
+    uint32_t b, base;
+
+    for (b = 0; b < FLASH_NUM_BLOCKS; b++) {
+        base = FLASH_BASE + b * FLASH_BLOCK_SIZE;
+        /* Super sectors 0 and 11, then sectors 0 and 31 */
+        check_lock(base, b, 1, 1UL << 0);
+        check_lock(base + 0xBFFFF, b, 1, 1UL << 11);
+        check_lock(base + 0xC0000, b, 0, 1UL << 0);
+        check_lock(base + FLASH_BLOCK_SIZE - 1, b, 0, 1UL << 31);
+    }
+    /* Inside a super sector and a sector */
+    check_lock(0x410000, 0, 1, 1UL << 1);
+    check_lock(0x4C2000, 0, 0, 1UL << 1);
+    /* Last sector of block 3 */
+    check_lock(CODE_END - FLASH_SECTOR_SIZE, 3, 0, 1UL << 31);
+    /* Data flash: sectors 0 and 15 */
+    check_lock(FLASH_DATA_BASE, 4, 0, 1UL << 0);
+    check_lock(DATA_END - 1, 4, 0, 1UL << 15);
+}
+END_TEST
+
 static Suite *mcxe31b_flash_suite(void)
 {
     Suite *s = suite_create("flash-mcxe31b");
@@ -407,6 +441,7 @@ static Suite *mcxe31b_flash_suite(void)
     tcase_add_test(te, test_erase_then_rewrite);
     tcase_add_test(te, test_erase_range_limits);
     tcase_add_test(te, test_erase_propagates_failure);
+    tcase_add_test(te, test_lock_bit_mapping);
     suite_add_tcase(s, te);
     return s;
 }

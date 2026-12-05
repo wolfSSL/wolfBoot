@@ -697,13 +697,13 @@ static int cmd_network(const char *args)
 int wolfip_test_abort(void)
 {
     char c;
-    int abort = 0;
+    int ctrl_c = 0;
 
     while (uart_getc(&c) > 0) {
         if (c == 0x03)
-            abort = 1;
+            ctrl_c = 1;
     }
-    return abort;
+    return ctrl_c;
 }
 #endif
 #endif

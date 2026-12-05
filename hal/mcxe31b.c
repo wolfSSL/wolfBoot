@@ -419,27 +419,41 @@ static int RAMFUNCTION flash_range_ok(uint32_t address, uint32_t len)
     return 0;
 }
 
+/* Lock bit covering a flash address (checked by flash_range_ok()). The
+ * first 768 KB of each code block is locked per 64 KB super sector
+ * (SSPELOCK), the last 256 KB and the data flash per 8 KB sector
+ * (SPELOCK). Sets *blk to the block, 0-3 for the code flash and 4 for the
+ * data flash, *super to 1 for a super sector, and returns the bit. */
+static uint32_t RAMFUNCTION flash_lock_bit(uint32_t address, uint32_t *blk,
+    int *super)
+{
+    uint32_t off;
+
+    *super = 0;
+    if (address >= FLASH_DATA_BASE) {
+        *blk = 4;
+        return 1UL << ((address - FLASH_DATA_BASE) / FLASH_SECTOR_SIZE);
+    }
+    *blk = (address - FLASH_BASE) / FLASH_BLOCK_SIZE;
+    off = (address - FLASH_BASE) % FLASH_BLOCK_SIZE;
+    if (off < FLASH_SUPER_SECTOR_AREA) {
+        *super = 1;
+        return 1UL << (off / FLASH_SUPER_SECTOR_SIZE);
+    }
+    return 1UL << ((off - FLASH_SUPER_SECTOR_AREA) / FLASH_SECTOR_SIZE);
+}
+
 #ifndef WOLFBOOT_UNIT_TEST_FLASH
-/* Return the PFLASH lock register and bit covering a flash address
- * (checked by flash_range_ok()). The first
- * 768 KB of each code block is locked per 64 KB super sector, the last 256 KB
- * (and the data flash) per 8 KB sector. */
+/* Return the PFLASH lock register and bit covering a flash address */
 static volatile uint32_t* RAMFUNCTION flash_lock_reg(uint32_t address,
     uint32_t *bit)
 {
-    uint32_t blk, off;
+    uint32_t blk;
+    int super;
 
-    if (address >= FLASH_DATA_BASE) {
-        *bit = 1UL << ((address - FLASH_DATA_BASE) / FLASH_SECTOR_SIZE);
-        return &PFLASH_SPELOCK(4);
-    }
-    blk = (address - FLASH_BASE) / FLASH_BLOCK_SIZE;
-    off = (address - FLASH_BASE) % FLASH_BLOCK_SIZE;
-    if (off < FLASH_SUPER_SECTOR_AREA) {
-        *bit = 1UL << (off / FLASH_SUPER_SECTOR_SIZE);
+    *bit = flash_lock_bit(address, &blk, &super);
+    if (super)
         return &PFLASH_SSPELOCK(blk);
-    }
-    *bit = 1UL << ((off - FLASH_SUPER_SECTOR_AREA) / FLASH_SECTOR_SIZE);
     return &PFLASH_SPELOCK(blk);
 }
 
