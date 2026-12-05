@@ -523,7 +523,8 @@ static int cmd_update_xmodem(void)
     {
         char c;
         delay_ms(3000);  /* Wait for sender to give up */
-        while (uart_read(&c) > 0) {}  /* Drain RX buffer */
+        /* The RX interrupt holds what arrived: drain its buffer */
+        while (uart_getc(&c) > 0) {}
     }
 
     printf("\r\nTransfer %s\r\n", (ret == 0) ? "complete!" : "failed.");
