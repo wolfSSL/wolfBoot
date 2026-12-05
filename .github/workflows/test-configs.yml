@@ -650,6 +650,13 @@ jobs:
       arch: arm
       config-file: ./config/examples/mcxe31b.config
 
+  nxp_mcxe31b_no_uart_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/mcxe31b.config
+      make-args: DEBUG_UART=0
+
   max32666_test:
     uses: ./.github/workflows/test-build.yml
     with:

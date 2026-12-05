@@ -1861,6 +1861,10 @@ ifeq ($(ENABLE_WOLFIP),1)
       CFLAGS+=-DNXP_MCXE_ENET_STATS=1
     endif
   else ifeq ($(TARGET),mcxe31b)
+    # The network test is started and reports on the console
+    ifneq ($(DEBUG_UART),1)
+      $(error ENABLE_WOLFIP=1 on mcxe31b needs DEBUG_UART=1)
+    endif
     WOLFIP_PORT:=nxp_mcxe_emac
     WOLFIP_PORT_OBJ:=nxp_mcxe_emac.o
     # wolfIP state in SRAM, EMAC rings in the DTCM (ARM-mcxe31b-wolfip.ld)
