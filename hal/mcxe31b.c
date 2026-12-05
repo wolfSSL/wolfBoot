@@ -82,18 +82,21 @@ const uint32_t __attribute__((section(".ivt"))) mcxe31b_ivt[64] = {
 #define CLOCK_TIMEOUT 1000000
 
 /* Enable a partition 1 peripheral clock by its MC_ME clock request number */
-static void mc_me_clock_enable(uint32_t req)
+/* Returns 0 when the clock runs, -1 when it does not start */
+static int mc_me_clock_enable(uint32_t req)
 {
     uint32_t cofb = req / 32;
     uint32_t bit = 1UL << (req % 32);
+    uint32_t timeout = CLOCK_TIMEOUT;
 
     if (MC_ME_PRTN1_COFB_STAT(cofb) & bit)
-        return;
+        return 0;
     MC_ME_PRTN1_COFB_CLKEN(cofb) |= bit;
     MC_ME_PRTN1_PUPD = MC_ME_PRTN_PUPD_PCUD;
     MC_ME_CTL_KEY = MC_ME_CTL_KEY_KEY;
     MC_ME_CTL_KEY = MC_ME_CTL_KEY_INVKEY;
-    while (!(MC_ME_PRTN1_COFB_STAT(cofb) & bit)) {}
+    while (!(MC_ME_PRTN1_COFB_STAT(cofb) & bit) && --timeout) {}
+    return (timeout == 0) ? -1 : 0;
 }
 
 /* Busy wait for at least n core cycles */
@@ -121,8 +124,10 @@ static int clock_init(void)
     if (MC_CGM_CSS_SELSTAT(MC_CGM_MUX0_CSS) == MC_CGM_SEL_PLL_PHI0)
         return 0;
 
-    mc_me_clock_enable(MC_ME_REQ_FXOSC);
-    mc_me_clock_enable(MC_ME_REQ_PLL);
+    if (mc_me_clock_enable(MC_ME_REQ_FXOSC) != 0 ||
+            mc_me_clock_enable(MC_ME_REQ_PLL) != 0) {
+        return -1;
+    }
 
     /* Last mile regulator: it supplies the core above FIRC speed. Start the
      * V15 ballast, wait for its soft start and for V15, then hand over. */
@@ -177,7 +182,13 @@ static int clock_init(void)
     for (i = 0; i < MC_CGM_MUX0_NUM_DIV; i++)
         MC_CGM_MUX0_DC(i) = MC_CGM_DC_DE | MC_CGM_DC_DIV(mux0_div[i]);
     MC_CGM_MUX0_DIV_TRIG = 0xFFFFFFFFUL;
-    while (MC_CGM_MUX0_DIV_UPD_STAT & MC_CGM_DIV_UPD_STAT_DIV_STAT) {}
+    timeout = CLOCK_TIMEOUT;
+    while ((MC_CGM_MUX0_DIV_UPD_STAT & MC_CGM_DIV_UPD_STAT_DIV_STAT) &&
+            --timeout) {}
+    /* Still on FIRC, with whatever dividers took effect: the UART reads
+     * them back */
+    if (timeout == 0)
+        return -1;
 
     MC_CGM_MUX0_CSC = MC_CGM_CSC_SELCTL(MC_CGM_SEL_PLL_PHI0) |
                       MC_CGM_CSC_CLK_SW;
@@ -307,7 +318,9 @@ void uart_init(void)
         }
     }
 
-    mc_me_clock_enable(MC_ME_REQ_LPUART5);
+    /* An LPUART5 without clock faults on access: leave it alone */
+    if (mc_me_clock_enable(MC_ME_REQ_LPUART5) != 0)
+        return;
 
     /* Pin mux: TX output, RX input routed through IMCR */
     SIUL2_MSCR(UART_TX_PAD) = SIUL2_MSCR_OBE | SIUL2_MSCR_SSS(UART_TX_SSS);
@@ -356,7 +369,26 @@ int RAMFUNCTION uart_read(char* c)
 
 #endif /* DEBUG_UART */
 
-/* Return the PFLASH lock register and bit covering a flash address. The first
+/* Non-zero when [address, address + len) lies in the code flash or in the
+ * data flash */
+static int RAMFUNCTION flash_range_ok(uint32_t address, uint32_t len)
+{
+    if (address >= FLASH_BASE &&
+            address - FLASH_BASE <= FLASH_NUM_BLOCKS * FLASH_BLOCK_SIZE &&
+            len <= FLASH_NUM_BLOCKS * FLASH_BLOCK_SIZE -
+                   (address - FLASH_BASE)) {
+        return 1;
+    }
+    if (address >= FLASH_DATA_BASE &&
+            address - FLASH_DATA_BASE <= FLASH_DATA_SIZE &&
+            len <= FLASH_DATA_SIZE - (address - FLASH_DATA_BASE)) {
+        return 1;
+    }
+    return 0;
+}
+
+/* Return the PFLASH lock register and bit covering a flash address
+ * (checked by flash_range_ok()). The first
  * 768 KB of each code block is locked per 64 KB super sector, the last 256 KB
  * (and the data flash) per 8 KB sector. */
 static volatile uint32_t* RAMFUNCTION flash_lock_reg(uint32_t address,
@@ -529,6 +561,9 @@ int RAMFUNCTION hal_flash_write(uint32_t address, const uint8_t *data, int len)
     uint32_t qpage, start, end, off, mask;
     int ret;
 
+    /* flash_lock_reg() indexes the lock registers by address */
+    if (len < 0 || !flash_range_ok(address, (uint32_t)len))
+        return -1;
     while (len > 0) {
         qpage = address & ~(FLASH_QUAD_PAGE_SIZE - 1);
         start = address - qpage;
@@ -567,6 +602,12 @@ int RAMFUNCTION hal_flash_erase(uint32_t address, int len)
         return -1;
 
     address &= ~(FLASH_SECTOR_SIZE - 1);
+    /* Whole sectors from the aligned address. flash_lock_reg() indexes the
+     * lock registers by address. */
+    if (!flash_range_ok(address, ((uint32_t)len + FLASH_SECTOR_SIZE - 1U) &
+                                 ~(FLASH_SECTOR_SIZE - 1U))) {
+        return -1;
+    }
     while (len > 0) {
         ret = flash_erase_sector(address);
         if (ret != 0)
