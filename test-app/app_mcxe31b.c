@@ -516,7 +516,8 @@ static int cmd_update_xmodem(void)
     /* Wait for sender to finish and drain any pending RX data.
      * This prevents printf output from mixing with XMODEM retransmits. */
     delay_ms(3000);  /* Wait for sender to give up */
-    while (uart_read(&c) > 0) {}  /* Drain RX buffer */
+    /* The RX interrupt holds what arrived: drain its buffer */
+    while (uart_getc(&c) > 0) {}
 
     printf("\r\nTransfer %s\r\n", (ret == 0) ? "complete!" : "failed.");
     printf("XMODEM stats: recv=%lu, crc_fail=%lu, num_fail=%lu, soh_fail=%lu, timeouts=%lu\r\n",
@@ -625,10 +626,7 @@ static int cmd_status(const char *args)
 
     ret = wolfBoot_get_partition_state(PART_BOOT, &boot_state);
     if (ret == 0) {
-        printf("  State: %s (0x%02X)\r\n",
-               (boot_state == IMG_STATE_SUCCESS) ? "SUCCESS" :
-               (boot_state == IMG_STATE_TESTING) ? "TESTING" :
-               (boot_state == IMG_STATE_UPDATING) ? "UPDATING" : "NEW",
+        printf("  State: %s (0x%02X)\r\n", part_state_name(boot_state, ret),
                boot_state);
     } else {
         printf("  State: (no trailer)\r\n");
@@ -639,10 +637,7 @@ static int cmd_status(const char *args)
 
     ret = wolfBoot_get_partition_state(PART_UPDATE, &update_state);
     if (ret == 0) {
-        printf("  State: %s (0x%02X)\r\n",
-               (update_state == IMG_STATE_SUCCESS) ? "SUCCESS" :
-               (update_state == IMG_STATE_TESTING) ? "TESTING" :
-               (update_state == IMG_STATE_UPDATING) ? "UPDATING" : "NEW",
+        printf("  State: %s (0x%02X)\r\n", part_state_name(update_state, ret),
                update_state);
     } else {
         printf("  State: (no trailer)\r\n");
