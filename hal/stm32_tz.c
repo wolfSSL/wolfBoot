@@ -38,6 +38,18 @@
 #include "image.h"
 #include "hal.h"
 #include "target.h"
+
+#ifdef TARGET_stm32h5
+    #define FLASH_BANKS_SWAPPED() \
+        ((FLASH_OPTSR_CUR & FLASH_OPTSR_SWAP_BANK) >> 31)
+#elif defined(TARGET_stm32u5)
+    #define FLASH_BANKS_SWAPPED() \
+        ((FLASH_OPTR & FLASH_OPTR_SWAP_BANK) != 0)
+#elif defined(DUALBANK_SWAP) && defined(__ARM_FEATURE_CMSE) && \
+    (__ARM_FEATURE_CMSE == 3U)
+    #error "DUALBANK_SWAP with TrustZone is not supported on this target"
+#endif
+
 #if defined (__ARM_FEATURE_CMSE) && (__ARM_FEATURE_CMSE == 3U) && (!defined(FLAGS_HOME) || !defined(DISABLE_BACKUP))
 
 
@@ -117,9 +129,9 @@ void hal_tz_claim_nonsecure_area(uint32_t address, int len)
         bank = 1;
     }
     page_n = start_page_n;
-#ifdef TARGET_stm32h5
+#if defined(TARGET_stm32h5) || defined(TARGET_stm32u5)
     /* Take into account current swap configuration */
-    if ((FLASH_OPTSR_CUR & FLASH_OPTSR_SWAP_BANK) >> 31)
+    if (FLASH_BANKS_SWAPPED())
         bank = !bank;
 #endif
     while (address < end) {
@@ -155,7 +167,7 @@ void hal_tz_release_nonsecure_area(void)
     uint32_t addr;
     int bank_swp = 0;
     /* Take into account current swap configuration */
-    if ((FLASH_OPTSR_CUR & FLASH_OPTSR_SWAP_BANK) >> 31)
+    if (FLASH_BANKS_SWAPPED())
         bank_swp = 1;
 
     /* Bank 1 */
@@ -393,6 +405,14 @@ void hal_tz_sau_init(void)
     sau_init_region(1, WOLFBOOT_PARTITION_BOOT_ADDRESS,
             WOLFBOOT_PARTITION_BOOT_ADDRESS + WOLFBOOT_PARTITION_SIZE - 1,
             0);
+
+#if defined(TARGET_stm32u5) && defined(DUALBANK_SWAP)
+    /* Non-secure: update partition. A secure access to a non-secure flash
+     * page reads as zero, so it is accessed through a non-secure window. */
+    sau_init_region(4, WOLFBOOT_PARTITION_UPDATE_ADDRESS,
+            WOLFBOOT_PARTITION_UPDATE_ADDRESS + WOLFBOOT_PARTITION_SIZE - 1,
+            0);
+#endif
 
     /* Non-secure RAM region in SRAM1/SRAM2 */
     sau_init_region(2, 0x20020000, 0x2003FFFF, 0);
