@@ -24,9 +24,11 @@
 
 #include <stdint.h>
 #include <string.h>
+#ifndef WOLFBOOT_UNIT_TEST_FLASH
 #include "image.h"
 #include "hal.h"
 #include "printf.h"
+#endif
 
 /* Override RAMFUNCTION for test-app: when RAM_CODE is set but not __WOLFBOOT,
  * we still need flash functions to run from RAM for self-programming. */
@@ -51,6 +53,15 @@
     __asm__ volatile ("cpsid i" ::: "memory")
 
 #include "mcxe31b.h"
+
+/* Reads of the flash array. tools/unit-tests/unit-flash-mcxe31b.c compiles
+ * only the flash logic (WOLFBOOT_UNIT_TEST_FLASH) and maps this onto its
+ * flash model. */
+#ifndef FLASH_PTR
+#define FLASH_PTR(addr) ((const void *)(uintptr_t)(addr))
+#endif
+
+#ifndef WOLFBOOT_UNIT_TEST_FLASH
 
 /* ============== Image Vector Table (IVT) ============== */
 /* The Secure BAF boot ROM scans for this 256-byte structure at the start of
@@ -368,6 +379,7 @@ int RAMFUNCTION uart_read(char* c)
 }
 
 #endif /* DEBUG_UART */
+#endif /* !WOLFBOOT_UNIT_TEST_FLASH */
 
 /* Non-zero when [address, address + len) lies in the code flash or in the
  * data flash */
@@ -387,6 +399,7 @@ static int RAMFUNCTION flash_range_ok(uint32_t address, uint32_t len)
     return 0;
 }
 
+#ifndef WOLFBOOT_UNIT_TEST_FLASH
 /* Return the PFLASH lock register and bit covering a flash address
  * (checked by flash_range_ok()). The first
  * 768 KB of each code block is locked per 64 KB super sector, the last 256 KB
@@ -549,6 +562,7 @@ void hal_prepare_boot(void)
      * caches off */
     cache_disable();
 }
+#endif /* !WOLFBOOT_UNIT_TEST_FLASH */
 
 /* Program any length at any address. Writes are split per quad page; each
  * 64-bit ECC segment that changes is merged with the current flash contents
@@ -571,13 +585,13 @@ int RAMFUNCTION hal_flash_write(uint32_t address, const uint8_t *data, int len)
         if (end > FLASH_QUAD_PAGE_SIZE)
             end = FLASH_QUAD_PAGE_SIZE;
 
-        memcpy(buf, (const void *)qpage, FLASH_QUAD_PAGE_SIZE);
+        memcpy(buf, FLASH_PTR(qpage), FLASH_QUAD_PAGE_SIZE);
         memcpy(buf + start, data, end - start);
 
         mask = 0;
         for (off = start & ~(FLASH_DWORD_SIZE - 1); off < end;
                 off += FLASH_DWORD_SIZE) {
-            if (memcmp(buf + off, (const void *)(qpage + off),
+            if (memcmp(buf + off, FLASH_PTR(qpage + off),
                     FLASH_DWORD_SIZE) != 0) {
                 mask |= 3UL << (off / 4);
             }
@@ -618,6 +632,7 @@ int RAMFUNCTION hal_flash_erase(uint32_t address, int len)
     return 0;
 }
 
+#ifndef WOLFBOOT_UNIT_TEST_FLASH
 void RAMFUNCTION hal_flash_unlock(void)
 {
 }
@@ -625,3 +640,4 @@ void RAMFUNCTION hal_flash_unlock(void)
 void RAMFUNCTION hal_flash_lock(void)
 {
 }
+#endif /* !WOLFBOOT_UNIT_TEST_FLASH */
