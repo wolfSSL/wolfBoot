@@ -1,4 +1,4 @@
-﻿# wolfBoot Key Tools
+# wolfBoot Key Tools
 
 `keygen` and `sign` are two command line tools to be used on a PC (or automated
 server) environment to manage wolfBoot private keys and sign the initial
@@ -175,7 +175,7 @@ If none of the following is used, '--sha256' is assumed by default.
 
   * `--sha256` Use sha256 for digest calculation on binary images and public keys.
 
-  * `--sha348` Use sha384 for digest calculation on binary images and public keys.
+  * `--sha384` Use sha384 for digest calculation on binary images and public keys.
 
   * `--sha3` Use sha3-384 for digest calculation on binary images and public keys.
 
@@ -235,8 +235,8 @@ $ tools/keytools/sign --wolfboot-update wolfboot.bin key.der 1
 # Produces wolfboot_v1_signed.bin (header + firmware)
 ```
 
-For complete documentation of the self-header feature — including
-configuration, update flow, and runtime verification — see
+For complete documentation of the self-header feature - including
+configuration, update flow, and runtime verification - see
 [firmware_update.md](firmware_update.md#self-header-persisting-the-bootloader-manifest).
 
 #### Compressed images

@@ -39,7 +39,7 @@ jobs:
 
       - name: Sign the image with a custom TLV
         run: |
-          tools/keytools/sign --ed25519 --custom-tlv-buffer 0x0034 AABBCCDDEEFF0011223344 test-app/image.elf wolfboot_signing_private_key.der 1
+          tools/keytools/sign --ed25519 --custom-tlv-buffer 0x0030 AABBCCDDEEFF0011223344 test-app/image.elf wolfboot_signing_private_key.der 1
 
       - name: Re-assemble the internal_flash.dd image file
         run: |
@@ -83,7 +83,7 @@ jobs:
         run: |
           VAL=`printf 'A5%.0s' $(seq 1 300)`
           head -c 300 /dev/zero | tr '\0' '\245' > large_tlv.bin
-          IMAGE_HEADER_SIZE=2048 tools/keytools/sign --ed25519 --custom-tlv-buffer 0x0034 $VAL --custom-tlv-file 0x0035 large_tlv.bin test-app/image.elf wolfboot_signing_private_key.der 1
+          IMAGE_HEADER_SIZE=2048 tools/keytools/sign --ed25519 --custom-tlv-buffer 0x0030 $VAL --custom-tlv-file 0x0031 large_tlv.bin test-app/image.elf wolfboot_signing_private_key.der 1
 
       - name: Re-assemble the internal_flash.dd image file
         run: |
@@ -93,6 +93,6 @@ jobs:
         run: |
           [ x`./wolfboot.elf get_tlv 2>/dev/null| tail -1` = x`printf 'A5%.0s' $(seq 1 300)` ]
 
-      - name: Run get_tlv simulator test on the 300-byte file TLV (tag 0x35)
+      - name: Run get_tlv simulator test on the 300-byte file TLV (tag 0x31)
         run: |
-          [ x`./wolfboot.elf get_tlv=53 2>/dev/null| tail -1` = x`printf 'A5%.0s' $(seq 1 300)` ]
+          [ x`./wolfboot.elf get_tlv=49 2>/dev/null| tail -1` = x`printf 'A5%.0s' $(seq 1 300)` ]

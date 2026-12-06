@@ -49,7 +49,7 @@ Each **Type** has a different meaning, and integrate information about the firmw
   - A 'timestamp' Tag (type: 0x0002, size 8 Bytes) indicating the timestamp in unix seconds for the creation of the firmware
   - A 'sha digest' Tag (type: 0x0003, size: digest size (32 Bytes for SHA256)) used for integrity check of the firmware
   - A 'firmware signature' Tag (type: 0x0020, size: 64 Bytes) used to validate the signature stored with the firmware against a known public key
-  - A 'firmware type' Tag (type: 0x0030, size: 2 Bytes) used to identify the type of firmware, and the authentication mechanism in use.
+  - A 'firmware image type' Tag (type: 0x0004, size: 2 Bytes) used to identify the type of firmware, and the authentication mechanism in use.
 
 A compressed image carries three additional Tags (see [Compression.md](Compression.md)):
 
@@ -80,17 +80,17 @@ The syntax for `--custom-tlv` option is also documented in [docs/Signing.md](/do
 This example adds a custom field when the signing tool is used to sign the firmware image:
 
 ```bash
-./tools/keytools/sign --ed25519 --custom-tlv 0x34 4 0xAABBCCDD test-app/image.bin wolfboot_signing_private_key.der 4
+./tools/keytools/sign --ed25519 --custom-tlv 0x30 4 0xAABBCCDD test-app/image.bin wolfboot_signing_private_key.der 4
 ```
 
-The output image `test-app/image_v4_signed.bin` will contain the custom field with tag `0x34` with length `4` and value `0xAABBCCDD`.
+The output image `test-app/image_v4_signed.bin` will contain the custom field with tag `0x30` with length `4` and value `0xAABBCCDD`.
 
 From the bootloader code, we can then retrieve the value of the custom field using the `wolfBoot_find_header` function:
 
 ```c
 uint32_t value;
 uint8_t* ptr = NULL;
-uint16_t tlv = 0x34;
+uint16_t tlv = 0x30;
 uint8_t* imageHdr = (uint8_t*)WOLFBOOT_PARTITION_BOOT_ADDRESS + IMAGE_HEADER_OFFSET;
 uint16_t size = wolfBoot_find_header(imageHdr, tlv, &ptr);
 if (size > 0 && ptr != NULL) {
