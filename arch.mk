@@ -1116,6 +1116,31 @@ ifeq ($(ARCH),ARM)
      # (full bitstream). Enable with FPGA_BITSTREAM=1 (opt-in).
   endif
 
+  ifeq ($(TARGET),imx6sl)
+     # NXP i.MX 6SoloLite (Cortex-A9, ARMv7-A). Loaded into DDR by the boot
+     # ROM, which runs the DCD from the image header; see hal/imx6sl.{c,h,ld}.
+     CORTEX_A9=1
+     UPDATE_OBJS:=src/update_ram.o
+     CFLAGS+=-DWOLFBOOT_DUALBOOT -fno-builtin -ffreestanding
+     ifneq ($(filter 1,$(DISK_SDCARD) $(DISK_EMMC)),)
+       OBJS+=hal/imx_usdhc_sdhci.o
+       # Card detect is a GPIO (SD2_DAT7), so PRES_STATE CINS never sets.
+       CFLAGS+=-DSDHCI_FORCE_CARD_DETECT
+       ifeq ($(IMX6SL_SDHCI_PIO),1)
+         CFLAGS+=-DSDHCI_SDMA_DISABLED
+       endif
+       # SDMA reads only into whole 32-byte L1 lines (see disk_read).
+       CFLAGS+=-DSDHCI_DMA_ALIGN=32
+       DISK_BLOCK_SIZE ?= 65536
+       CFLAGS+=-DDISK_BLOCK_SIZE=$(DISK_BLOCK_SIZE)
+       # Optional SD clock ceiling in kHz; by default the card runs at the
+       # 49.5 MHz high-speed rate (198 MHz root / 4).
+       ifneq ($(IMX6SL_USDHC_MAX_CLK_KHZ),)
+         CFLAGS+=-DIMX6SL_USDHC_MAX_CLK_KHZ=$(IMX6SL_USDHC_MAX_CLK_KHZ)
+       endif
+     endif
+  endif
+
   ifeq ($(TARGET),va416x0)
     CFLAGS+=-I$(WOLFBOOT_ROOT)/hal/vorago/ \
             -I$(VORAGO_SDK_DIR)/common/drivers/hdr/ \
@@ -1166,8 +1191,8 @@ else ifeq ($(CORTEX_A5),1)
   endif
 else
 ifeq ($(CORTEX_A9),1)
-  # Cortex-A9 (ARMv7-A, 32-bit) - Zynq-7000.
-  # Build in ARM state (-marm); reset vector lands in ARM mode after FSBL.
+  # Cortex-A9 (ARMv7-A, 32-bit) - Zynq-7000, i.MX 6SoloLite.
+  # Build in ARM state (-marm); reset vector lands in ARM mode.
   # Note: do not filter out -mthumb from CFLAGS/LDFLAGS - that converts the
   # variables to simple-expansion flavor and breaks lazy $(LSCRIPT) expansion
   # in test-app/Makefile. -marm appended later wins over -mthumb anyway.
@@ -1180,9 +1205,9 @@ ifeq ($(CORTEX_A9),1)
   # invalidate, async-abort enable for any ARMv7-A target).
   OBJS+=src/boot_arm32.o src/boot_arm32_start.o
   # Linux/U-Boot payload: enable MMU + FDT codepaths in update_ram.c so DTBs
-  # can be loaded from a separate signed PART_DTS_BOOT partition. The MMU
-  # itself stays inherited from FSBL's flat 1:1 mapping; wolfBoot does not
-  # manage page tables on Cortex-A9.
+  # can be loaded from a separate signed PART_DTS_BOOT partition. On Zynq-7000
+  # the MMU stays inherited from FSBL's flat 1:1 mapping; the i.MX 6SoloLite
+  # HAL builds its own 1:1 section table.
   ifeq ($(MMU),1)
     CFLAGS+=-DMMU -DWOLFBOOT_FDT
     OBJS+=src/fdt.o
@@ -1192,8 +1217,8 @@ ifeq ($(CORTEX_A9),1)
   # build, not just the disk-boot variant below.
   OBJS+=src/gpt.o
   # SD card / eMMC boot: swap the update_ram loader for update_disk + GPT.
-  # The SDHCI HAL hooks live in hal/zynq7000.c and translate the generic
-  # Cadence-layout driver to the Arasan SDHCI v2.0 controller.
+  # The SDHCI hooks translate the generic Cadence-layout driver: Arasan
+  # SDHCI v2.0 in hal/zynq7000.c, uSDHC in hal/imx_usdhc_sdhci.c.
   ifneq ($(filter 1,$(DISK_SDCARD) $(DISK_EMMC)),)
     CFLAGS+=-DWOLFBOOT_UPDATE_DISK -DMAX_DISKS=1
     UPDATE_OBJS:=src/update_disk.o
@@ -1206,6 +1231,8 @@ ifeq ($(CORTEX_A9),1)
     ifneq ($(NO_ARM_ASM),1)
       OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/port/arm/armv8-32-sha256-asm.o
       OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/port/arm/armv8-32-sha256-asm_c.o
+      OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/port/arm/armv8-32-sha512-asm.o
+      OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/port/arm/armv8-32-sha512-asm_c.o
       CFLAGS+=-DWOLFSSL_SP_ARM32_ASM -DWOLFSSL_ARMASM -DWOLFSSL_ARMASM_NO_HW_CRYPTO \
               -DWOLFSSL_ARM_ARCH=7 -DWOLFSSL_ARMASM_INLINE -DWOLFSSL_ARMASM_NO_NEON
     endif

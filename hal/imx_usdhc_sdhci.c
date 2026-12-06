@@ -19,7 +19,8 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1335, USA
  */
 
-/* i.MX uSDHC -> SDHCI shim, shared by the i.MX 8QuadMax and i.MX 8M Mini HALs.
+/* i.MX uSDHC -> SDHCI shim, shared by the i.MX 8QuadMax, i.MX 8M Mini, S32G2
+ * and i.MX 6SoloLite HALs.
  * src/sdhci.c uses only sdhci_reg_read/write: transfer mode in MIX_CTRL, width
  * in PROT_CTRL, DVS/SDCLKFS divider, no error summary, DMA err 25->28. */
 
@@ -39,13 +40,27 @@
 #include "hal/imx8mm.h"
 #elif defined(TARGET_s32g2)
 #include "hal/s32g2.h"
+#elif defined(TARGET_imx6sl)
+#include "hal/imx6sl.h"
 #else
 #error "hal/imx_usdhc_sdhci.c: unsupported target"
 #endif
 
 #if defined(DISK_SDCARD) || defined(DISK_EMMC)
 #include "sdhci.h"
+#ifdef __aarch64__
 #include "aarch64_arch.h"
+#else
+#include "hal.h"
+static inline uint64_t timer_deadline_us(uint32_t us)
+{
+    return hal_get_timer_us() + us;
+}
+static inline int timer_expired(uint64_t deadline)
+{
+    return hal_get_timer_us() > deadline;
+}
+#endif
 
 #if !defined(IMX_USDHC_BASE) || !defined(IMX_USDHC_PERCLK_HZ)
 #error "IMX_USDHC_BASE and IMX_USDHC_PERCLK_HZ must be set by the SoC header"

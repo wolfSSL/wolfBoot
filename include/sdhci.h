@@ -52,6 +52,14 @@
 #define SDHCI_DMA_THRESHOLD     (4U * 1024U)
 #endif
 
+/* Alignment disk_read() needs to read straight into the caller's buffer.
+ * A target that invalidates the cache after an SDMA read sets its cache
+ * line size, so the buffer never shares a line with other data; anything
+ * less aligned goes through the PIO bounce block. */
+#ifndef SDHCI_DMA_ALIGN
+#define SDHCI_DMA_ALIGN         4U
+#endif
+
 /* Disk test block address (platform should override) */
 #ifndef DISK_TEST_BLOCK_ADDR
 #define DISK_TEST_BLOCK_ADDR    149504  /* ~76MB offset */
@@ -394,6 +402,7 @@
 /* SD/MMC OCR register bits */
 #define SDCARD_ACMD41_HCS       (1U << 30)
 #define SDCARD_REG_OCR_READY    (1U << 31)
+#define SDCARD_REG_OCR_CCS      (1U << 30)  /* clear: SDSC, byte addressed */
 #define SDCARD_REG_OCR_S18RA    (1U << 24)
 #define SDCARD_REG_OCR_XPC      (1U << 28)
 #define SDCARD_REG_OCR_2_9_3_0  (1U << 17)

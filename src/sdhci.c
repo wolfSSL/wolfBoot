@@ -79,6 +79,7 @@ static uint32_t g_sector_count;
 static uint32_t g_sector_size;
 static uint32_t g_bus_width = 1;
 static uint32_t g_rca = 0; /* SD Card Relative Address */
+static int g_sd_byte_addr = 0; /* SDSC: data commands take a byte address */
 #ifdef DISK_SDCARD
 /* Set once sdhci_uhs_recover() has switched the host to 1.8V signaling.
  * SD-only: UHS-I signaling does not apply to eMMC. */
@@ -1003,6 +1004,8 @@ static int sdcard_card_init(uint32_t acmd41_arg, uint32_t *ocr_reg)
 
 /* Forward declarations for SD card functions */
 static int sdcard_set_bus_width(uint32_t bus_width);
+/* sdcard_set_function(): the card refused the CMD6 check, nothing changed */
+#define SDCARD_FUNC_UNSUPPORTED 1
 static int sdcard_set_function(uint32_t function_number, uint32_t group_number);
 
 /* A card that answers ACMD41 forever without setting OCR ready must
@@ -1021,6 +1024,7 @@ static int sdcard_card_full_init(void)
     uint32_t ctrl_volts, card_volts;
     uint32_t irq_restore;
     int xpc, si8r;
+    int high_speed = 0;
 
     /* Set power to 3.3v and send init commands */
     ctrl_volts = SDHCI_SRS10_BVS_3_3V; /* default to 3.3v */
@@ -1111,6 +1115,10 @@ static int sdcard_card_full_init(void)
     }
 
     if (status == 0) {
+        g_sd_byte_addr = ((reg & SDCARD_REG_OCR_CCS) == 0);
+    }
+
+    if (status == 0) {
         /* Get card identification */
         status = sdhci_cmd(MMC_CMD2_ALL_SEND_CID, 0, SDHCI_RESP_R2);
     }
@@ -1187,10 +1195,21 @@ static int sdcard_card_full_init(void)
     }
 
     if (status == 0) {
-        /* set UHS mode to SDR25 and driver strength to Type B */
+        /* The SCR read set the block length to 8. SDHC/SDXC cards ignore
+         * that, but an SDSC card keeps it for every later read. */
+        status = sdhci_cmd(SD_CMD16, SDHCI_BLOCK_SIZE, SDHCI_RESP_R1);
+    }
+
+    if (status == 0) {
+        /* set UHS mode to SDR25 and driver strength to Type B. A card that
+         * refuses the check (SD 1.01 has no CMD6) stays at default speed. */
         uint32_t card_access_mode = SDCARD_SWITCH_ACCESS_MODE_SDR25;
         status = sdcard_set_function(card_access_mode, 1);
-        if (status == 0) {
+        high_speed = (status == 0);
+        if (status == SDCARD_FUNC_UNSUPPORTED) {
+            status = 0;
+        }
+        if (high_speed) {
             /* set driver strength */
             reg = SDHCI_REG(SDHCI_SRS15);
             reg &= ~SDHCI_SRS15_DSS_MASK;
@@ -1209,8 +1228,11 @@ static int sdcard_card_full_init(void)
     }
 
     if (status == 0) {
-        if (sdhci_set_clock(SDHCI_CLK_50MHZ) == 0) {
-            wolfBoot_printf("UHS-I: failed to set 50MHz clock\n");
+        /* Leave the 400 kHz identification clock: 50 MHz in high speed,
+         * 25 MHz at default speed */
+        uint32_t clock_khz = high_speed ? SDHCI_CLK_50MHZ : SDHCI_CLK_25MHZ;
+        if (sdhci_set_clock(clock_khz) == 0) {
+            wolfBoot_printf("SD: failed to set %dkHz clock\n", clock_khz);
             status = -1;
         }
     }
@@ -1301,18 +1323,20 @@ static int sdcard_send_switch_function(uint32_t mode, uint32_t function_number,
     return status;
 }
 
-/* Set SD card function (check first, then switch) */
+/* Set SD card function (check first, then switch). Returns 0 once switched,
+ * SDCARD_FUNC_UNSUPPORTED when the check fails, negative when the switch
+ * itself fails and the card may be part way into the new mode. */
 static int sdcard_set_function(uint32_t function_number, uint32_t group_number)
 {
     /* send check first */
     int status = sdcard_send_switch_function(SDCARD_SWITCH_FUNC_MODE_CHECK,
         function_number, group_number);
-    if (status == 0) {
-        /* send switch function */
-        status = sdcard_send_switch_function(SDCARD_SWITCH_FUNC_MODE_SWITCH,
-            function_number, group_number);
+    if (status != 0) {
+        return SDCARD_FUNC_UNSUPPORTED;
     }
-    return status;
+    /* send switch function */
+    return sdcard_send_switch_function(SDCARD_SWITCH_FUNC_MODE_SWITCH,
+        function_number, group_number);
 }
 
 #endif /* DISK_SDCARD */
@@ -1631,6 +1655,16 @@ static int sdhci_transfer(int dir, uint32_t cmd_index, uint32_t block_addr,
 
     /* Get block count (round up) */
     block_count = (sz + (SDHCI_BLOCK_SIZE - 1)) / SDHCI_BLOCK_SIZE;
+
+    if (g_sd_byte_addr && (cmd_index == MMC_CMD17_READ_SINGLE ||
+            cmd_index == MMC_CMD18_READ_MULTIPLE ||
+            cmd_index == MMC_CMD24_WRITE_SINGLE ||
+            cmd_index == MMC_CMD25_WRITE_MULTIPLE)) {
+        if (block_addr > (0xFFFFFFFFU / SDHCI_BLOCK_SIZE)) {
+            return -1; /* beyond any SDSC card (2 GB) */
+        }
+        block_addr *= SDHCI_BLOCK_SIZE;
+    }
 
 #ifdef DEBUG_SDHCI
     wolfBoot_printf("sdhci_%s: cmd:%d, addr:0x%08X, buf:%p, sz:%d (%d blocks)\n",
@@ -2192,7 +2226,7 @@ int disk_read(int drv, uint64_t start, uint32_t count, uint8_t *buf)
         }
         if (read_sz < SDHCI_BLOCK_SIZE || /* last partial */
             start_offset != 0 ||            /* start not block aligned */
-            ((uintptr_t)buf % 4) != 0)      /* buf not 4-byte aligned */
+            ((uintptr_t)buf % SDHCI_DMA_ALIGN) != 0) /* buf not aligned */
         {
             if (read_sz > (SDHCI_BLOCK_SIZE - start_offset)) {
                 read_sz = SDHCI_BLOCK_SIZE - start_offset;
