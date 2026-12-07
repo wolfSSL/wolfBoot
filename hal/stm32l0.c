@@ -272,9 +272,14 @@ static void clock_pll_on(int powersave)
     (void)cpu_freq; /* not used */
 }
 
+WEAKFUNCTION void hal_ext_flash_init(void)
+{
+}
+
 void hal_init(void)
 {
     clock_pll_on(0);
+    hal_ext_flash_init();
 }
 
 void hal_prepare_boot(void)
