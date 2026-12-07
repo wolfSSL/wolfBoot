@@ -1064,6 +1064,33 @@ static void *open_window_and_write(int type, CK_ULONG tok, CK_ULONG obj,
     return store;
 }
 
+/* Read the object into rd: its length, or VAULT_OBJ_ABSENT. */
+static int read_obj(int type, CK_ULONG tok, CK_ULONG obj, char *rd, int max)
+{
+    memset(rd, 0, max);
+    return vault_obj_read(type, tok, obj, (uint8_t *)rd, max);
+}
+
+static void check_obj(int type, CK_ULONG tok, CK_ULONG obj, const char *want)
+{
+    char rd[64];
+
+    ck_assert_int_eq(read_obj(type, tok, obj, rd, (int)sizeof(rd)),
+        (int)strlen(want) + 1);
+    ck_assert_str_eq(rd, want);
+}
+
+/* Erase and program operations, counted from 1 for each kind, that commit a
+ * sector of an object's payload or of the header, each as the backup sector
+ * then the destination. A close that rewrites an existing object, and a
+ * Store_Remove, commit the object's KEYVAULT_OBJ_SIZE / WOLFBOOT_SECTOR_SIZE
+ * payload sectors, then the header sector. */
+#define OBJ_SECTORS (KEYVAULT_OBJ_SIZE / WOLFBOOT_SECTOR_SIZE)
+#define OP_PAYLOAD_BACKUP 1
+#define OP_PAYLOAD_DEST 2
+#define OP_HEADER_BACKUP (2 * OBJ_SECTORS + 1)
+#define OP_HEADER_DEST (2 * OBJ_SECTORS + 2)
+
 /* A flash erase or program failure while a window commits fails that
  * window's close, so wolfPKCS11 knows the record may not have committed. The
  * failure is not sticky: the next window that commits cleanly succeeds. */
@@ -1261,73 +1288,48 @@ START_TEST(test_open_reports_failed_payload_restore)
 }
 END_TEST
 
-/*
- * Destination failures. A close that rewrites an existing object commits its
- * KEYVAULT_OBJ_SIZE / WOLFBOOT_SECTOR_SIZE payload sectors, then the header
- * sector, each as erase + program of the backup sector followed by erase +
- * program of the destination. These are the operation numbers, counted from
- * 1 for erases and programs separately, of the first payload sector's
- * destination and of the header sector's destination.
- */
-#define CLOSE_OP_PAYLOAD_DEST 2
-#define CLOSE_OP_HEADER_DEST (2 * (KEYVAULT_OBJ_SIZE / WOLFBOOT_SECTOR_SIZE) + 2)
-
 static const char obj1_old[] = "object one, first version";
 static const char obj1_new[] = "object one, second version";
 static const char obj2_data[] = "object two, never rewritten";
 
-/* Read the object into rd: its length, or VAULT_OBJ_ABSENT. */
-static int read_obj(int type, CK_ULONG tok, CK_ULONG obj, char *rd, int max)
-{
-    memset(rd, 0, max);
-    return vault_obj_read(type, tok, obj, (uint8_t *)rd, max);
-}
-
-static void check_obj(int type, CK_ULONG tok, CK_ULONG obj, const char *want)
-{
-    char rd[64];
-
-    ck_assert_int_eq(read_obj(type, tok, obj, rd, (int)sizeof(rd)),
-        (int)strlen(want) + 1);
-    ck_assert_str_eq(rd, want);
-}
-
-/* Blank vault holding object 1 (obj1_old) and object 2 (obj2_data), then an
- * open window rewriting object 1 with obj1_new. Object 2 shares only the
- * header sector with object 1. */
-static void *setup_rewrite(int type, CK_ULONG tok)
+/* An unformatted vault, and a store with nothing cached or open. */
+static void vault_blank(void)
 {
     static uint8_t blank[KEYVAULT_OBJ_SIZE * KEYVAULT_MAX_ITEMS +
                          2 * WOLFBOOT_SECTOR_SIZE];
-    void *store;
 
     memset(blank, 0xEE, sizeof(blank));
     vault_restore_snapshot(blank);
     vault_power_cycle();
+}
+
+/* Blank vault holding object 1 (obj1_old) and object 2 (obj2_data). Object 2
+ * shares only the header sector with object 1. */
+static void setup_two_objects(int type, CK_ULONG tok)
+{
+    void *store;
+
+    vault_blank();
     store = open_window_and_write(type, tok, 1, obj1_old);
     ck_assert_int_eq(wolfPKCS11_Store_CloseCommit(store, 1), 0);
     store = open_window_and_write(type, tok, 2, obj2_data);
     ck_assert_int_eq(wolfPKCS11_Store_CloseCommit(store, 1), 0);
+}
+
+/* setup_two_objects(), then an open window rewriting object 1 with
+ * obj1_new. */
+static void *setup_rewrite(int type, CK_ULONG tok)
+{
+    setup_two_objects(type, tok);
     return open_window_and_write(type, tok, 1, obj1_new);
 }
 
-/* After the failed close: object 2 is intact, object 1 is either the new
- * version or gone, never the old version or a mix, and writing object 1
- * again, as wolfPKCS11 does after a failed commit, stores it. */
-static void check_recovery(int type, CK_ULONG tok, const char *what)
+/* Writing object 1 again, as wolfPKCS11 does after a failed commit, stores
+ * it, and object 2 is intact. */
+static void check_rewrite(int type, CK_ULONG tok, const char *what)
 {
-    char rd[64];
     void *store;
     int ret;
-
-    ret = read_obj(type, tok, 2, rd, (int)sizeof(rd));
-    ck_assert_msg((ret == (int)sizeof(obj2_data)) &&
-        (strcmp(rd, obj2_data) == 0),
-        "%s: object 2 read back %d", what, ret);
-    ret = read_obj(type, tok, 1, rd, (int)sizeof(rd));
-    ck_assert_msg((ret == VAULT_OBJ_ABSENT) ||
-        ((ret == (int)sizeof(obj1_new)) && (strcmp(rd, obj1_new) == 0)),
-        "%s: object 1 read back %d", what, ret);
 
     store = NULL;
     ret = wolfPKCS11_Store_Open(type, tok, 1, 0, &store);
@@ -1341,6 +1343,26 @@ static void check_recovery(int type, CK_ULONG tok, const char *what)
     vault_power_cycle();
     check_obj(type, tok, 1, obj1_new);
     check_obj(type, tok, 2, obj2_data);
+}
+
+/* After the failed close: object 2 is intact, object 1 is the new version,
+ * empty or gone, never the old version or a mix, and check_rewrite() passes.
+ * Empty is what a power loss during the rewrite leaves too: Store_Open
+ * commits the truncation before the payload is erased. */
+static void check_recovery(int type, CK_ULONG tok, const char *what)
+{
+    char rd[64];
+    int ret;
+
+    ret = read_obj(type, tok, 2, rd, (int)sizeof(rd));
+    ck_assert_msg((ret == (int)sizeof(obj2_data)) &&
+        (strcmp(rd, obj2_data) == 0),
+        "%s: object 2 read back %d", what, ret);
+    ret = read_obj(type, tok, 1, rd, (int)sizeof(rd));
+    ck_assert_msg((ret == VAULT_OBJ_ABSENT) || (ret == 0) ||
+        ((ret == (int)sizeof(obj1_new)) && (strcmp(rd, obj1_new) == 0)),
+        "%s: object 1 read back %d", what, ret);
+    check_rewrite(type, tok, what);
 }
 
 /* A destination erase or program that fails, after the backup sector was
@@ -1360,7 +1382,7 @@ START_TEST(test_destination_failure_recovered)
     ck_assert_int_eq(ret, 0);
 
     for (c = 0; c < 4; c++) {
-        int op = (c & 1) ? CLOSE_OP_HEADER_DEST : CLOSE_OP_PAYLOAD_DEST;
+        int op = (c & 1) ? OP_HEADER_DEST : OP_PAYLOAD_DEST;
 
         store = setup_rewrite(type, tok);
         if (c < 2) {
@@ -1402,8 +1424,8 @@ START_TEST(test_partial_destination_write_recovered)
             snprintf(what, sizeof(what), "%s program cut at %d",
                 (c == 0) ? "payload" : "header", cut[i]);
             store = setup_rewrite(type, tok);
-            hal_flash_write_fail = (c == 0) ? CLOSE_OP_PAYLOAD_DEST :
-                CLOSE_OP_HEADER_DEST;
+            hal_flash_write_fail = (c == 0) ? OP_PAYLOAD_DEST :
+                OP_HEADER_DEST;
             hal_flash_write_fail_len = cut[i];
             ck_assert_msg(
                 wolfPKCS11_Store_CloseCommit(store, 1) == STORE_FLASH_E,
@@ -1412,6 +1434,221 @@ START_TEST(test_partial_destination_write_recovered)
             check_recovery(type, tok, what);
         }
     }
+}
+END_TEST
+
+/* A backup sector erase or program that fails stops the commit before the
+ * destination is erased: the destination may hold the only good copy of the
+ * sector. The sectors not committed yet are dropped, so the header is not
+ * committed over a payload sector that was not. */
+START_TEST(test_backup_failure_leaves_destination)
+{
+    const int type = DYNAMIC_TYPE_RSA;
+    const CK_ULONG tok = 135;
+    static const char *what[] = { "payload program", "header program",
+                                  "payload erase", "header erase" };
+    static uint8_t before[KEYVAULT_OBJ_SIZE * KEYVAULT_MAX_ITEMS +
+                          2 * WOLFBOOT_SECTOR_SIZE];
+    void *store;
+    int c;
+    int ret;
+
+    ret = mmap_file(vault_path, vault_base, keyvault_size, NULL);
+    ck_assert_int_eq(ret, 0);
+    ck_assert_int_eq((int)sizeof(before), (int)keyvault_size);
+
+    for (c = 0; c < 4; c++) {
+        int op = (c & 1) ? OP_HEADER_BACKUP : OP_PAYLOAD_BACKUP;
+
+        store = setup_rewrite(type, tok);
+        memcpy(before, vault_base, keyvault_size);
+        if (c < 2) {
+            hal_flash_write_fail = op;
+        } else {
+            hal_flash_erase_fail = op;
+        }
+        ck_assert_msg(wolfPKCS11_Store_CloseCommit(store, 1) == STORE_FLASH_E,
+            "%s: close did not fail", what[c]);
+        ck_assert_int_eq(hal_flash_write_fail, 0);
+        ck_assert_int_eq(hal_flash_erase_fail, 0);
+
+        /* The header sector is untouched. A failed first payload sector
+         * leaves every other sector untouched too. */
+        ck_assert_msg(memcmp(vault_base, before, WOLFBOOT_SECTOR_SIZE) == 0,
+            "%s: header sector changed", what[c]);
+        if ((c & 1) == 0) {
+            ck_assert_msg(memcmp(vault_base + 2 * WOLFBOOT_SECTOR_SIZE,
+                before + 2 * WOLFBOOT_SECTOR_SIZE,
+                keyvault_size - 2 * WOLFBOOT_SECTOR_SIZE) == 0,
+                "%s: payload sectors changed", what[c]);
+        }
+        check_recovery(type, tok, what[c]);
+    }
+}
+END_TEST
+
+/* Store_Open commits the truncated header of an existing object before it
+ * erases the payload. When that commit fails, the Open fails and the erase is
+ * dropped: committed later, under the old size, it would leave the object
+ * reading as erased bytes. The object reads as before the Open when the
+ * backup sector failed, and empty when the header destination did. */
+START_TEST(test_open_fails_when_truncation_fails)
+{
+    const int type = DYNAMIC_TYPE_RSA;
+    const CK_ULONG tok = 138;
+    static const char *what[] = { "backup program", "header program",
+                                  "backup erase", "header erase" };
+    char rd[64];
+    void *store;
+    int c;
+    int ret;
+
+    ret = mmap_file(vault_path, vault_base, keyvault_size, NULL);
+    ck_assert_int_eq(ret, 0);
+
+    for (c = 0; c < 4; c++) {
+        int op = (c & 1) ? 2 : 1;
+
+        setup_two_objects(type, tok);
+        if (c < 2) {
+            hal_flash_write_fail = op;
+        } else {
+            hal_flash_erase_fail = op;
+        }
+        store = (void *)1;
+        ret = wolfPKCS11_Store_Open(type, tok, 1, 0, &store);
+        ck_assert_msg(ret == STORE_FLASH_E, "%s: open returned %d", what[c],
+            ret);
+        ck_assert_ptr_null(store);
+        ck_assert_int_eq(hal_flash_write_fail, 0);
+        ck_assert_int_eq(hal_flash_erase_fail, 0);
+
+        /* Another window's close commits whatever is left in the cache. */
+        store = open_window_and_write(type, tok, 3, "object three");
+        ck_assert_int_eq(wolfPKCS11_Store_CloseCommit(store, 1), 0);
+
+        ret = read_obj(type, tok, 1, rd, (int)sizeof(rd));
+        if (op == 1) {
+            ck_assert_msg((ret == (int)sizeof(obj1_old)) &&
+                (strcmp(rd, obj1_old) == 0),
+                "%s: object 1 read back %d", what[c], ret);
+        } else {
+            ck_assert_msg(ret == 0, "%s: object 1 read back %d", what[c],
+                ret);
+        }
+        check_obj(type, tok, 2, obj2_data);
+        check_obj(type, tok, 3, "object three");
+        check_rewrite(type, tok, what[c]);
+    }
+}
+END_TEST
+
+/* A failed commit drops the sectors of every window open at the time. A
+ * window that saw it writes no more: the rest of its record would be
+ * committed without the part that was dropped. */
+START_TEST(test_failed_window_writes_no_more)
+{
+    const int type = DYNAMIC_TYPE_RSA;
+    const CK_ULONG tok = 140;
+    static uint8_t old_p[2000];
+    static uint8_t new_p[2000];
+    static uint8_t rd[2100];
+    void *store;
+    void *other;
+    int ret;
+
+    ret = mmap_file(vault_path, vault_base, keyvault_size, NULL);
+    ck_assert_int_eq(ret, 0);
+    memset(old_p, 0x11, sizeof(old_p));
+    memset(new_p, 0x22, sizeof(new_p));
+    vault_blank();
+    ret = vault_obj_write(type, tok, 1, old_p, (int)sizeof(old_p));
+    ck_assert_int_eq(ret, (int)sizeof(old_p));
+
+    /* A window rewrites object 1 in two parts. Opening another window
+     * commits the first part, and that commit fails. */
+    ret = wolfPKCS11_Store_Open(type, tok, 1, 0, &store);
+    ck_assert_int_eq(ret, 0);
+    ret = wolfPKCS11_Store_Write(store, new_p, 1000);
+    ck_assert_int_eq(ret, 1000);
+    hal_flash_write_fail = OP_PAYLOAD_BACKUP;
+    other = (void *)1;
+    ret = wolfPKCS11_Store_Open(type, tok, 2, 0, &other);
+    ck_assert_int_eq(ret, STORE_FLASH_E);
+    ck_assert_ptr_null(other);
+    ck_assert_int_eq(hal_flash_write_fail, 0);
+
+    ret = wolfPKCS11_Store_Write(store, new_p + 1000, 1000);
+    ck_assert_int_eq(ret, -1);
+    ck_assert_int_eq(wolfPKCS11_Store_CloseCommit(store, 1), STORE_FLASH_E);
+
+    /* Object 1 reads as a power loss during the rewrite leaves it: empty. */
+    vault_power_cycle();
+    ck_assert_int_eq(vault_obj_read(type, tok, 1, rd, (int)sizeof(rd)), 0);
+    ck_assert_int_eq(vault_obj_read(type, tok, 2, rd, (int)sizeof(rd)),
+        VAULT_OBJ_ABSENT);
+
+    ret = vault_obj_write(type, tok, 1, new_p, (int)sizeof(new_p));
+    ck_assert_int_eq(ret, (int)sizeof(new_p));
+    vault_power_cycle();
+    ret = vault_obj_read(type, tok, 1, rd, (int)sizeof(rd));
+    ck_assert_int_eq(ret, (int)sizeof(new_p));
+    ck_assert_mem_eq(rd, new_p, sizeof(new_p));
+}
+END_TEST
+
+/* A write that needs a cache slot commits the least recently used sector,
+ * possibly another window's. When that commit fails, the write fails, and
+ * the part of its record it had cached is dropped with the rest. */
+START_TEST(test_failed_eviction_fails_the_write)
+{
+    const int type = DYNAMIC_TYPE_RSA;
+    const CK_ULONG tok = 145;
+    static uint8_t a_p[4000];
+    static uint8_t b_p[2000];
+    static uint8_t rd[KEYVAULT_OBJ_SIZE];
+    void *store_a;
+    void *store_b;
+    int ret;
+
+    ret = mmap_file(vault_path, vault_base, keyvault_size, NULL);
+    ck_assert_int_eq(ret, 0);
+    memset(a_p, 0x33, sizeof(a_p));
+    memset(b_p, 0x44, sizeof(b_p));
+    vault_blank();
+
+    /* B caches the header and its first payload sector, A its four payload
+     * sectors: the cache is full. */
+    ret = wolfPKCS11_Store_Open(type, tok, 1, 0, &store_a);
+    ck_assert_int_eq(ret, 0);
+    ret = wolfPKCS11_Store_Open(type, tok, 2, 0, &store_b);
+    ck_assert_int_eq(ret, 0);
+    ret = wolfPKCS11_Store_Write(store_a, a_p, (int)sizeof(a_p));
+    ck_assert_int_eq(ret, (int)sizeof(a_p));
+
+    /* B's second payload sector evicts A's first, and that commit fails. */
+    hal_flash_write_fail = OP_PAYLOAD_BACKUP;
+    ret = wolfPKCS11_Store_Write(store_b, b_p, (int)sizeof(b_p));
+    ck_assert_int_eq(ret, -1);
+    ck_assert_int_eq(hal_flash_write_fail, 0);
+    ck_assert_int_eq(wolfPKCS11_Store_CloseCommit(store_a, 1), STORE_FLASH_E);
+    ck_assert_int_eq(wolfPKCS11_Store_CloseCommit(store_b, 1), STORE_FLASH_E);
+
+    /* Neither record committed. */
+    vault_power_cycle();
+    ret = vault_obj_read(type, tok, 1, rd, (int)sizeof(rd));
+    ck_assert_msg((ret == 0) || (ret == VAULT_OBJ_ABSENT),
+        "object 1 read back %d", ret);
+    ret = vault_obj_read(type, tok, 2, rd, (int)sizeof(rd));
+    ck_assert_msg((ret == 0) || (ret == VAULT_OBJ_ABSENT),
+        "object 2 read back %d", ret);
+
+    ret = vault_obj_write(type, tok, 2, b_p, (int)sizeof(b_p));
+    ck_assert_int_eq(ret, (int)sizeof(b_p));
+    vault_power_cycle();
+    ret = vault_obj_read(type, tok, 2, rd, (int)sizeof(rd));
+    ck_assert_int_eq(ret, (int)sizeof(b_p));
+    ck_assert_mem_eq(rd, b_p, sizeof(b_p));
 }
 END_TEST
 
@@ -1460,6 +1697,10 @@ Suite *wolfboot_suite(void)
     tcase_add_test(tcase_flash_fail, test_open_reports_failed_payload_restore);
     tcase_add_test(tcase_flash_fail, test_destination_failure_recovered);
     tcase_add_test(tcase_flash_fail, test_partial_destination_write_recovered);
+    tcase_add_test(tcase_flash_fail, test_backup_failure_leaves_destination);
+    tcase_add_test(tcase_flash_fail, test_open_fails_when_truncation_fails);
+    tcase_add_test(tcase_flash_fail, test_failed_window_writes_no_more);
+    tcase_add_test(tcase_flash_fail, test_failed_eviction_fails_the_write);
     suite_add_tcase(s, tcase_store_and_load_objs);
     suite_add_tcase(s, tcase_cross_sector_write);
     suite_add_tcase(s, tcase_close);
