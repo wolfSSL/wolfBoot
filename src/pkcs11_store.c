@@ -161,11 +161,16 @@ static uint32_t cache_lru_tick;
  * The cache is shared, so a window may commit, and fail on, another window's
  * sectors: every window open at the time reports the failure. Reporting a
  * window that lost nothing only makes wolfPKCS11 write all records again.
+ *
+ * A failure leaves the vault as a power loss at that point would: the
+ * sectors not yet committed are dropped (cache_commit_entry()), and a window
+ * open at the time writes no more (wolfPKCS11_Store_Write()).
  */
 static uint32_t store_flash_failures;
 
 static uint8_t *cache_get_sector(uint32_t offset);
 static void cache_flush_all(void);
+static void cache_discard_all(void);
 static uint8_t *sector_ptr(uint32_t offset);
 static uint8_t *sector0_ptr(void);
 
@@ -289,25 +294,42 @@ static void store_flash_result(int ret)
  * object ids over missing data, and would be trusted. An erased one is not:
  * the header is restored from the backup sector, or the vault formatted,
  * and an object whose payload sector is erased is dropped.
+ * Returns 0, or -1 on failure.
  */
-static void store_flash_sector(uintptr_t address, const uint8_t *data)
+static int store_flash_sector(uintptr_t address, const uint8_t *data)
 {
     if ((hal_flash_erase(address, WOLFBOOT_SECTOR_SIZE) != 0) ||
             (hal_flash_write(address, data, WOLFBOOT_SECTOR_SIZE) != 0)) {
         store_flash_failures++;
         (void)hal_flash_erase(address, WOLFBOOT_SECTOR_SIZE);
+        return -1;
     }
+    return 0;
 }
 
+/*
+ * Commit one cached sector: the backup sector, then the destination.
+ *
+ * A failure stops the batch there, as a power loss would. When the backup
+ * sector fails, the destination is not touched: without a backup, it may hold
+ * the only good copy. The sectors not yet committed are dropped rather than
+ * committed: the header sector goes last, and would otherwise be committed
+ * over data that never reached flash.
+ */
 static void cache_commit_entry(struct cache_entry *entry)
 {
+    int ret;
+
     hal_flash_unlock();
 
     /* Write backup sector first */
-    store_flash_sector((uintptr_t)BACKUP_SECTOR_ADDRESS, entry->sector);
+    ret = store_flash_sector((uintptr_t)BACKUP_SECTOR_ADDRESS, entry->sector);
 
     /* Erase + write actual destination sector */
-    store_flash_sector((uintptr_t)vault_base + entry->offset, entry->sector);
+    if (ret == 0) {
+        ret = store_flash_sector((uintptr_t)vault_base + entry->offset,
+            entry->sector);
+    }
 
     store_flash_lock();
 #ifdef PKCS11_STORE_STATS
@@ -315,6 +337,9 @@ static void cache_commit_entry(struct cache_entry *entry)
     stats_erases += 2;
     stats_programs += 2;
 #endif
+    if (ret != 0) {
+        cache_discard_all();
+    }
 }
 
 /*
@@ -331,6 +356,16 @@ static void cache_release(int i)
     if (store_cache[i].sector != NULL) {
         wc_ForceZero(store_cache[i].sector, WOLFBOOT_SECTOR_SIZE);
         store_cache[i].sector = NULL;
+    }
+}
+
+/* Release every cached sector without committing it. */
+static void cache_discard_all(void)
+{
+    int i;
+
+    for (i = 0; i < WOLFBOOT_PKCS11_STORE_CACHE_SECTORS; i++) {
+        cache_release(i);
     }
 }
 
@@ -720,8 +755,8 @@ int wolfPKCS11_Store_Open(int type, CK_ULONG id1, CK_ULONG id2, int read,
     struct store_handle *handle;
     uint8_t *buf;
     int is_new = 0;
-    /* Flash failures from here on belong to the window. Those while checking
-     * the vault and finding the object fail the Open, the rest its close. */
+    /* Flash failures from here on belong to the window. Those before the
+     * object is ready to write fail the Open, the rest its close. */
     uint32_t flash_failures = store_flash_failures;
 
     /* Check if there is one handle available to open the slot */
@@ -749,6 +784,13 @@ int wolfPKCS11_Store_Open(int type, CK_ULONG id1, CK_ULONG id2, int read,
 
     if ((buf == NULL) && (!read)) {
         handle->hdr = create_object(type, id1, id2);
+        /* Committing a sector to make room in the cache failed, dropping the
+         * node claimed for the object. */
+        if (store_flash_failures != flash_failures) {
+            cache_discard_all();
+            *store = NULL;
+            return STORE_FLASH_E;
+        }
         if (handle->hdr == NULL) {
             *store = NULL;
             return FIND_FULL_E;
@@ -799,6 +841,15 @@ int wolfPKCS11_Store_Open(int type, CK_ULONG id1, CK_ULONG id2, int read,
              * a prior (longer) payload. New objects are already in a fresh
              * sector from create_object(). */
             erase_object_payload(buf);
+        }
+        /* The truncation did not commit, or committing a sector to make room
+         * in the cache failed. Drop what the Open cached: the erased payload
+         * must not be committed under the old size. */
+        if (store_flash_failures != flash_failures) {
+            cache_discard_all();
+            memset(handle, 0, sizeof(*handle));
+            *store = NULL;
+            return STORE_FLASH_E;
         }
     }
 
@@ -923,6 +974,10 @@ int wolfPKCS11_Store_Write(void* store, unsigned char* buffer, int len)
        return -1;
     if ((handle->flags & STORE_FLAGS_READONLY) != 0)
         return -1;
+    /* A flash failure since the window opened dropped what it had cached:
+     * writing on would commit only the rest of the record. */
+    if (store_flash_failures != handle->flash_failures)
+        return -1;
 
     if (len < 0)
         return -1;
@@ -957,6 +1012,12 @@ int wolfPKCS11_Store_Write(void* store, unsigned char* buffer, int len)
     }
     obj_size += written;
     update_store_size(handle->hdr, obj_size);
+    /* Committing a sector to make room in the cache failed during this
+     * write, dropping the part cached before it. */
+    if (store_flash_failures != handle->flash_failures) {
+        cache_discard_all();
+        return -1;
+    }
     return len;
 }
 
