@@ -1154,31 +1154,51 @@ START_TEST(test_flash_failure_reported_to_open_windows)
 }
 END_TEST
 
-/* Store_Remove reports a flash failure while it erases the payload and
- * drops the node, and NOT_AVAILABLE_E only for a missing object. */
+/* Store_Remove commits the erased payload before it drops the node. A flash
+ * failure in either fails it and keeps the record, so a later remove still
+ * finds the object and its key material to erase. NOT_AVAILABLE_E is only for
+ * a missing object. */
 START_TEST(test_remove_reports_flash_failure)
 {
     const int type = DYNAMIC_TYPE_RSA;
     const CK_ULONG id_tok = 100;
+    static const char *name[] = { "remove me", "remove me too", "and me" };
+    char rd[64];
     void *store;
+    int i;
     int ret;
 
     ret = mmap_file(vault_path, vault_base, keyvault_size, NULL);
     ck_assert_int_eq(ret, 0);
     memset(vault_base, 0xEE, keyvault_size);
 
-    store = open_window_and_write(type, id_tok, 1, "remove me");
-    ck_assert_int_eq(wolfPKCS11_Store_CloseCommit(store, 1), 0);
-    store = open_window_and_write(type, id_tok, 2, "remove me too");
-    ck_assert_int_eq(wolfPKCS11_Store_CloseCommit(store, 1), 0);
+    for (i = 0; i < 3; i++) {
+        store = open_window_and_write(type, id_tok, i + 1, name[i]);
+        ck_assert_int_eq(wolfPKCS11_Store_CloseCommit(store, 1), 0);
+    }
 
-    hal_flash_write_fail = 1;
+    /* The payload erase fails at the backup sector: nothing changes. */
+    hal_flash_write_fail = OP_PAYLOAD_BACKUP;
     ck_assert_int_eq(wolfPKCS11_Store_Remove(type, id_tok, 1), STORE_FLASH_E);
     ck_assert_int_eq(hal_flash_write_fail, 0);
-    hal_flash_erase_fail = 1;
+    check_obj(type, id_tok, 1, name[0]);
+    hal_flash_erase_fail = OP_PAYLOAD_BACKUP;
     ck_assert_int_eq(wolfPKCS11_Store_Remove(type, id_tok, 2), STORE_FLASH_E);
     ck_assert_int_eq(hal_flash_erase_fail, 0);
-    ck_assert_int_eq(wolfPKCS11_Store_Remove(type, id_tok, 3),
+    check_obj(type, id_tok, 2, name[1]);
+
+    /* The payload is erased, then dropping the node fails: the node stays. */
+    hal_flash_write_fail = OP_HEADER_BACKUP;
+    ck_assert_int_eq(wolfPKCS11_Store_Remove(type, id_tok, 3), STORE_FLASH_E);
+    ck_assert_int_eq(hal_flash_write_fail, 0);
+    ck_assert_ptr_nonnull(find_object_header(type, id_tok, 3));
+
+    for (i = 0; i < 3; i++) {
+        ck_assert_int_eq(wolfPKCS11_Store_Remove(type, id_tok, i + 1), 0);
+        ck_assert_int_eq(read_obj(type, id_tok, i + 1, rd, (int)sizeof(rd)),
+            VAULT_OBJ_ABSENT);
+    }
+    ck_assert_int_eq(wolfPKCS11_Store_Remove(type, id_tok, 4),
         NOT_AVAILABLE_E);
 }
 END_TEST

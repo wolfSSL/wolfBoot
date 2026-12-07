@@ -1030,8 +1030,13 @@ int wolfPKCS11_Store_Remove(int type, CK_ULONG id1, CK_ULONG id2)
     buf = find_object_buffer((int32_t)type, (uint32_t)id1, (uint32_t)id2);
     if (buf != NULL) {
         /* Erase the payload before invalidating the metadata, so key
-         * material does not remain recoverable in flash after removal. */
+         * material does not remain recoverable in flash after removal.
+         * Commit the erase on its own: when it fails, keep the record, so
+         * that a later remove still finds the key material to erase. */
         erase_object_payload(buf);
+        cache_flush_all();
+        if (store_flash_failures != flash_failures)
+            return STORE_FLASH_E;
         delete_object((int32_t)type, (uint32_t)id1, (uint32_t)id2);
     }
     if (store_flash_failures != flash_failures)
