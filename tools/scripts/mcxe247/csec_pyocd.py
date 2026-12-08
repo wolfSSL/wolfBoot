@@ -338,8 +338,11 @@ def main():
         except CsecError as e:
             print("ERROR: %s" % e)
             return 1
+        if not ok:
+            print("a key did not load; CPU left halted")
+            return 1
         target.reset()
-    return 0 if ok else 1
+    return 0
 
 
 if __name__ == "__main__":
