@@ -1,0 +1,113 @@
+;; e247_csec_pgmpart.cmm
+;;
+;; Partition the FlexNVM of the NXP MCXE247 (FRDM-MCXE247) for CSEc with the
+;; Program Partition (PGMPART) command, so that CSEc commands can be used.
+;;   DO e247_csec_pgmpart.cmm             read-only check (default)
+;;   DO e247_csec_pgmpart.cmm "PROGRAM"   run PGMPART
+;;
+;; The check prints SIM_SDID, SIM_FCFG1, FSTAT and FCSESTAT and changes
+;; nothing. PROGRAM runs PGMPART only on a part with CSEc (SIM_SDID[7]) whose
+;; FlexNVM has never been partitioned (SIM_FCFG1[DEPART] = 0xF), then resets
+;; and prints the new partition code. The CPU stays halted, since PGMPART
+;; must not run while the core fetches from flash.
+;;
+;; Settings (RM 32.5.11.14), valid on every S32K14x and MCXE24x part:
+;;   CSEc key size 0x3   20 key slots (MASTER_ECU_KEY, BOOT_MAC_KEY,
+;;                       BOOT_MAC and KEY_1..KEY_17)
+;;   SFE 0x0             standard SHE, no VERIFY_ONLY key attribute
+;;   FlexRAM load 0x0    required when keys are allocated
+;;   EEESIZE 0x2         4 KB, required for CSEc parts
+;;   DEPART 0x4          64 KB emulated EEPROM backup. That leaves 448 KB of
+;;                       data flash on the 2 MB MCXE247 and S32K148, where
+;;                       0x4 is the only code with EEPROM, and none on parts
+;;                       with 64 KB of FlexNVM
+;;
+;; CAUTION: this is a once per device step. It erases the FlexNVM at
+;; 0x10000000 (wolfBoot does not use it). Once keys are allocated, Erase All
+;; Blocks no longer works until CMD_DBG_CHAL and CMD_DBG_AUTH delete all keys,
+;; and never if a key is write protected. Do not reset or remove power while
+;; PGMPART runs.
+;; Output is logged to ~~/e247_csec_pgmpart.log
+
+PARAMETERS &mode
+&scriptdir=OS.PPD()
+IF "&mode"==""
+  &mode="CHECK"
+
+DO "&scriptdir\e247_debug.cmm"
+
+AREA.OPEN A000 "~~/e247_csec_pgmpart.log" /Create /NoFileCache
+PRINT "e247_csec_pgmpart.cmm &mode " DATE.DATE() " " DATE.TIME()
+
+&sdid=Data.Long(AD:0x40048024)
+&fcfg1=Data.Long(AD:0x4004804C)
+&fstat=Data.Byte(AD:0x40020000)
+&csestat=Data.Byte(AD:0x4002002C)
+&depart=(&fcfg1>>12.)&0xF
+PRINT "SIM_SDID=0x" FORMAT.HEX(8.,&sdid) " SIM_FCFG1=0x" FORMAT.HEX(8.,&fcfg1) " DEPART=0x" FORMAT.HEX(1.,&depart) " EEERAMSIZE=0x" FORMAT.HEX(1.,(&fcfg1>>16.)&0xF)
+PRINT "FSTAT=0x" FORMAT.HEX(2.,&fstat) " FCSESTAT=0x" FORMAT.HEX(2.,&csestat)
+
+IF (&sdid&0x80)==0
+(
+  PRINT %ERROR "ABORT: SIM_SDID[7] clear, this part has no CSEc"
+  AREA.CLOSE A000
+  ENDDO
+)
+IF &depart!=0xF
+(
+  PRINT "FlexNVM already partitioned (DEPART=0x" FORMAT.HEX(1.,&depart) ")"
+  AREA.CLOSE A000
+  ENDDO
+)
+IF "&mode"!="PROGRAM"
+(
+  PRINT "FlexNVM not partitioned; run with ""PROGRAM"" to partition it"
+  AREA.CLOSE A000
+  ENDDO
+)
+
+WAIT (Data.Byte(AD:0x40020000)&0x80)!=0 1.s
+IF (Data.Byte(AD:0x40020000)&0x80)==0
+(
+  PRINT %ERROR "ABORT: flash controller busy (CCIF clear)"
+  AREA.CLOSE A000
+  ENDDO
+)
+; Clear ACCERR and FPVIOL
+Data.Set AD:0x40020000 %Byte 0x30
+; FCCOB0..5: PGMPART, key size, SFE, FlexRAM load, EEESIZE, DEPART
+Data.Set AD:0x40020007 %Byte 0x80
+Data.Set AD:0x40020006 %Byte 0x03
+Data.Set AD:0x40020005 %Byte 0x00
+Data.Set AD:0x40020004 %Byte 0x00
+Data.Set AD:0x4002000B %Byte 0x02
+Data.Set AD:0x4002000A %Byte 0x04
+PRINT "launching PGMPART"
+Data.Set AD:0x40020000 %Byte 0x80
+WAIT (Data.Byte(AD:0x40020000)&0x80)!=0 30.s
+&fstat=Data.Byte(AD:0x40020000)
+PRINT "PGMPART done, FSTAT=0x" FORMAT.HEX(2.,&fstat)
+IF (&fstat&0x80)==0
+(
+  PRINT %ERROR "ERROR: PGMPART still running after 30 s; do not reset"
+  AREA.CLOSE A000
+  ENDDO
+)
+; ACCERR, FPVIOL or MGSTAT0
+IF (&fstat&0x31)!=0
+(
+  PRINT %ERROR "ERROR: PGMPART failed"
+  AREA.CLOSE A000
+  ENDDO
+)
+
+; The partition takes effect at the next reset
+SYStem.Up
+&fcfg1=Data.Long(AD:0x4004804C)
+PRINT "after reset: SIM_FCFG1=0x" FORMAT.HEX(8.,&fcfg1) " DEPART=0x" FORMAT.HEX(1.,(&fcfg1>>12.)&0xF) " FCSESTAT=0x" FORMAT.HEX(2.,Data.Byte(AD:0x4002002C))
+IF ((&fcfg1>>12.)&0xF)!=0x4
+  PRINT %ERROR "ERROR: DEPART is not 0x4 after reset"
+ELSE
+  PRINT "done, CPU halted"
+AREA.CLOSE A000
+ENDDO
