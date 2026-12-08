@@ -1851,6 +1851,19 @@ jobs:
       config-file: ./config/examples/zynq7000_sdcard.config
       make-args: DISK_FS=both
 
+  imx6sl_sdcard_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/imx6sl_sdcard.config
+
+  imx6sl_sdcard_wolfhal_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/imx6sl_sdcard.config
+      make-args: WOLFHAL=1 BOARD=imx6sl_bd71805
+
   versal_vmk180_test:
     uses: ./.github/workflows/test-build-aarch64.yml
     with:
