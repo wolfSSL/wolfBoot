@@ -96,6 +96,14 @@ ifeq ($(ARCH),PPC)
   endif
 endif
 
+# The MCXE247 test and benchmark (ARM-mcxe247.ld) leave about 98 KB for heap
+# and stack; the largest frame, in test.c, is about 12 KB.
+ifeq ($(TARGET),s32k1xx)
+  ifneq ($(filter 1,$(WOLFCRYPT_TEST) $(WOLFCRYPT_BENCHMARK)),)
+    STACK_USAGE_LIMIT:=12288
+  endif
+endif
+
 # The mpfs250 test and benchmark reserve a 64 KB stack; sp_c64.c frames reach
 # about 13 KB.
 ifeq ($(TARGET),mpfs250)
@@ -294,6 +302,29 @@ ifeq ($(MPFS_ATHENA),1)
   APP_OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/port/microchip/mpfs_athena.o
 endif
 
+# NXP CSEc (SHE) engine on S32K14x / MCXE24x. S32K1XX_CSEC=1 registers it as
+# the crypto callback device the wolfCrypt test and benchmark run through;
+# S32K1XX_CSEC=0 leaves them on software only wolfCrypt.
+ifeq ($(S32K1XX_CSEC),1)
+  # Checked only when building, so clean works with any .config
+  ifeq ($(filter clean,$(MAKECMDGOALS)),)
+    ifneq ($(TARGET),s32k1xx)
+      $(error S32K1XX_CSEC=1 is only supported on TARGET=s32k1xx)
+    endif
+    ifeq ($(filter 1,$(WOLFCRYPT_TEST) $(WOLFCRYPT_BENCHMARK)),)
+      $(error S32K1XX_CSEC=1 needs WOLFCRYPT_TEST=1 or WOLFCRYPT_BENCHMARK=1)
+    endif
+    ifeq ($(wildcard $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/port/nxp/csec_port.c),)
+      $(error S32K1XX_CSEC=1 needs a wolfSSL containing \
+        wolfcrypt/src/port/nxp/csec_port.c)
+    endif
+  endif
+  CFLAGS+=-DWOLFSSL_NXP_CSEC
+  APP_OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/cryptocb.o
+  APP_OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/port/nxp/csec_port.o
+  APP_OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/wc_she.o
+endif
+
 ifeq ($(WOLFCRYPT_TEST),1)
   CFLAGS+=-DWOLFCRYPT_TEST
   WOLFCRYPT_SUPPORT=1
@@ -322,7 +353,8 @@ endif
 ifeq ($(WOLFCRYPT_SUPPORT),1)
   # Add support infrastructure
   APP_OBJS+=wolfcrypt_support.o
-  ifneq ($(TARGET),ti_am64x_r5)
+  # app_s32k1xx.c has its own syscalls: its _write mutes output during XMODEM
+  ifeq ($(filter ti_am64x_r5 s32k1xx,$(TARGET)),)
   APP_OBJS+=syscalls.o
   endif
 
@@ -1153,6 +1185,15 @@ endif
 
 ifeq ($(TARGET),s32k1xx)
     LSCRIPT_TEMPLATE=ARM-s32k1xx.ld
+    ifneq ($(filter 1,$(WOLFCRYPT_TEST) $(WOLFCRYPT_BENCHMARK)),)
+        # The wolfCrypt test and benchmark need more than 12 KB of RAM: use
+        # all of SRAM_U, which the app clears at reset for its ECC
+        ifeq ($(filter -DMCXE247,$(CFLAGS_EXTRA)),)
+            $(error WOLFCRYPT_TEST/WOLFCRYPT_BENCHMARK on s32k1xx is only supported on MCXE247)
+        endif
+        LSCRIPT_TEMPLATE=ARM-mcxe247.ld
+        CFLAGS+=-DAPP_RAM_ECC_INIT
+    endif
     ifneq ($(SIGN),NONE)
         APP_OBJS+=../src/keystore.o
     endif

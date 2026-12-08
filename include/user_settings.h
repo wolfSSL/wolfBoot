@@ -778,6 +778,26 @@ extern int tolower(int c);
             #define WOLFSSL_SHA512
             #define WOLFSSL_STATIC_MEMORY_TEST_SZ (50 * 1024)
             #define WOLFSSL_BENCHMARK_FIXED_UNITS_MB
+        #elif defined(TARGET_s32k1xx)
+            #define HAVE_HASHDRBG
+            #ifdef WOLFSSL_NXP_CSEC
+                #define CUSTOM_RAND_GENERATE_SEED wc_Csec_GenerateSeed
+                #ifndef __ASSEMBLER__
+                extern int wc_Csec_GenerateSeed(unsigned char* out,
+                    unsigned int sz);
+                #endif
+            #else
+                #define CUSTOM_RAND_GENERATE_SEED my_rng_seed_gen
+                #ifndef __ASSEMBLER__
+                extern int my_rng_seed_gen(unsigned char* output,
+                    unsigned int sz);
+                #endif
+            #endif
+            #define WOLFSSL_AES_COUNTER
+            #define HAVE_AES_ECB
+            #define WOLFSSL_AES_XTS
+            #define WOLFSSL_AES_DIRECT
+            #define WOLFSSL_SHA3
         #else
             /* Use custom RNG for tests/benchmarks (saves ~7KB vs HASHDRBG).
             * WARNING: my_rng_seed_gen is NOT cryptographically secure.
@@ -979,6 +999,33 @@ extern int tolower(int c);
 #if (defined(WOLFCRYPT_TEST) || defined(WOLFCRYPT_BENCHMARK)) && \
     defined(TARGET_mpfs250) && defined(MPFS_ATHENA)
 #undef NO_CMAC
+#endif
+
+/* CMAC is the main CSEc offload: build it into the s32k1xx test and
+ * benchmark with and without CSEc, so the two runs compare the same set */
+#if (defined(WOLFCRYPT_TEST) || defined(WOLFCRYPT_BENCHMARK)) && \
+    defined(TARGET_s32k1xx)
+#undef NO_CMAC
+#   ifndef WOLFSSL_CMAC
+#       define WOLFSSL_CMAC
+#   endif
+#endif
+
+/* The stock wolfCrypt test and benchmark reach the CSEc device through
+ * WC_USE_DEVID; the test-app registers it before running them */
+#if defined(WOLFSSL_NXP_CSEC) && \
+    (defined(WOLFCRYPT_TEST) || defined(WOLFCRYPT_BENCHMARK))
+#   define WC_USE_DEVID WOLFSSL_NXP_CSEC_DEVID
+    /* Run plain-key AES on CSEc too, so the test and benchmark cover it */
+#   define WOLFSSL_NXP_CSEC_AES_RAM_KEY
+    /* SHE key management through CSEc. The she_test LoadKey vector is for
+     * UID 00..01 and cannot pass on a real part; the she command tests it */
+#   define WOLFSSL_SHE
+#   define NO_WC_SHE_LOADKEY_TEST
+    /* Wait for CSEc commands from RAM: the CPU may not read program flash
+     * while the engine MACs it (wc_Csec_CmacFlash) */
+#   define WOLFSSL_NXP_CSEC_RAMFUNC \
+        __attribute__((used, section(".ramcode"), long_call))
 #endif
 
 /* The bootloader offloads only its image hash and cipher: keep the rest of the
