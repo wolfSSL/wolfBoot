@@ -491,6 +491,9 @@ static int RAMFUNCTION wolfBoot_copy_sector(struct wolfBoot_image *src,
               ret = -1;
               goto out;
           }
+          /* The chunk size need not divide the sector */
+          if ((uint32_t)len > WOLFBOOT_SECTOR_SIZE - pos)
+              len = (int)(WOLFBOOT_SECTOR_SIZE - pos);
           if (len > 0) {
               /* bypass decryption, copy encrypted data into swap if its external */
               if (dst->part == PART_SWAP && SWAP_EXT) {
@@ -533,6 +536,9 @@ static int RAMFUNCTION wolfBoot_copy_sector(struct wolfBoot_image *src,
             ret = -1;
             goto out;
         }
+        /* The chunk size need not divide the sector */
+        if ((uint32_t)len > WOLFBOOT_SECTOR_SIZE - pos)
+            len = (int)(WOLFBOOT_SECTOR_SIZE - pos);
         if (len > 0) {
             uint8_t *orig = (uint8_t*)(src->hdr + src_sector_offset + pos);
             if (wb_flash_write(dst, dst_sector_offset + pos, orig,

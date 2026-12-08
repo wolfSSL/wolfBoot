@@ -1334,6 +1334,8 @@ test-size-all:
 	# last-sector erase fix.
 	# Re-measured 2026-11-25 after the lib/wolfssl bump to c81176ab7: every
 	# configuration grew 84-328B from SHA-2 scratch wiping and Ed25519 key checks.
+	# Re-measured 2026-12-08: LMS +8B (8456) from the sector-end clamp in
+	# wolfBoot_copy_sector(); its 5288-byte header does not divide the sector.
 	make test-size SIGN=NONE LIMIT=5436 NO_ARM_ASM=1
 	make keysclean
 	make test-size SIGN=ED25519 LIMIT=12836 NO_ARM_ASM=1
@@ -1374,7 +1376,7 @@ test-size-all:
 	make keysclean
 	make test-size SIGN=LMS LMS_LEVELS=2 LMS_HEIGHT=5 LMS_WINTERNITZ=8 \
 		WOLFBOOT_SMALL_STACK=0 IMAGE_SIGNATURE_SIZE=2644 \
-		IMAGE_HEADER_SIZE?=5288 LIMIT=8448 NO_ARM_ASM=1
+		IMAGE_HEADER_SIZE?=5288 LIMIT=8456 NO_ARM_ASM=1
 	make keysclean
 	make test-size SIGN=XMSS XMSS_PARAMS='XMSS-SHA2_10_256' \
 		IMAGE_SIGNATURE_SIZE=2500 IMAGE_HEADER_SIZE?=4096 \

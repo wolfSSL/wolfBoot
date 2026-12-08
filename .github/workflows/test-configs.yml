@@ -1377,6 +1377,20 @@ jobs:
       arch: arm
       config-file: ./config/examples/stm32h7.config
 
+  stm32h755_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/stm32h755.config
+      reset-entry-check: true
+
+  stm32h755_wolfcrypt_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/stm32h755.config
+      make-args: WOLFCRYPT_TEST=1 WOLFCRYPT_BENCHMARK=1
+
   stm32h7_qspi_test:
     uses: ./.github/workflows/test-build.yml
     with:
