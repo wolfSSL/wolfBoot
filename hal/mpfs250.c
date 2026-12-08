@@ -39,6 +39,11 @@
 #include "hal.h"
 #include "gpt.h"
 #include "fdt.h"
+#ifdef MPFS_AMP_MEM_BASE
+#include "mpfs250_amp.h"
+/* Set while mpfs_amp_load() writes the image into its own memory. */
+static int mpfs_amp_loading;
+#endif
 #if defined(SNVM_KEYSTORE_PROVISION) || defined(SNVM_ENCKEY_PROVISION) || \
     defined(SNVM_GOLDEN_ENCKEY_PROVISION) || defined(MPFS_SBI_VENDOR) || \
     defined(MPFS_SNVM_DUMP)
@@ -71,10 +76,12 @@ extern void sdhci_irq_handler(void);
  * (40 MHz E51 reset, 150 MHz under HSS), raised when M-mode raises the PLL. */
 uint32_t mpfs_apb_clk_hz = MSS_APB_AHB_CLK;
 
+#if defined(WOLFBOOT_RISCV_MMODE) || !defined(MPFS_WDT_NODES_KEEP)
 static const unsigned long mpfs_wdt_bases[MPFS_NUM_HARTS] = {
     MSS_WDT_E51_BASE, MSS_WDT_U54_1_BASE, MSS_WDT_U54_2_BASE,
     MSS_WDT_U54_3_BASE, MSS_WDT_U54_4_BASE
 };
+#endif
 
 #ifdef WOLFBOOT_RISCV_MMODE
 /* CPU MHz for the mcycle udelay(); seeded at the E51 reset clock and bumped
@@ -160,6 +167,15 @@ static void mpfs_signal_main_hart_started(void)
     __asm__ volatile("fence iorw, iorw" ::: "memory");
 }
 
+#if defined(MPFS_AMP_HART) && \
+    (!defined(MPFS_DDR_INIT) || !defined(WOLFBOOT_MMODE_SMODE_BOOT))
+#error MPFS_AMP_HART needs the M-mode Linux boot (MPFS_DDR_INIT and WOLFBOOT_MMODE_SMODE_BOOT)
+#endif
+#if defined(MPFS_AMP_HART) && \
+    ((MPFS_AMP_HART) <= MPFS_FIRST_U54_HART || (MPFS_AMP_HART) > MPFS_LAST_U54_HART)
+#error MPFS_AMP_HART must be a U54 other than the Linux boot hart
+#endif
+
 #if defined(MPFS_DDR_INIT) && defined(WOLFBOOT_MMODE_SMODE_BOOT)
 /* Per-hart S-mode start mailboxes, consumed by secondary_hart_entry().  In the
  * DTIM (uncached, hart-coherent) at +0x100; SBI shared state is at +0x000. */
@@ -170,6 +186,12 @@ typedef struct {
 } mpfs_kernel_handoff_t;
 
 #define MPFS_KERNEL_HANDOFF_MARKER  0x4C4E5858UL  /* "LNXX" */
+#ifdef MPFS_AMP_HART
+#define MPFS_AMP_HANDOFF_MARKER     0x414D504DUL  /* "AMPM" */
+
+/* Entry of the AMP image, set once mpfs_amp_load() has placed it. */
+static unsigned long mpfs_amp_entry;
+#endif
 
 #define mpfs_kernel_handoff \
     ((mpfs_kernel_handoff_t *)(0x01000000UL + 0x100UL))
@@ -202,6 +224,21 @@ void secondary_hart_entry(unsigned long hartid, HLS_DATA* hls)
             riscv_mmode_to_smode(kentry, hartid, opq);
             /* never returns */
         }
+#ifdef MPFS_AMP_HART
+        /* The AMP image stays in M-mode and sets up its own trap vector and
+         * stack; it must not take the IPI that released it. */
+        if (hartid == (unsigned long)MPFS_AMP_HART &&
+            mpfs_kernel_handoff[hartid].marker == MPFS_AMP_HANDOFF_MARKER) {
+            unsigned long aentry;
+            __asm__ volatile("fence r,rw" ::: "memory");
+            aentry = (unsigned long)mpfs_kernel_handoff[hartid].entry;
+            __asm__ volatile("csrw mie, zero");
+            CLINT_MSIP_REG(hartid) = 0;
+            __asm__ volatile("fence iorw, iorw" ::: "memory");
+            __asm__ volatile("fence.i" ::: "memory");
+            ((void (*)(unsigned long))aentry)(hartid);
+        }
+#endif
         /* Sleep until the next IPI (e.g. a future SBI HSM hart_start),
          * then clear it and re-check the mailbox. */
         __asm__ volatile("wfi");
@@ -241,6 +278,11 @@ int sbi_hal_hart_start(unsigned long hartid, unsigned long saddr,
         hartid > (unsigned long)MPFS_LAST_U54_HART) {
         return -1;
     }
+#ifdef MPFS_AMP_HART
+    if (hartid == (unsigned long)MPFS_AMP_HART) {
+        return -1;
+    }
+#endif
     mpfs_kernel_handoff[hartid].entry = (uint64_t)saddr;
     mpfs_kernel_handoff[hartid].opaque = (uint64_t)opaque;
     __asm__ volatile("fence iorw, iorw" ::: "memory");
@@ -282,6 +324,30 @@ hal_smode_boot(unsigned long entry, unsigned long hartid, unsigned long dtb)
      * clock driver ungates SUBBLK_CLOCK_CR but does not lift the soft reset. */
     mpfs_mmc_os_release();
 
+#ifdef MPFS_AMP_HART
+    if (mpfs_amp_entry == 0UL) {
+        wolfBoot_printf("AMP: no image loaded for hart %d\n", MPFS_AMP_HART);
+        wolfBoot_panic();
+    }
+    /* The LIM comes out of reset with unwritten ECC that only a doubleword
+     * store initialises; the AMP image and the OS share memory there. */
+    {
+        volatile uint64_t *lim = (volatile uint64_t *)MPFS_L2_LIM_BASE;
+        unsigned long n;
+        for (n = 0; n < MPFS_L2_LIM_SIZE / sizeof(uint64_t); n++) {
+            lim[n] = 0;
+        }
+    }
+    mpfs_kernel_handoff[MPFS_AMP_HART].entry = (uint64_t)mpfs_amp_entry;
+    __asm__ volatile("fence iorw, iorw" ::: "memory");
+    mpfs_kernel_handoff[MPFS_AMP_HART].marker = MPFS_AMP_HANDOFF_MARKER;
+    __asm__ volatile("fence iorw, iorw" ::: "memory");
+    wolfBoot_printf("Starting hart %d in M-mode at 0x%lx (AMP)\n",
+                    MPFS_AMP_HART, mpfs_amp_entry);
+    CLINT_MSIP_REG(MPFS_AMP_HART) = 0x01;
+    __asm__ volatile("fence iorw, iorw" ::: "memory");
+#endif
+
     mpfs_kernel_handoff[MPFS_FIRST_U54_HART].entry = (uint64_t)entry;
     mpfs_kernel_handoff[MPFS_FIRST_U54_HART].opaque = (uint64_t)dtb;
     __asm__ volatile("fence iorw, iorw" ::: "memory");
@@ -310,6 +376,31 @@ hal_smode_boot(unsigned long entry, unsigned long hartid, unsigned long dtb)
     }
     __builtin_unreachable();
 }
+
+#ifdef MPFS_AMP_HART
+/* Places the AMP image at MPFS_AMP_MEM_BASE, bounded by MPFS_AMP_MEM_SIZE, and
+ * enters it at its first byte: the image is linked to run there. */
+int mpfs_amp_load(void *fit)
+{
+    int len = 0;
+    void *p;
+
+    mpfs_amp_loading = 1;
+    p = fit_load_image_to((fdt_ctx *)fit, MPFS_AMP_IMAGE,
+                          (void *)MPFS_AMP_MEM_BASE,
+                          (uint32_t)MPFS_AMP_MEM_SIZE, &len);
+    mpfs_amp_loading = 0;
+    if (p == NULL || len <= 0) {
+        wolfBoot_printf("AMP: no usable '%s' image in the FIT\n",
+                        MPFS_AMP_IMAGE);
+        return -1;
+    }
+    mpfs_amp_entry = (unsigned long)MPFS_AMP_MEM_BASE;
+    wolfBoot_printf("AMP: '%s' loaded at 0x%lx (%d bytes) for hart %d\n",
+                    MPFS_AMP_IMAGE, mpfs_amp_entry, len, MPFS_AMP_HART);
+    return 0;
+}
+#endif
 #endif /* MPFS_DDR_INIT && WOLFBOOT_MMODE_SMODE_BOOT */
 
 #endif /* WOLFBOOT_RISCV_MMODE */
@@ -489,6 +580,67 @@ static void mpfs_sc_probe(void)
 }
 #endif /* MPFS_SC_PROBE */
 
+#if defined(MPFS_AMP_MEM_BASE) && defined(__WOLFBOOT)
+extern char _start_text[], _end[];
+
+#ifdef MPFS_DDR_INIT
+/* The SEG register behind each entry of mpfs_ddr_window_base[]. */
+static const uint32_t mpfs_ddr_window_seg[MPFS_DDR_NUM_WINDOWS] = {
+    LIBERO_SETTING_SEG0_0, LIBERO_SETTING_SEG1_2, LIBERO_SETTING_SEG1_4,
+    LIBERO_SETTING_SEG0_1, LIBERO_SETTING_SEG1_3, LIBERO_SETTING_SEG1_5
+};
+#endif
+
+/* The AMP memory must be installed DDR inside one mapped window, and must not
+ * hold wolfBoot itself, the SBI trap stacks, or the window the dtb fixups
+ * write into. An access to an unmapped window stalls the bus. */
+static void mpfs_amp_mem_check(void)
+{
+    const uint64_t base = (uint64_t)MPFS_AMP_MEM_BASE;
+    const uint64_t size = (uint64_t)MPFS_AMP_MEM_SIZE;
+    int w = mpfs_ddr_window(base);
+#ifdef MPFS_DDR_INIT
+    uint32_t seg;
+#endif
+
+    if (w < 0 || size > mpfs_ddr_window_size[w] - mpfs_ddr_offset(base) ||
+            size > (uint64_t)DDR_SIZE ||
+            mpfs_ddr_offset(base) > (uint64_t)DDR_SIZE - size) {
+        wolfBoot_printf("AMP memory 0x%lx is not inside one DDR window\n",
+            (unsigned long)MPFS_AMP_MEM_BASE);
+        wolfBoot_panic();
+    }
+#ifdef MPFS_DDR_INIT
+    /* The SEG ADDRESS_OFFSET is a 15-bit two's complement count of 16 MB;
+     * zero leaves the window unmapped. */
+    seg = mpfs_ddr_window_seg[w] & 0x7FFFUL;
+    if (seg == 0 ||
+            ((uint64_t)(0x8000UL - seg) << 24) != mpfs_ddr_window_base[w]) {
+#else
+    /* Without the Libero settings only wolfBoot's own window is known to be
+     * mapped. */
+    if (mpfs_ddr_window((uint64_t)(uintptr_t)_start_text) != w) {
+#endif
+        wolfBoot_printf("AMP memory 0x%lx is in an unmapped DDR window\n",
+            (unsigned long)MPFS_AMP_MEM_BASE);
+        wolfBoot_panic();
+    }
+    if (mpfs_ddr_overlaps((uint64_t)(uintptr_t)_start_text,
+            (uint64_t)((uintptr_t)_end - (uintptr_t)_start_text), base, size) ||
+        mpfs_ddr_overlaps((uint64_t)SBI_MSTACK_BASE,
+            (uint64_t)MPFS_NUM_HARTS << SBI_MSTACK_SHIFT, base, size)
+#ifdef WOLFBOOT_LOAD_DTS_ADDRESS
+        || mpfs_ddr_overlaps((uint64_t)WOLFBOOT_LOAD_DTS_ADDRESS,
+            (uint64_t)WOLFBOOT_DTS_MAX_SIZE, base, size)
+#endif
+        ) {
+        wolfBoot_printf("AMP memory 0x%lx overlaps wolfBoot memory\n",
+            (unsigned long)MPFS_AMP_MEM_BASE);
+        wolfBoot_panic();
+    }
+}
+#endif
+
 void hal_init(void)
 {
 #ifdef WOLFBOOT_RISCV_MMODE
@@ -581,6 +733,10 @@ void hal_init(void)
         wolfBoot_printf("golden enckey provision: FAILED\n");
         wolfBoot_panic();
     }
+#endif
+
+#if defined(MPFS_AMP_MEM_BASE) && defined(__WOLFBOOT)
+    mpfs_amp_mem_check();
 #endif
 
 #ifdef EXT_FLASH
@@ -1283,6 +1439,10 @@ static int mpfs_dts_fixup_inplace(void* dts_addr, uint32_t capacity)
 {
     fdt_ctx ctx;
     int off, ret;
+#ifdef MPFS_AMP_MEM_BASE
+    uint64_t amp_off;
+    int w;
+#endif
     uint8_t device_serial_number[DEVICE_SERIAL_NUMBER_SIZE];
     uint8_t mac_addr[6];
 #if defined(MPFS_DDR_INIT) && defined(WOLFBOOT_MMODE_SMODE_BOOT) && \
@@ -1328,6 +1488,43 @@ static int mpfs_dts_fixup_inplace(void* dts_addr, uint32_t capacity)
     }
 #ifdef WOLFBOOT_UPDATE_DISK
     (void)wolfBoot_disk_dts_fixup(&ctx);
+#endif
+#ifdef MPFS_AMP_MEM_BASE
+#if (MPFS_AMP_MEM_SIZE) == 0
+#error MPFS_AMP_MEM_SIZE must be non-zero
+#endif
+    /* HSS passes the payload no dtb and does not fence another domain's
+     * memory off from it, so the OS learns of the AMP hart's region here. */
+    ret = fdt_add_mem_rsv(&ctx, (uint64_t)MPFS_AMP_MEM_BASE,
+                          (uint64_t)MPFS_AMP_MEM_SIZE);
+    /* The same DDR through every other window, any of which can sit in a
+     * memory bank. */
+    amp_off = mpfs_ddr_offset((uint64_t)MPFS_AMP_MEM_BASE);
+    for (w = 0; ret == 0 && amp_off != MPFS_DDR_NO_OFFSET &&
+            w < MPFS_DDR_NUM_WINDOWS; w++) {
+        uint64_t a = mpfs_ddr_window_addr(w, amp_off);
+        if (a != 0 && a != (uint64_t)MPFS_AMP_MEM_BASE) {
+            ret = fdt_add_mem_rsv(&ctx, a, (uint64_t)MPFS_AMP_MEM_SIZE);
+        }
+    }
+    if (ret != 0) {
+        /* Linux would overwrite the running AMP image. */
+        wolfBoot_printf("FDT: Failed to reserve AMP memory (%d)\n", ret);
+        wolfBoot_panic();
+    }
+    wolfBoot_printf("FDT: Reserved AMP memory 0x%lx, size 0x%lx\n",
+        (unsigned long)MPFS_AMP_MEM_BASE, (unsigned long)MPFS_AMP_MEM_SIZE);
+#endif
+#ifdef MPFS_AMP_HART
+    /* Keeps Linux from trying to start the AMP hart through SBI HSM. */
+    off = fdt_find_node_offset(&ctx, -1, MPFS_AMP_CPU_NODE);
+    if (off >= 0) {
+        ret = fdt_fixup_str(&ctx, off, MPFS_AMP_CPU_NODE, "status",
+                            "disabled");
+    }
+    if (off < 0 || ret != 0) {
+        wolfBoot_printf("FDT: Failed to disable %s\n", MPFS_AMP_CPU_NODE);
+    }
 #endif
 
 #if defined(MPFS_DDR_INIT) && defined(WOLFBOOT_MMODE_SMODE_BOOT) && \
@@ -1416,14 +1613,59 @@ static int mpfs_dts_fixup_inplace(void* dts_addr, uint32_t capacity)
     return 0;
 }
 
+#ifdef MPFS_AMP_MEM_BASE
+/* No FIT subimage but the AMP image itself may reach the AMP memory, through
+ * either DDR window. */
+int wolfBoot_fit_check_dest(void *dst, uint32_t len)
+{
+    if (!mpfs_amp_loading &&
+            mpfs_ddr_overlaps((uint64_t)(uintptr_t)dst, (uint64_t)len,
+                (uint64_t)MPFS_AMP_MEM_BASE, (uint64_t)MPFS_AMP_MEM_SIZE)) {
+        wolfBoot_printf("FIT: load at %p overlaps the AMP memory\n", dst);
+        return -1;
+    }
+    return 0;
+}
+
+int wolfBoot_fit_memcpy(void *dst, const void *src, uint32_t len)
+{
+    if (wolfBoot_fit_check_dest(dst, len) != 0) {
+        return -1;
+    }
+    memcpy(dst, src, len);
+    return 0;
+}
+
+/* Caps a gzip subimage's inflate window below the AMP memory. */
+uintptr_t wolfBoot_fit_dest_limit(const void *load)
+{
+    if (mpfs_amp_loading) {
+        return 0;
+    }
+    return (uintptr_t)mpfs_ddr_next_start((uint64_t)(uintptr_t)load,
+        (uint64_t)MPFS_AMP_MEM_BASE);
+}
+#endif
+
 /* Overrides the weak no-op hal_dts_fixup so FDT-enabled builds get the
  * fixups above. */
 int hal_dts_fixup(void* dts_addr, uint32_t capacity)
 {
+    int ret;
+
     if (dts_addr == NULL) {
         return -1;
     }
-    return mpfs_dts_fixup_inplace(dts_addr, capacity);
+    ret = mpfs_dts_fixup_inplace(dts_addr, capacity);
+#ifdef MPFS_AMP_MEM_BASE
+    /* A pass that gave up before the reservation leaves the AMP image
+     * unprotected, so it must not boot. */
+    if (ret != 0) {
+        wolfBoot_printf("FDT: AMP memory not reserved\n");
+        wolfBoot_panic();
+    }
+#endif
+    return ret;
 }
 
 void hal_prepare_boot(void)
@@ -1487,9 +1729,12 @@ static int mpfs_scb_wait_clear(uint32_t reg_offset, uint32_t mask,
 }
 
 /* A refresh above MVRP is the forbidden window and resets the chip, so each
- * watchdog is tested: under a supervisor that owns the window, every one is. */
+ * watchdog is tested.  An S-mode build with MPFS_WDT_NODES_KEEP refreshes
+ * none: the first write locks TIME, MVRP and TRIGGER until reset, and the OS
+ * watchdog driver has to program them at probe. */
 void mpfs_wdt_pet_all(void)
 {
+#if defined(WOLFBOOT_RISCV_MMODE) || !defined(MPFS_WDT_NODES_KEEP)
     unsigned long b;
     unsigned int i;
 
@@ -1499,6 +1744,7 @@ void mpfs_wdt_pet_all(void)
             MSS_WDT_REFRESH(b) = 0xDEADC0DEU;
         }
     }
+#endif
 }
 
 #if defined(EXT_FLASH) || defined(MPFS_SBI_SC_FLASH)

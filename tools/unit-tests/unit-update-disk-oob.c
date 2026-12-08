@@ -38,6 +38,9 @@
 #include "wolfboot/wolfboot.h"
 #include "image.h"
 #include "loader.h"
+#ifdef UNIT_DISK_AMP
+#include "elf.h"
+#endif
 
 /* The secure cap on the RAM load region. Kept in sync with the
  * -DWOLFBOOT_RAMBOOT_MAX_SIZE passed by the Makefile so the same value both
@@ -68,6 +71,16 @@ static struct {
 #undef WOLFBOOT_LOAD_ADDRESS
 #endif
 #define WOLFBOOT_LOAD_ADDRESS ((uintptr_t)region.load)
+
+#ifdef UNIT_DISK_AMP
+/* The AMP image's memory sits in the tail of the load region: a staging copy
+ * that reaches it must be refused before any byte is written. */
+#define AMP_TEST_SIZE     0x100
+#define AMP_TEST_OFF      (DISK_LOAD_MAX - AMP_TEST_SIZE)
+#define AMP_TEST_FILL     0xA5
+#define MPFS_AMP_MEM_BASE ((uintptr_t)region.load + AMP_TEST_OFF)
+#define MPFS_AMP_MEM_SIZE AMP_TEST_SIZE
+#endif
 
 /* Backing store for the partitions. Partition A is sized to the attacker's
  * declared image so the mock disk serves every requested byte (modelling a
@@ -109,6 +122,9 @@ static void reset_mocks(void)
 {
     memset(region.load, 0, sizeof(region.load));
     memset(region.canary, CANARY_FILL, sizeof(region.canary));
+#ifdef UNIT_DISK_AMP
+    memset(region.load + AMP_TEST_OFF, AMP_TEST_FILL, AMP_TEST_SIZE);
+#endif
     memset(part_b_image, 0, sizeof(part_b_image));
     mock_disk_init_ret = 0;
     mock_disk_close_called = 0;
@@ -233,6 +249,18 @@ void hal_prepare_boot(void)
 {
 }
 
+#ifdef UNIT_DISK_AMP
+int elf_load_image_mmu(uint8_t *image, uint32_t image_sz, uintptr_t *pentry,
+    elf_mmu_map_cb mmu_cb)
+{
+    (void)image;
+    (void)image_sz;
+    (void)pentry;
+    (void)mmu_cb;
+    return -1;
+}
+#endif
+
 void do_boot(const uint32_t *address)
 {
     mock_do_boot_called++;
@@ -288,13 +316,137 @@ START_TEST(test_update_disk_accepts_exact_max_fw_size)
 }
 END_TEST
 
+#ifdef UNIT_DISK_AMP
+static int amp_intact(void)
+{
+    int i;
+    for (i = 0; i < AMP_TEST_SIZE; i++) {
+        if (region.load[AMP_TEST_OFF + i] != AMP_TEST_FILL)
+            return 0;
+    }
+    return 1;
+}
+
+/* An image whose staging range ends one byte inside the AMP memory must be
+ * refused before the payload read. */
+START_TEST(test_update_disk_amp_rejects_overlap)
+{
+    reset_mocks();
+    build_part_a(7, AMP_TEST_OFF + 1, 0xEE);
+
+    wolfBoot_start();
+
+    ck_assert_msg(amp_intact(), "staging copy wrote into the AMP memory");
+    ck_assert_int_eq(mock_do_boot_called, 0);
+    ck_assert_int_gt(wolfBoot_panicked, 0);
+}
+END_TEST
+
+/* An image that ends right below the AMP memory still boots. */
+START_TEST(test_update_disk_amp_accepts_adjacent)
+{
+    reset_mocks();
+    build_part_a(7, AMP_TEST_OFF, 0xEE);
+
+    wolfBoot_start();
+
+    ck_assert_msg(amp_intact(), "staging copy wrote into the AMP memory");
+    ck_assert_int_eq(wolfBoot_panicked, 0);
+    ck_assert_int_eq(mock_do_boot_called, 1);
+}
+END_TEST
+
+/* A signed ELF is refused: its segment writes are not checked against the
+ * AMP memory. The mock panic returns, so the panic is the signal; the same
+ * image with a non-ELF payload boots (accepts_adjacent). */
+START_TEST(test_update_disk_amp_rejects_elf)
+{
+    reset_mocks();
+    build_part_a(7, 0x100, 0xEE);
+    memcpy(part_a_image + IMAGE_HEADER_SIZE, ELF_IDENT_STR, 4);
+
+    wolfBoot_start();
+
+    ck_assert_int_gt(wolfBoot_panicked, 0);
+}
+END_TEST
+
+/* The MSS reaches DDR through six windows: 0x80000000 (1 GB cached),
+ * 0xC0000000 (256 MB non-cached), 0xD0000000 (256 MB write-combining), and
+ * 0x10_00000000, 0x14_00000000 and 0x18_00000000. */
+START_TEST(test_update_disk_amp_ddr_windows)
+{
+    ck_assert(mpfs_ddr_offset(0x91C00000ULL) == 0x11C00000ULL);
+    ck_assert(mpfs_ddr_offset(0xCE000000ULL) == 0x0E000000ULL);
+    ck_assert(mpfs_ddr_offset(0x1413000000ULL) == 0x13000000ULL);
+    ck_assert(mpfs_ddr_offset(0xD0000000ULL) == 0);
+    ck_assert(mpfs_ddr_offset(0x180E000000ULL) == 0x0E000000ULL);
+    ck_assert(mpfs_ddr_offset(0xE0000000ULL) == MPFS_DDR_NO_OFFSET);
+    ck_assert(mpfs_ddr_window_addr(1, 0x11C00000ULL) == 0);
+
+    /* Staging through the non-cached window onto a cached AMP region. */
+    ck_assert_int_eq(mpfs_ddr_overlaps(0xCE000000ULL, 0x100000ULL,
+        0x8E000000ULL, 0x400000ULL), 1);
+    /* A high-window alias of a region above the 256 MB non-cached window. */
+    ck_assert_int_eq(mpfs_ddr_overlaps(0x1413000000ULL, 0x1000ULL,
+        0x93000000ULL, 0x400000ULL), 1);
+    ck_assert_int_eq(mpfs_ddr_overlaps(0x1011C00000ULL, 0x1000ULL,
+        0x91C00000ULL, 0x400000ULL), 1);
+    /* Through the write-combining windows. */
+    ck_assert_int_eq(mpfs_ddr_overlaps(0xDE000000ULL, 0x1000ULL,
+        0x8E000000ULL, 0x400000ULL), 1);
+    ck_assert_int_eq(mpfs_ddr_overlaps(0x180E000000ULL, 0x1000ULL,
+        0x8E000000ULL, 0x400000ULL), 1);
+    /* Runs off the end of the cached window into the non-cached one, which
+     * starts again at DDR offset 0. */
+    ck_assert_int_eq(mpfs_ddr_overlaps(0xBFFFFFF0ULL, 0x110ULL,
+        0x80000000ULL, 0x1000ULL), 1);
+    ck_assert_int_eq(mpfs_ddr_overlaps(0xBFFFFFF0ULL, 0x110ULL,
+        0x80001000ULL, 0x1000ULL), 0);
+    ck_assert_int_eq(mpfs_ddr_overlaps(0xCFFFFFF0ULL, 0x110ULL,
+        0x80000000ULL, 0x1000ULL), 1);
+    /* Crosses the unmapped gap above the write-combining window into the
+     * 64-bit cached one. */
+    ck_assert_int_eq(mpfs_ddr_overlaps(0xDFFFF000ULL, 0xF20002000ULL,
+        0x80000000ULL, 0x1000ULL), 1);
+    /* Ends right below the region in DDR. */
+    ck_assert_int_eq(mpfs_ddr_overlaps(0xCD000000ULL, 0x1000000ULL,
+        0x8E000000ULL, 0x400000ULL), 0);
+    ck_assert_int_eq(mpfs_ddr_overlaps(0x1412000000ULL, 0x1000ULL,
+        0x91C00000ULL, 0x400000ULL), 0);
+
+    /* The inflate limit is the nearest appearance of the region above. */
+    ck_assert(mpfs_ddr_next_start(0x80000000ULL, 0x8E000000ULL) ==
+        0x8E000000ULL);
+    ck_assert(mpfs_ddr_next_start(0xC0000000ULL, 0x8E000000ULL) ==
+        0xCE000000ULL);
+    ck_assert(mpfs_ddr_next_start(0xD0000000ULL, 0x8E000000ULL) ==
+        0xDE000000ULL);
+    ck_assert(mpfs_ddr_next_start(0xE0000000ULL, 0x8E000000ULL) ==
+        0x100E000000ULL);
+    ck_assert(mpfs_ddr_next_start(0x1300000000ULL, 0x8E000000ULL) ==
+        0x140E000000ULL);
+    ck_assert(mpfs_ddr_next_start(0x1500000000ULL, 0x8E000000ULL) ==
+        0x180E000000ULL);
+    ck_assert(mpfs_ddr_next_start(0x1900000000ULL, 0x8E000000ULL) == 0);
+}
+END_TEST
+#endif
+
 Suite *wolfboot_suite(void)
 {
     Suite *s = suite_create("wolfBoot");
     TCase *tc = tcase_create("update-disk-oob");
 
     tcase_add_test(tc, test_update_disk_oob_rejects_oversize_fw_size);
+#ifdef UNIT_DISK_AMP
+    tcase_add_test(tc, test_update_disk_amp_rejects_overlap);
+    tcase_add_test(tc, test_update_disk_amp_accepts_adjacent);
+    tcase_add_test(tc, test_update_disk_amp_rejects_elf);
+    tcase_add_test(tc, test_update_disk_amp_ddr_windows);
+#else
     tcase_add_test(tc, test_update_disk_accepts_exact_max_fw_size);
+#endif
     suite_add_tcase(s, tc);
 
     return s;

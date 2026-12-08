@@ -397,6 +397,63 @@ START_TEST(test_fit_kernel_override_beats_fit_load)
 }
 END_TEST
 
+#ifdef UNIT_FIT_DEST_LIMIT
+/* unit-fit-dest-limit.c */
+extern uintptr_t test_fit_dest_limit;
+
+/* A limit inside the subimage's span stops the copy; one at its end does
+ * not. */
+START_TEST(test_fit_dest_limit_bounds_raw_copy)
+{
+    uint8_t buf[64];
+    int len = -1;
+    void *ret;
+    static uint8_t fit_scratch[sizeof(fit_with_none_comp)] __attribute__((aligned(4)));
+    memcpy(fit_scratch, fit_with_none_comp, sizeof(fit_scratch));
+
+    memset(buf, 0xa5, sizeof(buf));
+    test_fit_dest_limit = (uintptr_t)buf + 8;
+    ret = fit_load_image_to(fit_open(fit_scratch, (uint32_t)sizeof(fit_scratch)), "kernel-1",
+                            buf, (uint32_t)sizeof(buf), &len);
+    ck_assert_ptr_null(ret);
+    ck_assert_int_eq(buf[0], 0xa5);
+
+    test_fit_dest_limit = (uintptr_t)buf + FIT_PLAIN_LEN;
+    ret = fit_load_image_to(fit_open(fit_scratch, (uint32_t)sizeof(fit_scratch)), "kernel-1",
+                            buf, (uint32_t)sizeof(buf), &len);
+    test_fit_dest_limit = 0;
+    ck_assert_ptr_eq(ret, buf);
+    ck_assert_int_eq(len, FIT_PLAIN_LEN);
+}
+END_TEST
+
+/* The inflate window stops at the limit, so the stream cannot finish. */
+START_TEST(test_fit_dest_limit_bounds_gzip)
+{
+    uint8_t buf[64];
+    int len = -1;
+    void *ret;
+    static uint8_t fit_scratch[sizeof(fit_with_gzip_kernel)] __attribute__((aligned(4)));
+    memcpy(fit_scratch, fit_with_gzip_kernel, sizeof(fit_scratch));
+
+    memset(buf, 0xa5, sizeof(buf));
+    test_fit_dest_limit = (uintptr_t)buf + 8;
+    ret = fit_load_image_to(fit_open(fit_scratch, (uint32_t)sizeof(fit_scratch)), "kernel-1",
+                            buf, (uint32_t)sizeof(buf), &len);
+    ck_assert_ptr_null(ret);
+    ck_assert_int_eq(buf[8], 0xa5);
+
+    /* A limit below the destination does not apply. */
+    test_fit_dest_limit = (uintptr_t)buf - 1;
+    ret = fit_load_image_to(fit_open(fit_scratch, (uint32_t)sizeof(fit_scratch)), "kernel-1",
+                            buf, (uint32_t)sizeof(buf), &len);
+    test_fit_dest_limit = 0;
+    ck_assert_ptr_eq(ret, buf);
+    ck_assert_int_eq(len, FIT_PLAIN_LEN);
+}
+END_TEST
+#endif /* UNIT_FIT_DEST_LIMIT */
+
 #else /* !WOLFBOOT_GZIP */
 
 START_TEST(test_fit_to_gzip_disabled_returns_null)
@@ -590,6 +647,10 @@ static Suite *fit_gzip_suite(void)
     tcase_add_test(tc, test_fit_kernel_override_beats_fit_load);
     tcase_add_test(tc, test_fit_initrd_fixup_on_dtb_outside_the_fit);
     tcase_add_test(tc, test_fit_initrd_without_a_dtb_reports_failure);
+#ifdef UNIT_FIT_DEST_LIMIT
+    tcase_add_test(tc, test_fit_dest_limit_bounds_raw_copy);
+    tcase_add_test(tc, test_fit_dest_limit_bounds_gzip);
+#endif
 #else
     tcase_add_test(tc, test_fit_to_gzip_disabled_returns_null);
 #endif
