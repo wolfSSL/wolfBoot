@@ -459,6 +459,9 @@ static uint32_t get_pubkey_size(uint32_t keyType)
         case AUTH_KEY_ECC521:
             size = KEYSTORE_PUBKEY_SIZE_ECC521;
             break;
+        case AUTH_KEY_SM2:
+            size = KEYSTORE_PUBKEY_SIZE_SM2;
+            break;
         case AUTH_KEY_RSA2048:
             size = KEYSTORE_PUBKEY_SIZE_RSA2048;
             break;
@@ -1652,7 +1655,7 @@ static void key_import(uint32_t ktype, const char *fname, uint32_t id_mask)
 
     if (readLen > (int)keySz) {
         if (ktype == AUTH_KEY_ECC256 || ktype == AUTH_KEY_ECC384 ||
-            ktype == AUTH_KEY_ECC521) {
+            ktype == AUTH_KEY_ECC521 || ktype == AUTH_KEY_SM2) {
             initKey = ret = wc_ecc_init(eccKey);
             if (ret == 0)
                 ret = wc_EccPublicKeyDecode(buf, &keySzOut, eccKey, readLen);

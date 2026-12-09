@@ -31,6 +31,9 @@ jobs:
           rm -rf build-wolfsm
           make -C tools/keytools -j && make -C tools/bin-assemble
 
+      - name: Import SM2 public keys
+        run: python3 tools/keytools/test_sm2_import.py
+
       - name: Reject SM2 and ECC hybrid signing
         run: |
           for curve in ecc256 ecc384 ecc521; do

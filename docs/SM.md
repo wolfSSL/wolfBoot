@@ -107,6 +107,8 @@ As for ECC, the private key file written by `keygen` is raw `X || Y || d` by
 default, or DER (RFC 5915 `ECPrivateKey`, SM2 curve) with `--der`; `sign`
 accepts both. `--exportpubkey` also writes the public key
 (`<name>_pub.der`, SubjectPublicKeyInfo with `--der`).
+Use `keygen --sm2 -i <pubkey>` to import a raw `X || Y` or DER public key into
+the keystore.
 
 ### Signing with an external key
 
@@ -135,11 +137,6 @@ id-ecPublicKey / SM2 curve) first.
 
 ## Current limitations
 
-- `keygen --sm2 -i <pubkey>` (importing an existing SM2 public key into the
-  keystore) is not supported yet: the key is not recognized and an empty slot
-  is written. The signing key pair has to be generated with `keygen --sm2`.
-- For the same reason, the binary keystore `keystore.der` written by `keygen`
-  holds an empty SM2 slot; the generated `src/keystore.c` is correct.
 - Delta updates (`DELTA_UPDATES=1`) are not supported with `HASH=SM3`.
 - Disk updates with encryption (`update_disk.c`) do not support SM4.
 
