@@ -38,6 +38,7 @@
 #define UART_AF_SHIFT(pin) (((pin) - 8) * 4)
 #define UART_CLOCK_ER  APB2_CLOCK_ER
 #define UART_CLOCK_BIT (1U << 14)
+#define UART_CLOCK_SEL_SHIFT 0U
 #else
 #define UART_BASE      (0x40004400)
 #define UART_RX_PIN    3
@@ -46,6 +47,7 @@
 #define UART_AF_SHIFT(pin) ((pin) * 4)
 #define UART_CLOCK_ER  APB1_CLOCK_ER
 #define UART_CLOCK_BIT (1U << 17)
+#define UART_CLOCK_SEL_SHIFT 2U
 #endif
 
 #define UART_CR1      (*(volatile uint32_t *)(UART_BASE + 0x00))
@@ -71,10 +73,24 @@
 #define UART_CR3_HDSEL          (1U << 3)
 #define UART_CR3_SCEN           (1U << 5)
 #define UART_CR3_IREN           (1U << 1)
+#define UART_CR3_CTSE           (1U << 9)
+#define UART_CR3_RTSE           (1U << 8)
+#define UART_CR3_OVRDIS         (1U << 12)
 #define UART_ISR_TX_EMPTY       (1U << 7)
 #define UART_ISR_TX_COMPLETE    (1U << 6)
 #define UART_ISR_RX_NOTEMPTY    (1U << 5)
 #define UART_ISR_RX_ERRORS      0x0FU
+#define UART_ICR_PECF           (1U << 0)
+#define UART_ICR_FECF           (1U << 1)
+#define UART_ICR_NECF           (1U << 2)
+#define UART_ICR_ORECF          (1U << 3)
+#define UART_ICR_IDLECF         (1U << 4)
+#define UART_ICR_TXFECF         (1U << 5)
+#define UART_ICR_RX_ERROR_FLAGS (UART_ICR_PECF | UART_ICR_FECF | \
+                                 UART_ICR_NECF | UART_ICR_ORECF | \
+                                 UART_ICR_IDLECF)
+
+#define UART_TX_TIMEOUT         100000U
 
 #define RCC_IOPENR              (*(volatile uint32_t *)(0x4002102C))
 #define APB1_CLOCK_ER           (*(volatile uint32_t *)(0x40021038))
@@ -91,56 +107,10 @@
 
 #define GPIO_MODE_AF 2U
 #define UART_PIN_AF 4U
-#define CPU_FREQ (24000000U)
 
-#ifdef UART_ALT_CONFIGURATION
-#define RCC_CR    (*(volatile uint32_t *)(0x40021000))
-#define RCC_ICSCR (*(volatile uint32_t *)(0x40021004))
-#define RCC_CFGR  (*(volatile uint32_t *)(0x4002100c))
 #define RCC_CCIPR (*(volatile uint32_t *)(0x4002104c))
-
-static uint32_t uart_clock_frequency(void)
-{
-    static const uint8_t ahb_shift[16] =
-        {0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 6, 7, 8, 9};
-    static const uint8_t apb_shift[8] = {0, 0, 0, 0, 1, 2, 3, 4};
-    static const uint8_t pll_mul[9] = {3, 4, 6, 8, 12, 16, 24, 32, 48};
-    uint32_t cfgr = RCC_CFGR;
-    uint32_t source = RCC_CCIPR & 3U;
-    uint32_t hsi = (RCC_CR & (1U << 4)) ? 4000000U : 16000000U;
-    uint32_t clock;
-
-    if (source == 2U)
-        return hsi;
-    if (source == 3U)
-        return 32768U;
-
-    switch ((cfgr >> 2) & 3U) {
-        case 1:
-            clock = hsi;
-            break;
-        case 2:
-            clock = 8000000U;
-            break;
-        case 3: {
-            uint32_t mul = (cfgr >> 18) & 15U;
-            if (mul >= sizeof(pll_mul))
-                return 0;
-            clock = (cfgr & (1U << 16)) ? 8000000U : hsi;
-            clock = (clock * pll_mul[mul]) / (((cfgr >> 22) & 3U) + 1U);
-            break;
-        }
-        default:
-            clock = 32768U << (((RCC_ICSCR >> 13) & 7U) + 1U);
-            break;
-    }
-    if (source == 0U) {
-        clock >>= ahb_shift[(cfgr >> 4) & 15U];
-        clock >>= apb_shift[(cfgr >> 11) & 7U];
-    }
-    return clock;
-}
-#endif
+#define UART_CLOCK_SEL_MASK (3U << UART_CLOCK_SEL_SHIFT)
+#define UART_PCLK_FREQ 32000000U
 
 static void uart_pins_setup(void)
 {
@@ -167,16 +137,20 @@ static void uart_pins_setup(void)
 int uart_init(uint32_t bitrate, uint8_t data, char parity, uint8_t stop)
 {
     uint32_t reg;
-    uint32_t clock = CPU_FREQ;
-#ifdef UART_ALT_CONFIGURATION
-    clock = uart_clock_frequency();
-#endif
-    if (bitrate == 0 || clock == 0)
+    uint32_t brr;
+
+    if (bitrate == 0)
+        return -1;
+    brr = UART_PCLK_FREQ / bitrate;
+    if (UART_PCLK_FREQ % bitrate >= bitrate / 2U + bitrate % 2U)
+        brr++;
+    if (brr < 16U || brr > 65535U)
         return -1;
 
     uart_pins_setup();
     UART_CLOCK_ER |= UART_CLOCK_BIT;
     UART_CR1 &= ~UART_CR1_UART_ENABLE;
+    RCC_CCIPR &= ~UART_CLOCK_SEL_MASK;
     reg = UART_CR1 & ~(UART_CR1_OVER8 | UART_CR1_SYMBOL_LEN |
                         UART_CR1_SYMBOL_LEN_7 | UART_CR1_PARITY_ENABLED |
                         UART_CR1_PARITY_ODD | UART_CR1_TX_ENABLE |
@@ -195,22 +169,18 @@ int uart_init(uint32_t bitrate, uint8_t data, char parity, uint8_t stop)
         reg |= 2U << 12;
     UART_CR2 = reg;
     UART_CR3 &= ~(UART_CR3_SCEN | UART_CR3_HDSEL | UART_CR3_IREN |
-                  (1U << 8) | (1U << 9) | (1U << 11));
-    UART_BRR = (clock + bitrate / 2U) / bitrate;
+                  UART_CR3_RTSE | UART_CR3_CTSE | UART_CR3_OVRDIS);
+    UART_BRR = brr;
     UART_CR1 |= UART_CR1_UART_ENABLE;
     return 0;
 }
 
 static int RAMFUNCTION uart_wait(uint32_t flag)
 {
-#ifdef UART_ALT_CONFIGURATION
-    uint32_t timeout = 100000U;
-#endif
+    uint32_t timeout = UART_TX_TIMEOUT;
     while (!(UART_ISR & flag)) {
-#ifdef UART_ALT_CONFIGURATION
         if (--timeout == 0)
             return 0;
-#endif
     }
     return 1;
 }
@@ -230,7 +200,7 @@ int RAMFUNCTION uart_tx(const uint8_t c)
 void RAMFUNCTION uart_clear(void)
 {
     (void)UART_RDR;
-    UART_ICR = 0x5FU;
+    UART_ICR = UART_ICR_RX_ERROR_FLAGS;
 }
 
 int RAMFUNCTION uart_rx(uint8_t *c)

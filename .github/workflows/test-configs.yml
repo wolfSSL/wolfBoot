@@ -1402,6 +1402,20 @@ jobs:
       arch: arm
       config-file: ./config/examples/stm32l0.config
 
+  stm32l0_debug_uart_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/stm32l0.config
+      make-args: DEBUG_UART=1
+
+  stm32l0_alt_uart_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/stm32l0.config
+      make-args: UART_FLASH=1 CFLAGS_EXTRA=-DUART_ALT_CONFIGURATION
+
   stm32l4_cube_test:
     uses: ./.github/workflows/test-build-stm32cube.yml
     with:

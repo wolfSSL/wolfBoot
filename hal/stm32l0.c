@@ -41,16 +41,25 @@
 #define RCC_CR_MSION                  (1 << 8)
 #define RCC_CR_HSI16RDY               (1 << 2)
 #define RCC_CR_HSI16ON                (1 << 0)
+#define RCC_CR_HSIDIVEN               (1 << 3)
+#define RCC_CR_HSIDIVF                (1 << 4)
 #define RCC_CFGR_SW_MSI             0x0
 #define RCC_CFGR_SW_HSI16           0x1
 #define RCC_CFGR_SW_PLL             0x3
 #define RCC_CFGR_PLLDIV2            (0x01 << 22)
 #define RCC_CFGR_PLLMUL4            (0x01 << 18)
+#define RCC_CFGR_PLLSRC_HSE         (1 << 16)
 #define RCC_PRESCALER_DIV_NONE 0
 
 /*** FLASH ***/
 #define APB1_CLOCK_ER       (*(volatile uint32_t *)(RCC_BASE + 0x38))
 #define PWR_APB1_CLOCK_ER_VAL   (1 << 28)
+#define PWR_BASE            (0x40007000)
+#define PWR_CR              (*(volatile uint32_t *)(PWR_BASE + 0x00))
+#define PWR_CSR             (*(volatile uint32_t *)(PWR_BASE + 0x04))
+#define PWR_CR_VOS_MASK     (0x3 << 11)
+#define PWR_CR_VOS_RANGE1   (0x1 << 11)
+#define PWR_CSR_VOSF        (1 << 4)
 #define FLASH_BASE          (0x40022000)
 #define FLASH_ACR           (*(volatile uint32_t *)(FLASH_BASE + 0x00))
 #ifndef WOLFBOOT_UNIT_TEST_FLASH_ERASE
@@ -212,6 +221,11 @@ static void clock_pll_on(int powersave)
     /* Enable Power controller */
     APB1_CLOCK_ER |= PWR_APB1_CLOCK_ER_VAL;
 
+    /* Range 1 (1.8V) is required above 16MHz */
+    while ((PWR_CSR & PWR_CSR_VOSF) != 0) {};
+    PWR_CR = (PWR_CR & ~PWR_CR_VOS_MASK) | PWR_CR_VOS_RANGE1;
+    while ((PWR_CSR & PWR_CSR_VOSF) != 0) {};
+
     /* Select clock parameters (CPU Speed = 32MHz) */
     cpu_freq = 32000000;
     hsi_freq = 16000000;
@@ -232,6 +246,17 @@ static void clock_pll_on(int powersave)
     reg32 &= ~((1 << 1) | (1 << 0));
     RCC_CFGR = (reg32 | RCC_CFGR_SW_HSI16);
     DMB();
+    while (((RCC_CFGR >> 2) & 0x03) != RCC_CFGR_SW_HSI16)
+        ;
+
+    RCC_CR &= ~RCC_CR_PLLON;
+    DMB();
+    while ((RCC_CR & RCC_CR_PLLRDY) != 0)
+        ;
+
+    RCC_CR &= ~RCC_CR_HSIDIVEN;
+    while ((RCC_CR & RCC_CR_HSIDIVF) != 0)
+        ;
 
     /*
      * Set prescalers for AHB, ADC, ABP1, ABP2.
@@ -244,12 +269,19 @@ static void clock_pll_on(int powersave)
     reg32 &= ~(0x07 << 8);
     RCC_CFGR = (reg32 | (ppre1 << 8));
     DMB();
+    reg32 = RCC_CFGR;
     reg32 &= ~(0x07 << 11);
     RCC_CFGR = (reg32 | (ppre2 << 11));
     DMB();
+    reg32 = RCC_CFGR;
+    reg32 &= ~RCC_CFGR_PLLSRC_HSE;
+    RCC_CFGR = reg32;
+    DMB();
+    reg32 = RCC_CFGR;
     reg32 &= ~(0x0F << 18);
     RCC_CFGR = (reg32 | RCC_CFGR_PLLMUL4);
     DMB();
+    reg32 = RCC_CFGR;
     reg32 &= ~(0x03 << 22);
     RCC_CFGR = (reg32 | RCC_CFGR_PLLDIV2);
     DMB();

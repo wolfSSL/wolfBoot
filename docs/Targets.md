@@ -540,6 +540,13 @@ partitions of 64KB each, leaving room for up to 8KB to use for swap (4K are bein
 
 Use `make TARGET=stm32l0`. The option `CORTEX_M0` is automatically selected for this target.
 
+The STM32L0 UART driver uses USART2 on PA2/PA3 by default. Set
+`CFLAGS_EXTRA+=-DUART_ALT_CONFIGURATION` to use USART1 on PA9/PA10 instead.
+The driver selects PCLK for either USART and assumes the HAL's 32 MHz clock
+configuration. If the HAL clock configuration changes, update the UART
+frequency accordingly. `UART_FLASH=1` initializes the UART at 115200 8N1 by
+default; `uart_init()` returns an error for an unsupported bitrate.
+
 
 ## STM32G0
 
