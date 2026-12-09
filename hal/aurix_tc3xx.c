@@ -55,7 +55,7 @@
 #include "wolfhsm/wh_transport_mem.h"
 /* wolfHSM AURIX port headers */
 #include "tchsm_hsmhost.h"
-#include "tchsm_config.h"
+#include "tchsm_settings.h"
 #include "tchsm_common.h"
 
 #if defined(WOLFBOOT_ENABLE_WOLFHSM_CLIENT)
