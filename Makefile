@@ -293,8 +293,6 @@ ifeq ($(strip $(LSCRIPT_IN)),)
   LSCRIPT_IN:=hal/$(TARGET).ld
 endif
 
-# SM2 and SM3 builds can both pull sm3.o in; dedupe before aggregating.
-WOLFCRYPT_OBJS:=$(sort $(WOLFCRYPT_OBJS))
 OBJS+=$(WOLFCRYPT_OBJS)
 OBJS+=$(PUBLIC_KEY_OBJS)
 OBJS+=$(WOLFHSM_OBJS)
