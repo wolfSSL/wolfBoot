@@ -69,9 +69,9 @@ extern int mpfs_amp_load(void *fit);
 #include "../hal/zynqmp_atf.h"
 #endif
 
-/* Disk encryption support for AES-256, AES-128, or ChaCha20 */
+/* Disk encryption support for AES-256, AES-128, ChaCha20, or SM4 */
 #if defined(ENCRYPT_WITH_AES256) || defined(ENCRYPT_WITH_AES128) || \
-    defined(ENCRYPT_WITH_CHACHA)
+    defined(ENCRYPT_WITH_CHACHA) || defined(ENCRYPT_WITH_SM4)
 #define DISK_ENCRYPT
 #include "encrypt.h"
 #include <wolfssl/wolfcrypt/memory.h> /* wc_ForceZero */
@@ -285,7 +285,7 @@ static uint32_t get_decrypted_blob_version(uint8_t *hdr)
 /**
  * @brief Set up decryption context with IV at specified block offset.
  *
- * This function sets up the AES/ChaCha context with the IV positioned
+ * This function sets up the cipher context with the IV positioned
  * at the specified block offset. It matches how sign.c sets up encryption.
  *
  * @param block_offset Block offset for IV counter (0 = start of image).
@@ -294,6 +294,8 @@ static void disk_crypto_set_iv(uint32_t block_offset)
 {
 #if defined(ENCRYPT_WITH_CHACHA)
     wc_Chacha_SetIV(&chacha, disk_encrypt_nonce, block_offset);
+#elif defined(ENCRYPT_WITH_SM4)
+    sm4_set_iv(disk_encrypt_nonce, block_offset);
 #elif defined(ENCRYPT_WITH_AES128) || defined(ENCRYPT_WITH_AES256)
     /* For AES CTR, we need to construct the IV with the counter.
      * The sign tool uses the IV directly without byte-reversal,
@@ -326,7 +328,7 @@ static void disk_crypto_set_iv(uint32_t block_offset)
  * @brief Decrypt an image header in RAM.
  *
  * This function decrypts the image header using the configured encryption
- * algorithm (AES-256/AES-128 CTR mode or ChaCha20).
+ * algorithm (AES-256/AES-128/SM4 CTR mode or ChaCha20).
  *
  * @param src Pointer to the encrypted header.
  * @param dst Pointer to the destination buffer for decrypted header.

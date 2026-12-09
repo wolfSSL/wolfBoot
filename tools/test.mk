@@ -170,11 +170,12 @@ test-sim-external-flash-with-enc-update: wolfboot.bin test-app/image.elf FORCE
 	$(Q)$(BINASSEMBLE) external_flash.dd 0 test-app/image_v$(TEST_UPDATE_VERSION)_signed_and_encrypted.bin \
 		$(WOLFBOOT_PARTITION_SIZE) erased_sec.dd
 
-test-sim-external-flash-with-enc-sm4-update:SIGN_ENC_ARGS=--encrypt /tmp/enc_key.der --sm4
+test-sim-external-flash-with-enc-sm4-update:SIGN_ENC_ARGS=--encrypt $(WOLFBOOT_ROOT)/build-wolfsm/sm4-test-key.der --sm4
 test-sim-external-flash-with-enc-sm4-update: wolfboot.bin test-app/image.elf FORCE
 	$(Q)cp test-app/image.elf test-app/image.bak.elf
 	$(Q)dd if=/dev/urandom of=test-app/image.elf bs=1k count=16 oflag=append conv=notrunc
-	@printf "0123456789abcdef0123456789abcdef0123456789abcdef" > /tmp/enc_key.der
+	@mkdir -p $(WOLFBOOT_ROOT)/build-wolfsm
+	@printf "0123456789abcdef0123456789abcdef0123456789abcdef" > $(WOLFBOOT_ROOT)/build-wolfsm/sm4-test-key.der
 	# First sign command: Create version 1 of the encrypted application (base image)
 	$(Q)$(SIGN_ENV) $(SIGN_TOOL) $(SIGN_OPTIONS) $(SIGN_ENC_ARGS) test-app/image.elf $(PRIVATE_KEY) 1
 	$(Q)cp test-app/image.bak.elf test-app/image.elf
