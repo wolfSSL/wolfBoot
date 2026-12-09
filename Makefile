@@ -309,9 +309,10 @@ WOLFSM_SHIM_DIR:=$(WOLFBOOT_ROOT)/build-wolfsm/wolfssl/wolfcrypt
 WOLFSM_SHIM_CFLAGS=
 ifeq ($(WOLFSM_SHIM_NEEDED),1)
   WOLFSM_SHIM_HEADERS:=$(WOLFSM_SHIM_DIR)/sm2.h $(WOLFSM_SHIM_DIR)/sm3.h $(WOLFSM_SHIM_DIR)/sm4.h
-  $(WOLFSM_SHIM_DIR)/%.h:
+  .PHONY: wolfsm-shim-force
+  $(WOLFSM_SHIM_DIR)/%.h: wolfsm-shim-force
 	@mkdir -p $(WOLFSM_SHIM_DIR)
-	ln -sf $(WOLFBOOT_LIB_WOLFSM)/$*.h $@
+	ln -sfn $(WOLFBOOT_LIB_WOLFSM)/$*.h $@
   WOLFSM_SHIM_CFLAGS=-I"$(WOLFBOOT_ROOT)/build-wolfsm"
 endif
 

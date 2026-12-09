@@ -186,9 +186,10 @@ vpath %.c $(WOLFBOOTDIR)/src/
 vpath %.c ./
 
 # SM headers resolve through the shim; build the symlinks before compiling.
-$(WOLFSM_SHIM_DIR)/%.h:
+.PHONY: wolfsm-shim-force
+$(WOLFSM_SHIM_DIR)/%.h: wolfsm-shim-force
 	@mkdir -p $(WOLFSM_SHIM_DIR)
-	ln -sf $(WOLFBOOT_LIB_WOLFSM)/$*.h $@
+	ln -sfn $(WOLFBOOT_LIB_WOLFSM)/$*.h $@
 
 .PHONY: clean all
 

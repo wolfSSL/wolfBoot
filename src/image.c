@@ -1921,6 +1921,15 @@ static int wolfBoot_hash_buffer(const void *buf, uint32_t len, uint8_t *out)
             ret = wc_Sha3_384_Final(&ctx, out);
         wc_Sha3_384_Free(&ctx);
     }
+#elif defined(WOLFBOOT_HASH_SM3)
+    wc_Sm3 ctx;
+    ret = wc_InitSm3(&ctx, NULL, WOLFBOOT_DEVID_HASH);
+    if (ret == 0) {
+        ret = wc_Sm3Update(&ctx, p, len);
+        if (ret == 0)
+            ret = wc_Sm3Final(&ctx, out);
+        wc_Sm3Free(&ctx);
+    }
 #else
     (void)p;
     ret = -1;

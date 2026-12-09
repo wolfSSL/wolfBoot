@@ -465,6 +465,11 @@ static int self_sm3(uint8_t *hash)
     uint32_t sz = SELF_HASH_SZ;
     uint32_t blksz, position = 0;
     wc_Sm3 sm3_ctx;
+#if defined(EXT_FLASH) && defined(NO_XIP) && \
+    defined(WOLFBOOT_MEASURED_BOOT_APP_PARTITION)
+    uint8_t ext_hash_block[WOLFBOOT_SHA_BLOCK_SIZE];
+    int rc;
+#endif
 
     wc_InitSm3(&sm3_ctx, NULL, WOLFBOOT_DEVID_HASH);
     do {

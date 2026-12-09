@@ -9,9 +9,10 @@ national standard (ShangMi) algorithms:
 | SM3       | GB/T 32905   | Image, header and public key digest          | `HASH=SM3`                     |
 | SM4       | GB/T 32907   | Update image encryption (CTR mode)           | `ENCRYPT=1 ENCRYPT_WITH_SM4=1` |
 
-The three options are independent: SM2 can be used with any image hash
-(`HASH=SHA256`, `SHA384`, `SHA3`, `SM3`), SM3 with any signature algorithm,
-and SM4 with any signature/hash combination.
+SM2 can be used with any image hash (`HASH=SHA256`, `SHA384`, `SHA3`,
+`SM3`). SM3 is not supported with RSA signing; both the build and the
+`sign` tool reject that combination. SM4 can be used with any supported
+signature/hash combination.
 
 ## Prerequisites: wolfSM
 

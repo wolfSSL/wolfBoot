@@ -4375,6 +4375,14 @@ int main(int argc, char** argv)
         fprintf(stderr, "SM2 cannot be combined with a secondary signature\n");
         return 16;
     }
+    if (CMD.hash_algo == HASH_SM3 &&
+        (CMD.sign == SIGN_RSA2048 || CMD.sign == SIGN_RSA3072 ||
+         CMD.sign == SIGN_RSA4096 || CMD.secondary_sign == SIGN_RSA2048 ||
+         CMD.secondary_sign == SIGN_RSA3072 ||
+         CMD.secondary_sign == SIGN_RSA4096)) {
+        fprintf(stderr, "SM3 is not supported with RSA signing\n");
+        return 16;
+    }
     if ((CMD.sign == CMD.secondary_sign) && (CMD.hybrid)) {
         printf("Warning: Duplicate signature algorithm detected. Fix your command line!\n");
         CMD.hybrid = 0;

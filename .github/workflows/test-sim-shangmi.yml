@@ -46,6 +46,16 @@ jobs:
             done
           done
 
+      - name: Reject RSA with SM3 in the sign tool
+        run: |
+          if output=$(tools/keytools/sign --rsa2048 --sm3 missing-image.bin missing-key.der 1 2>&1); then
+            exit 1
+          fi
+          case "$output" in
+            *'SM3 is not supported with RSA signing'*) ;;
+            *) echo "$output"; exit 1 ;;
+          esac
+
       - name: SM2/SM3 update and rollback
         run: |
           cp config/examples/sim-shangmi.config .config
@@ -85,6 +95,7 @@ jobs:
           make clean
           if make wolfboot.elf SIGN_SECONDARY=ECC256; then exit 1; fi
           if make wolfboot.elf WOLFBOOT_SMALL_STACK=1 SPMATH=0; then exit 1; fi
+          if make wolfboot.elf SIGN=RSA2048 HASH=SM3; then exit 1; fi
 
       - name: SM4-CTR encrypted update (SM2/SM3, external flash)
         run: |

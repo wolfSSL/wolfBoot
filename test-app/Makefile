@@ -4,6 +4,7 @@
 -include ./wcs/pkcs11.mk
 
 WOLFBOOT_LIB_WOLFSSL?=../lib/wolfssl
+WOLFBOOT_LIB_WOLFSM?=../lib/wolfsm
 WOLFBOOT_LIB_WOLFTPM?=../lib/wolfTPM
 WOLFBOOT_LIB_WOLFHSM?=../lib/wolfHSM
 WOLFBOOT_LIB_WOLFIP?=../lib/wolfip
@@ -44,6 +45,15 @@ ifeq ($(TZEN),1)
   CFLAGS:=-I./wcs $(CFLAGS)
 endif
 CFLAGS+=-I. -I..
+ifeq ($(WOLFSM_SHIM_NEEDED),1)
+  WOLFSM_SHIM_DIR:=../build-wolfsm/wolfssl/wolfcrypt
+  WOLFSM_SHIM_HEADERS:=$(WOLFSM_SHIM_DIR)/sm2.h $(WOLFSM_SHIM_DIR)/sm3.h $(WOLFSM_SHIM_DIR)/sm4.h
+  CFLAGS+=-I../build-wolfsm
+  .PHONY: wolfsm-shim-force
+  $(WOLFSM_SHIM_DIR)/%.h: wolfsm-shim-force
+	@mkdir -p $(WOLFSM_SHIM_DIR)
+	ln -sfn $(abspath $(WOLFBOOT_LIB_WOLFSM))/$*.h $@
+endif
 # Same opt-out as the bootloader build: target.h is shared, so the
 # partition-vs-bootloader-region guards must be suppressed here too.
 ifeq ($(WOLFBOOT_ALLOW_PART_OVERLAP),1)
@@ -1984,6 +1994,10 @@ APP_OBJS := $(patsubst $(WOLFBOOT_LIB_WOLFSSL)/%, \
 
 APP_OBJS := $(patsubst $(WOLFBOOT_LIB_WOLFIP)/%, \
     $(WOLFIP_LOCAL_OBJDIR)/%, $(APP_OBJS))
+
+ifeq ($(WOLFSM_SHIM_NEEDED),1)
+$(APP_OBJS): | $(WOLFSM_SHIM_HEADERS)
+endif
 
 # squashelf if either ELF_FLASH_SCATTER==1 or TARGET==ti_am64x_r5
 ifneq (,$(filter 1,$(ELF_FLASH_SCATTER))$(filter ti_am64x_r5,$(TARGET)))

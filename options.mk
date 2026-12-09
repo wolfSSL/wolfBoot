@@ -2124,6 +2124,9 @@ ifeq ($(HASH),SHA3)
 endif
 
 ifeq ($(HASH),SM3)
+  ifneq ($(filter RSA2048 RSA3072 RSA4096 RSA2048ENC RSA3072ENC RSA4096ENC,$(SIGN) $(SIGN_SECONDARY)),)
+    $(error HASH=SM3 is not supported with RSA signing)
+  endif
   WOLFSM_SHIM_NEEDED=1
   ifneq ($(SIGN),SM2)
     WOLFCRYPT_OBJS+=$(WOLFBOOT_LIB_WOLFSM)/sm3.o
