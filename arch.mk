@@ -616,6 +616,18 @@ ifeq ($(ARCH),ARM)
   ifeq ($(TARGET),imx95_m7)
     CORTEX_M7=1
   endif
+  ifeq ($(TARGET),mcxe31b)
+    CORTEX_M7=1
+    ARCH_FLASH_OFFSET=0x00400000
+    # The CM7 DTCM is ECC protected and must be written before it is read
+    CFLAGS+=-DWOLFBOOT_RAM_ECC_INIT
+    # Each 64-bit ECC segment can be programmed once between erases: the
+    # HAL skips unchanged segments, and partition trailers need the
+    # write-once layout
+    ifneq ($(NVM_FLASH_WRITEONCE),1)
+      $(error TARGET=mcxe31b requires NVM_FLASH_WRITEONCE=1)
+    endif
+  endif
   ifeq ($(TARGET),stm32l0)
     CORTEX_M0=1
     SPI_TARGET=stm32

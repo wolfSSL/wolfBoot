@@ -138,6 +138,7 @@ TESTS+=unit-flash-erase-c0
 TESTS+=unit-flash-erase-u3
 TESTS+=unit-flash-erase-kinetis
 TESTS+=unit-flash-m2354
+TESTS+=unit-flash-mcxe31b
 TESTS+=unit-otp-keystore
 TESTS+=unit-snvm-keystore
 TESTS+=unit-snvm-kek
@@ -1077,6 +1078,12 @@ unit-flash-erase-kinetis: unit-flash-erase-kinetis.c kinetis_erase_extract.h
 # still compiled, for the flash geometry and the NS alias bit.
 unit-flash-m2354: unit-flash-m2354.c ../../hal/m2354.c ../../hal/m2354.h
 	gcc -o $@ unit-flash-m2354.c -I../.. $(CFLAGS) $(LDFLAGS)
+
+# unit-flash-mcxe31b includes hal/mcxe31b.c directly (guarded to the flash
+# logic via WOLFBOOT_UNIT_TEST_FLASH), so the clock, cache, UART and C40ASF
+# register code is excluded and the program and erase steps are modeled.
+unit-flash-mcxe31b: unit-flash-mcxe31b.c ../../hal/mcxe31b.c ../../hal/mcxe31b.h
+	gcc -o $@ unit-flash-mcxe31b.c $(CFLAGS) $(LDFLAGS)
 
 # unit-otp-keystore includes src/flash_otp_keystore.c directly (guarded to its
 # host-portable code via WOLFBOOT_UNIT_TEST_OTP_KEYSTORE), so it is not a

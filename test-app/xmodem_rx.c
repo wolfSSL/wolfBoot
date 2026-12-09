@@ -1,9 +1,10 @@
 /* xmodem_rx.c
  *
- * XMODEM-CRC receiver of the S32K1xx / MCX E247 test-app: writes the
- * received image to the update partition. Included by app_s32k1xx.c, whose
- * UART, LED and jiffies helpers it uses, and by the unit test
- * tools/unit-tests/unit-xmodem-rx.c with mocks of them.
+ * XMODEM-CRC receiver common code for test-apps.
+ * Writes the received image to the update partition. Uses the target's
+ * UART, LED and jiffies helpers. Included by app_s32k1xx.c and
+ * app_mcxe31b.c, and by tools/unit-tests/unit-xmodem-rx.c, which mocks
+ * those helpers and the flash.
  *
  * Copyright (C) 2026 wolfSSL Inc.
  *
