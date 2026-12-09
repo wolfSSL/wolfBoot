@@ -2,8 +2,8 @@
  *
  * Optional wolfIP network test for the wolfBoot test-app. Ethernet port and ms
  * timebase are compile-time selected: NXP QorIQ FMan (T2080/T1024/T1040,
- * big-endian PowerPC), NXP Layerscape ENETC (LS1028A, AArch64) or the
- * NXP MCX E247 ENET (Cortex-M4). Modes:
+ * big-endian PowerPC), NXP Layerscape ENETC (LS1028A, AArch64), the
+ * NXP MCX E247 ENET (Cortex-M4) or the NXP MCX E31B EMAC (Cortex-M7). Modes:
  *   default              DHCP lease only
  *   WOLFBOOT_TEST_TFTP   + TFTP RRQ fetch into RAM, report size+checksum
  *                          (optionally verify them via TFTP_EXPECT_SIZE/SUM)
@@ -42,6 +42,7 @@
 /* Port selection:
  *   WOLFIP_PORT_ENETC -> LS1028A ENETC
  *   WOLFIP_PORT_MCXE_ENET -> MCXE247 ENET
+ *   WOLFIP_PORT_MCXE_EMAC -> MCX E EMAC (MCXE31B)
  *   else QorIQ FMan
  * Driver entry points are wrapped so the bring-up code below is port-agnostic. */
 #if defined(WOLFIP_PORT_ENETC)
@@ -60,6 +61,24 @@
 #define WOLFIP_NETDEV_LINK_UP   nxp_mcxe_enet_link_up
 #define WOLFIP_NETDEV_STOP      nxp_mcxe_enet_stop
 #define WOLFIP_NETDEV_NAME      "MCXE247 ENET"
+#if NXP_MCXE_ENET_STATS
+#define WOLFIP_NETDEV_STATS     struct nxp_mcxe_enet_stats
+#define WOLFIP_NETDEV_STATS_GET nxp_mcxe_enet_stats_get
+#define WOLFIP_NETDEV_STATS_RESET nxp_mcxe_enet_stats_reset
+#endif
+#elif defined(WOLFIP_PORT_MCXE_EMAC)
+#include "nxp_mcxe_emac.h"
+#define WOLFIP_NETDEV_INIT      nxp_mcxe_emac_init
+#define WOLFIP_NETDEV_PHY_ADDR  nxp_mcxe_emac_phy_addr
+#define WOLFIP_NETDEV_PHY_READ  nxp_mcxe_emac_phy_read
+#define WOLFIP_NETDEV_LINK_UP   nxp_mcxe_emac_link_up
+#define WOLFIP_NETDEV_STOP      nxp_mcxe_emac_stop
+#define WOLFIP_NETDEV_NAME      "MCXE31B EMAC"
+#if NXP_MCXE_EMAC_STATS
+#define WOLFIP_NETDEV_STATS     struct nxp_mcxe_emac_stats
+#define WOLFIP_NETDEV_STATS_GET nxp_mcxe_emac_stats_get
+#define WOLFIP_NETDEV_STATS_RESET nxp_mcxe_emac_stats_reset
+#endif
 #else
 #include "nxp_fman.h"
 #define WOLFIP_NETDEV_INIT      nxp_fman_init
@@ -91,10 +110,10 @@
 #endif
 
 /* Millisecond clock from a free-running counter, self-contained (no bootloader
- * symbol). wolfIP timers are coarse so exactness is moot. The MCXE247 comes
- * first: a host build of the unit tests (which defines
+ * symbol). wolfIP timers are coarse so exactness is moot. The Cortex-M
+ * targets come first: a host build of the unit tests (which defines
  * WOLFIP_PORT_MCXE_ENET) may run on an AArch64 machine. */
-#if defined(WOLFIP_PORT_MCXE_ENET)
+#if defined(WOLFIP_TEST_APP_TIMEBASE)
 /* 1 ms SysTick count, kept by the target app. */
 #define SYST_CVR_REG    (*(volatile uint32_t *)0xE000E018UL)
 
@@ -520,13 +539,17 @@ out:
 
 /* How often the server checks for Ctrl-C on the console */
 #define SPEED_ABORT_POLL_MS 100U
-#ifdef WOLFIP_PORT_MCXE_ENET
+#ifdef WOLFIP_TEST_APP_TIMEBASE
 #define SPEED_ABORT()       wolfip_test_abort()
 #else
 #define SPEED_ABORT()       0
 #endif
 
-#if defined(WOLFIP_PORT_MCXE_ENET) && NXP_MCXE_ENET_STATS
+/* How often the server reads the link: the driver also matches the MAC to
+ * the speed and duplex a replug brings */
+#define SPEED_LINK_POLL_MS  1000U
+
+#ifdef WOLFIP_NETDEV_STATS
 /* The driver enables the DWT cycle counter */
 #define SPEED_PROFILE       1
 #define SPEED_CYCLES()      (*(volatile uint32_t *)0xE0001004UL)
@@ -578,7 +601,7 @@ static struct wolfIP_sockaddr_in speed_peer;
 static uint8_t speed_rxbuf[SPEED_UDP_MAX];
 static uint8_t speed_txbuf[SPEED_UDP_MAX];
 #if SPEED_PROFILE
-static struct nxp_mcxe_enet_stats speed_drv;
+static WOLFIP_NETDEV_STATS speed_drv;
 #endif
 
 static void speed_put32(uint8_t *p, uint32_t v)
@@ -687,7 +710,7 @@ static void speed_window_start(uint64_t now)
     speed.start_ms = now;
     speed.started = 1U;
 #if SPEED_PROFILE
-    nxp_mcxe_enet_stats_reset();
+    WOLFIP_NETDEV_STATS_RESET();
 #endif
 }
 
@@ -702,7 +725,7 @@ static void speed_start(uint8_t proto, uint8_t mode, uint64_t now)
     speed.active = 1U;
 #if SPEED_PROFILE
     /* also for a test whose window never starts */
-    nxp_mcxe_enet_stats_reset();
+    WOLFIP_NETDEV_STATS_RESET();
 #endif
     if (proto == SPEED_PROTO_TCP || mode == 't')
         speed_window_start(now);
@@ -741,7 +764,7 @@ static void speed_stop(uint64_t now)
         speed_ended_idx = (speed_ended_idx + 1U) % SPEED_ENDED_NUM;
     }
 #if SPEED_PROFILE
-    nxp_mcxe_enet_stats_get(&speed_drv);
+    WOLFIP_NETDEV_STATS_GET(&speed_drv);
 #endif
     speed_print();
 }
@@ -774,7 +797,7 @@ static void speed_reply(struct wolfIP *s, const struct wolfIP_sockaddr_in *to,
     speed_put32(r + 112, speed.test_num);
 #if SPEED_PROFILE
     if (speed.active != 0U)
-        nxp_mcxe_enet_stats_get(&speed_drv);
+        WOLFIP_NETDEV_STATS_GET(&speed_drv);
     speed_put32(r + 12, speed_drv.core_hz);
     speed_put32(r + 24, speed_drv.rx_frames);
     speed_put32(r + 28, speed_drv.tx_frames);
@@ -1054,10 +1077,31 @@ static void speed_close(struct wolfIP *s)
     speed_udp_fd = -1;
 }
 
+/* Print each link change; *up holds the last state. On a LAN87xx PHY,
+ * register 0x1F bits 4:2 give the speed and duplex (6: 100 full, 5: 10
+ * full, 2: 100 half, 1: 10 half). */
+static void speed_link_poll(uint32_t *up)
+{
+    uint32_t link = WOLFIP_NETDEV_LINK_UP();
+
+    if (link != *up) {
+        if (link != 0U) {
+            wolfBoot_printf("LINK: up, PHY reg 0x1F=0x%x\r\n",
+                WOLFIP_NETDEV_PHY_READ(0x1F));
+        }
+        else {
+            wolfBoot_printf("LINK: down\r\n");
+        }
+        *up = link;
+    }
+}
+
 static int run_speed_server(struct wolfIP *s)
 {
     uint64_t now;
     uint64_t abort_check;
+    uint64_t link_check;
+    uint32_t link;
     uint32_t c_prev;
     uint32_t c_poll;
     uint32_t c_done;
@@ -1073,11 +1117,13 @@ static int run_speed_server(struct wolfIP *s)
     wolfBoot_printf("SPEED: TCP and UDP throughput server on port %d\r\n",
         SPEED_PORT);
     wolfBoot_printf("  host: python3 tools/scripts/wolfip_speed.py <ip>\r\n");
-#ifdef WOLFIP_PORT_MCXE_ENET
+#ifdef WOLFIP_TEST_APP_TIMEBASE
     wolfBoot_printf("  Ctrl-C stops the server\r\n");
 #endif
 
     abort_check = now_ms() + SPEED_ABORT_POLL_MS;
+    link_check = now_ms() + SPEED_LINK_POLL_MS;
+    link = 1U; /* up: DHCP just bound */
     c_prev = SPEED_CYCLES();
     speed_c_prev = c_prev;
     for (;;) {
@@ -1086,6 +1132,10 @@ static int run_speed_server(struct wolfIP *s)
             abort_check = now + SPEED_ABORT_POLL_MS;
             if (SPEED_ABORT() != 0)
                 break;
+        }
+        if (now >= link_check) {
+            link_check = now + SPEED_LINK_POLL_MS;
+            speed_link_poll(&link);
         }
         c_poll = SPEED_CYCLES();
         speed_c_poll = c_poll;

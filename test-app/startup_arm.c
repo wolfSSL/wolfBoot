@@ -28,6 +28,12 @@ extern unsigned int _start_bss;
 extern unsigned int _end_bss;
 extern unsigned int _end_stack;
 extern unsigned int _start_heap;
+#ifdef APP_RAMCODE_ITCM
+/* Hot code copied from flash to the ITCM at reset */
+extern unsigned int _stored_ramcode_itcm;
+extern unsigned int _start_ramcode_itcm;
+extern unsigned int _end_ramcode_itcm;
+#endif
 #ifdef APP_RAMCODE_L
 /* Hot code copied from flash to a second RAM region at reset, and .bss
  * placed there */
@@ -80,6 +86,23 @@ extern void nxp_mcxe_enet_irq_handler(void);
 #endif
 #endif
 
+#ifdef TARGET_mcxe31b
+/* LPUART5 console receive interrupt, only with a console */
+#ifdef DEBUG_UART
+extern void isr_debug_uart(void);
+#define isr_lpuart5 isr_debug_uart
+#else
+#define isr_lpuart5 isr_empty
+#endif
+/* MCXE31B EMAC common interrupt (IRQ 105) */
+#if defined(NXP_MCXE_EMAC_IRQ) && (NXP_MCXE_EMAC_IRQ == 1)
+extern void nxp_mcxe_emac_irq_handler(void);
+#define isr_emac nxp_mcxe_emac_irq_handler
+#else
+#define isr_emac isr_empty
+#endif
+#endif
+
 #if defined(TARGET_va416x0) || defined(TARGET_lpc55s69)
 #define isr_systick SysTick_Handler
 #elif !defined(APP_HAS_SYSTICK)
@@ -98,30 +121,55 @@ static unsigned int sp;
 
 extern void main(void);
 
-#ifdef APP_RAM_ECC_INIT
-/* ECC SRAM words not written since power-on hold no valid ECC.
- * Clear [_start_ecc_ram, _end_ecc_ram) */
+#if defined(APP_RAM_ECC_INIT) || defined(APP_ITCM_ECC_INIT)
+/* ECC memory not written since power-on holds no valid ECC: clear it
+ * before C code runs.
+ * APP_RAM_ECC_INIT: [_start_ecc_ram, _end_ecc_ram), before .data, .bss
+ * and the stack are used, with 32-bit stores, or with 64-bit stores for
+ * 64-bit ECC words with APP_RAM_ECC_64BIT.
+ * APP_ITCM_ECC_INIT: [_start_ecc_itcm, _end_ecc_itcm), with 64-bit stores,
+ * before APP_RAMCODE_ITCM copies code in. An ITCM without ECC needs only
+ * APP_RAMCODE_ITCM. */
 extern void isr_reset_c(void);
 __attribute__((naked, used, noreturn))
 void isr_reset(void)
 {
     __asm__ volatile(
+        "movs r2, #0\n\t"
+        "movs r3, #0\n\t"
+# ifdef APP_RAM_ECC_INIT
         "ldr r0, =_start_ecc_ram\n\t"
         "ldr r1, =_end_ecc_ram\n\t"
-        "movs r2, #0\n\t"
         "1:\n\t"
         "cmp r0, r1\n\t"
         "bhs 2f\n\t"
+#  ifdef APP_RAM_ECC_64BIT
+        /* [_start, _end) is 8-byte aligned */
+        "strd r2, r3, [r0], #8\n\t"
+#  else
         "str r2, [r0], #4\n\t"
+#  endif
         "b 1b\n\t"
         "2:\n\t"
+# endif /* APP_RAM_ECC_INIT */
+# ifdef APP_ITCM_ECC_INIT
+        /* [_start, _end) is 8-byte aligned */
+        "ldr r0, =_start_ecc_itcm\n\t"
+        "ldr r1, =_end_ecc_itcm\n\t"
+        "3:\n\t"
+        "cmp r0, r1\n\t"
+        "bhs 4f\n\t"
+        "strd r2, r3, [r0], #8\n\t"
+        "b 3b\n\t"
+        "4:\n\t"
+# endif /* APP_ITCM_ECC_INIT */
         "b isr_reset_c\n\t"
         );
 }
 void isr_reset_c(void)
 #else
 void isr_reset(void)
-#endif
+#endif /* APP_RAM_ECC_INIT || APP_ITCM_ECC_INIT */
 {
     register unsigned int *src, *dst;
 
@@ -130,7 +178,6 @@ void isr_reset(void)
     boot_time_pin_on_early();
 #endif
 
-
     src = (unsigned int *) &_stored_data;
     dst = (unsigned int *) &_start_data;
     while (dst < (unsigned int *)&_end_data) {
@@ -138,6 +185,16 @@ void isr_reset(void)
         dst++;
         src++;
     }
+#ifdef APP_RAMCODE_ITCM
+    src = (unsigned int *) &_stored_ramcode_itcm;
+    dst = (unsigned int *) &_start_ramcode_itcm;
+    while (dst < (unsigned int *)&_end_ramcode_itcm) {
+        *dst = *src;
+        dst++;
+        src++;
+    }
+    __asm__ volatile ("dsb\n\tisb" ::: "memory");
+#endif
 #ifdef APP_RAMCODE_L
     src = (unsigned int *) &_stored_ramcode_l;
     dst = (unsigned int *) &_start_ramcode_l;
@@ -673,6 +730,12 @@ void (* const IV[])(void) =
     isr_empty,              // TIM8_CC_IRQ 46
     isr_empty,              // DMA1_STREAM7_IRQ 47
 
+
+#elif defined(TARGET_mcxe31b) /* For NXP MCXE31B */
+    /* IRQs 0-145 unused except 105 = EMAC, 146 = LPUART5 (console) */
+    [16 ... (16 + 145)] = isr_empty,
+    [16 + 105] = isr_emac,
+    [16 + 146] = isr_lpuart5,
 
 #elif defined(TARGET_va416x0) /* For Vorago VA416xx */
     /* IRQ 0 through TXEV_IRQn (195), for 212 entries. wolfBoot points VTOR
