@@ -46,6 +46,8 @@ HASH=SM3
 - SM2 uses the SM2P256V1 curve: 64-byte public key, 64-byte signature.
 - Hybrid signatures are not supported with SM2: `SIGN=SM2` together with
   `SIGN_SECONDARY`, or `SIGN_SECONDARY=SM2`, is rejected at configuration time.
+  The `sign` tool also rejects `--sm2` combined with another signing algorithm,
+  in either argument order.
 - Math: with `SPMATH=1` the SP implementation from wolfSM matching the target
   (`sp_sm2_c32`, `sp_sm2_c64`, `sp_sm2_cortexm`, `sp_sm2_armthumb`,
   `sp_sm2_arm32`, `sp_sm2_arm64`, `sp_sm2_x86_64`, ...) is linked in, following

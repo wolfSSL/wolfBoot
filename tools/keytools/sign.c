@@ -3860,7 +3860,12 @@ int main(int argc, char** argv)
         }
 #ifdef WOLFSSL_SM2
         else if (strcmp(argv[i], "--sm2") == 0) {
-            /* Primary-only: the bootloader has no secondary-SM2 verifier. */
+            /* SM2 is primary-only. Do not silently replace an earlier
+             * primary cipher when --sm2 is supplied as the second one. */
+            if (CMD.sign != SIGN_AUTO) {
+                fprintf(stderr, "SM2 cannot be combined with a secondary signature\n");
+                return 16;
+            }
             CMD.sign = SIGN_SM2;
             sign_str = "SM2";
         }
@@ -4365,6 +4370,10 @@ int main(int argc, char** argv)
             i--;
             break;
         }
+    }
+    if (CMD.hybrid && CMD.sign == SIGN_SM2) {
+        fprintf(stderr, "SM2 cannot be combined with a secondary signature\n");
+        return 16;
     }
     if ((CMD.sign == CMD.secondary_sign) && (CMD.hybrid)) {
         printf("Warning: Duplicate signature algorithm detected. Fix your command line!\n");

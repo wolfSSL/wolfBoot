@@ -31,6 +31,21 @@ jobs:
           rm -rf build-wolfsm
           make -C tools/keytools -j && make -C tools/bin-assemble
 
+      - name: Reject SM2 and ECC hybrid signing
+        run: |
+          for curve in ecc256 ecc384 ecc521; do
+            for algorithms in "--sm2 --$curve" "--$curve --sm2"; do
+              if output=$(tools/keytools/sign $algorithms missing-image.bin missing-primary.der missing-secondary.der 1 2>&1); then
+                echo "sign accepted unsupported hybrid: $algorithms"
+                exit 1
+              fi
+              case "$output" in
+                *'SM2 cannot be combined with a secondary signature'*) ;;
+                *) echo "$output"; exit 1 ;;
+              esac
+            done
+          done
+
       - name: SM2/SM3 update and rollback
         run: |
           cp config/examples/sim-shangmi.config .config
