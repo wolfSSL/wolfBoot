@@ -92,12 +92,6 @@ jobs:
           make keysclean && make clean
           make test-sim-update-flash SIGN=SM2 HASH=SM3 SPMATH=1 WOLFBOOT_SMALL_STACK=1
 
-      - name: SM2/SM3 Cortex-M0 build
-        run: |
-          cp config/examples/stm32g0.config .config
-          make keysclean && make clean
-          make wolfboot.elf SIGN=SM2 HASH=SM3
-
       - name: SM2/SM3 delta update
         run: |
           cp config/examples/sim-shangmi.config .config
@@ -129,3 +123,22 @@ jobs:
           make keysclean && make clean
           make test-sim-external-flash-with-enc-sm4-update SIGN=ED25519 HASH=SHA256
           tools/scripts/sim-sunnyday-update.sh
+
+  sm2_cortex_m0_build:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/wolfssl/wolfboot-ci-arm:latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Trust workspace
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: SM2/SM3 Cortex-M0 build
+        run: |
+          arm-none-eabi-gcc --version
+          cp config/examples/stm32g0.config .config
+          make wolfboot.elf SIGN=SM2 HASH=SM3
