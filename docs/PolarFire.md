@@ -19,6 +19,7 @@ wolfBoot runs here either as a payload of Microchip's Hart Software Services or 
 - [M-mode (bare-metal eNVM boot)](#m-mode-bare-metal-envm-boot)
 - [M-mode + DDR: booting Linux (minimal SBI)](#m-mode--ddr-booting-linux-minimal-sbi)
 - [Boot mode 2: User Boot Loader stub](#boot-mode-2-user-boot-loader-stub)
+- [Boot mode 3: factory secure boot](#boot-mode-3-factory-secure-boot)
 - [Encryption](#encryption)
 - [PQC (ML-DSA)](#pqc-ml-dsa)
 - [Writing a card](#writing-a-card)
@@ -187,7 +188,7 @@ $SC_INSTALL_DIR/eclipse/jre/bin/java -jar \
 
 ### Secure dies
 
-The programmer's `--die` list covers `MPFS025T` through `MPFS460T` and their `_ES` variants only - a secure ("S") die is not in it. For those parts `tools/scripts/mpfs_bootmode2.sh` drives Libero's `fpgenprog` directly: `--envm` programs the eNVM client only and leaves the boot mode alone, and the default run puts a signed User Boot Loader in sNVM and selects boot mode 2. See [Boot mode 2: User Boot Loader stub](#boot-mode-2-user-boot-loader-stub).
+The programmer's `--die` list covers `MPFS025T` through `MPFS460T` and their `_ES` variants only - a secure ("S") die is not in it. For those parts `tools/scripts/mpfs_bootmode2.sh` drives Libero's `fpgenprog` directly: `--envm` programs the eNVM client only and leaves the boot mode alone, and the default run puts a signed User Boot Loader in sNVM and selects boot mode 2. `--bootmode3` programs a signed eNVM image and selects boot mode 3. See [Boot mode 2: User Boot Loader stub](#boot-mode-2-user-boot-loader-stub) and [Boot mode 3: factory secure boot](#boot-mode-3-factory-secure-boot).
 
 ### When it does not work
 
@@ -794,10 +795,8 @@ java -jar $SC_INSTALL_DIR/extras/mpfs/mpfsBootmodeProgrammer.jar \
     --bootmode 1 --die MPFS250T --package FCG1152 --workdir $PWD \
     wolfboot_envm_signed.elf
 
-# 2. sNVM: the stub, and boot mode 2.  Non-secure dies: the programmer
-#    itself (--bootmode 2 --snvm_page 0 --usk 0 wolfboot.elf).  Secure dies
-#    (MPFS250TS...), which the programmer does not list but which an
-#    authenticated sNVM client requires:
+# 2. sNVM: the stub, and boot mode 2.  Secure dies only (MPFS250TS...): an
+#    authenticated sNVM client requires one.  Use boot mode 3 on the others.
 tools/scripts/mpfs_bootmode2.sh --die MPFS250TS --workdir $PWD /path/to/ubl/wolfboot.elf
 ```
 The script runs the programmer in `--dryrun` for the UBL image and the User sNVM Key (USK), replays its `fpgenprog` steps for the requested die and programs. Keep the USK file it names: the sNVM pages can only be rewritten with it.
@@ -831,6 +830,31 @@ A manifest that does not verify prints which check failed (`no manifest`, `diges
 - Give the stub a key no application image is ever signed with. `MPFS_UBL_KEY` defaults to the tree's signing key, and under that default anything already signed for the device satisfies the eNVM manifest check, so a party who can rewrite eNVM can have the stub enter a blob of their choosing.
 - The stub enforces no rollback floor unless it is built with `-DMPFS_UBL_MIN_VERSION=N`: its sNVM pages are meant to be ROM-flagged, so it has nowhere to keep a counter and the floor is a property of the stub image instead.
 - Nothing before wolfBoot initialises the PLIC under boot mode 2, where boot mode 1 reaches it with every priority already set, so the OS inherits the controller in its reset state. That is harmless: Linux's `irq-sifive-plic` driver clears the enable bit and writes the priority for every source on every context at probe, and the Video Kit declares `riscv,ndev = <186>`, which is the whole of `PLIC_NUM_SOURCES`, so no source is left untouched. wolfBoot therefore does not program the PLIC.
+
+## Boot mode 3: factory secure boot
+
+In boot mode 3 the System Controller authenticates the eNVM wolfBoot itself: it checks an ECDSA P-384 signature over a Secure Boot Image Certificate (SBIC), which holds the SHA-384 of the image, against a public key in the device's boot configuration. If either check fails, wolfBoot does not start. There is no stub, and it works on both the secure and the non-secure dies; boot mode 2 needs a secure die.
+
+The SBIC occupies the page at `0x20220000`, below the image at `0x20220100`, so any M-mode configuration runs in boot mode 3 without a rebuild.
+
+**Create the User Code Signing Key (UCSK)**:
+```sh
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-384 -out ucsk_private.pem
+openssl pkey -in ucsk_private.pem -pubout -out ucsk_public.pem
+```
+Keep the private key: every later wolfBoot for the device must be signed with it, or the boot configuration reprogrammed.
+
+**Program** (requires `SC_INSTALL_DIR` and `FPGENPROG`):
+```sh
+tools/scripts/mpfs_bootmode2.sh --bootmode3 --ucsk ucsk_private.pem ucsk_public.pem \
+    --die MPFS250T --package FCG1152 --workdir $PWD wolfboot.elf
+```
+`--dryrun` generates everything without programming. `mpfsBootmodeProgrammer --bootmode 1` restores boot mode 1.
+
+**Notes:**
+- Update the eNVM with the same command. `--envm` and any other eNVM write replace the SBIC page or leave it describing the old image, and the device does not boot until it is programmed again.
+- An attacker who can program the device can replace the key along with the image. Lock programming and debug access in Libero (FlashLock/UPK1, JTAG and SPI port locks) for production.
+- `mpfsBootmodeProgrammer` leaves the SBIC version and device serial fields zero, so neither revocation nor device binding is configured.
 
 ## Encryption
 
@@ -1354,7 +1378,7 @@ and key-wrap
 `src/riscv_sbi.c` / `include/riscv_sbi.h` - minimal SBI runtime and the vendor extension
 definitions
 `tools/linux/wolfboot-sbi/` - the Linux consumer of the vendor extension (`/dev/wolfboot`)
-`tools/scripts/mpfs_bootmode2.sh` - sNVM and boot-mode programming for the secure dies
+`tools/scripts/mpfs_bootmode2.sh` - sNVM, eNVM and boot-mode programming for boot modes 2 and 3
 `tools/scripts/mpfs_qspi_prog.py` - UART QSPI flash programmer
 `config/examples/polarfire_mpfs250*.config` - the seven configuration templates
 
