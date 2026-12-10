@@ -1647,7 +1647,8 @@ static void key_import(uint32_t ktype, const char *fname, uint32_t id_mask)
     }
 
     if ((ktype == AUTH_KEY_ECC256 || ktype == AUTH_KEY_ECC384 ||
-            ktype == AUTH_KEY_ECC521) && readLen < (int)keySz) {
+            ktype == AUTH_KEY_ECC521 || ktype == AUTH_KEY_SM2) &&
+            readLen < (int)keySz) {
         fprintf(stderr, "Fatal error: public key %s is shorter than %u bytes\n",
                 fname, (unsigned int)keySz);
         exit(6);

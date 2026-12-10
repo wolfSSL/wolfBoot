@@ -57,6 +57,20 @@ def main():
                 )
             print(f"{encoding} SM2 import preserves the keystore slot")
 
+            if encoding == "raw":
+                truncated = root / "truncated"
+                truncated.mkdir()
+                (truncated / "src").mkdir()
+                short_key = truncated / "short.pub"
+                short_key.write_bytes(public_key.read_bytes()[:40])
+                result = subprocess.run(
+                    [str(KEYGEN), "--sm2", "-i", str(short_key)],
+                    cwd=truncated, capture_output=True, text=True,
+                )
+                if result.returncode == 0:
+                    raise AssertionError("SM2 import accepted a truncated raw public key")
+                print("SM2 import rejects a truncated raw public key")
+
         wrong_curve = root / "p256"
         wrong_curve.mkdir()
         private_key = wrong_curve / "private.pem"
