@@ -1660,6 +1660,10 @@ static void key_import(uint32_t ktype, const char *fname, uint32_t id_mask)
             if (ret == 0)
                 ret = wc_EccPublicKeyDecode(buf, &keySzOut, eccKey, readLen);
 
+            if (ret == 0 && ktype == AUTH_KEY_SM2 &&
+                    wc_ecc_get_curve_id(eccKey->idx) != ECC_SM2P256V1)
+                ret = -1;
+
             if (ret == 0) {
                 ret = wc_ecc_export_public_raw(eccKey, buf, &qxSz,
                     buf + keySz / 2, &qySz);

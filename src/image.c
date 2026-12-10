@@ -422,7 +422,6 @@ static void wolfBoot_verify_signature_ecc(uint8_t key_slot,
             mp_read_unsigned_bin(&s, sig + point_sz, point_sz);
             VERIFY_FN(img, &verify_res, wc_ecc_verify_hash_ex, &r, &s,
                 img->sha_hash, WOLFBOOT_SHA_DIGEST_SIZE, &verify_res, &ecc);
-            /* Signature scalars: scrub before the stack frame retires. */
             mp_clear(&r);
             mp_clear(&s);
         }
@@ -476,15 +475,23 @@ static void wolfBoot_verify_signature_sm2(uint8_t key_slot,
             if (ret == 0) {
                 mp_int r, s;
 
-                mp_init(&r);
-                mp_init(&s);
-                mp_read_unsigned_bin(&r, sig, point_sz);
-                mp_read_unsigned_bin(&s, sig + point_sz, point_sz);
-                VERIFY_FN(img, &verify_res, wc_ecc_sm2_verify_hash_ex, &r, &s,
-                    ebuf, (int)sizeof(ebuf), &verify_res, &ecc);
-                /* Signature scalars: scrub before the stack frame retires. */
-                mp_clear(&r);
-                mp_clear(&s);
+                ret = mp_init(&r);
+                if (ret == 0) {
+                    ret = mp_init(&s);
+                    if (ret == 0) {
+                        ret = mp_read_unsigned_bin(&r, sig, point_sz);
+                        if (ret == 0)
+                            ret = mp_read_unsigned_bin(&s, sig + point_sz,
+                                point_sz);
+                        if (ret == 0) {
+                            VERIFY_FN(img, &verify_res, wc_ecc_sm2_verify_hash_ex,
+                                &r, &s, ebuf, (int)sizeof(ebuf), &verify_res,
+                                &ecc);
+                        }
+                        mp_clear(&s);
+                    }
+                    mp_clear(&r);
+                }
             }
         }
     }

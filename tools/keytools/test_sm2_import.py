@@ -8,6 +8,7 @@ import tempfile
 
 
 KEYGEN = pathlib.Path(__file__).with_name("keygen").resolve()
+SM2_KEY_TYPE = 0x0F
 
 
 def run_keygen(directory, *args):
@@ -23,9 +24,14 @@ def run_keygen(directory, *args):
 
 
 def assert_sm2_slot(store):
+    key_type = int.from_bytes(store[4:8], sys.byteorder)
     size = int.from_bytes(store[12:16], sys.byteorder)
-    if size != 64 or len(store) != 16 + size or store[16:] == bytes(size):
-        raise AssertionError(f"SM2 keystore slot has {size} public-key bytes")
+    if (key_type != SM2_KEY_TYPE or size != 64 or
+            len(store) != 16 + size or store[16:] == bytes(size)):
+        raise AssertionError(
+            f"SM2 keystore slot has key type {key_type} and "
+            f"{size} public-key bytes"
+        )
 
 
 def main():
@@ -50,6 +56,29 @@ def main():
                     f"({len(actual)} bytes versus {len(expected)} bytes)"
                 )
             print(f"{encoding} SM2 import preserves the keystore slot")
+
+        wrong_curve = root / "p256"
+        wrong_curve.mkdir()
+        private_key = wrong_curve / "private.pem"
+        public_key = wrong_curve / "public.der"
+        subprocess.run(
+            ["openssl", "ecparam", "-name", "prime256v1", "-genkey",
+             "-noout", "-out", str(private_key)],
+            check=True, capture_output=True,
+        )
+        subprocess.run(
+            ["openssl", "pkey", "-in", str(private_key), "-pubout",
+             "-outform", "DER", "-out", str(public_key)],
+            check=True, capture_output=True,
+        )
+        (wrong_curve / "src").mkdir()
+        result = subprocess.run(
+            [str(KEYGEN), "--sm2", "-i", str(public_key)],
+            cwd=wrong_curve, capture_output=True, text=True,
+        )
+        if result.returncode == 0:
+            raise AssertionError("SM2 import accepted a P-256 DER public key")
+        print("SM2 import rejects a P-256 DER public key")
 
 
 if __name__ == "__main__":

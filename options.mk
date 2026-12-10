@@ -1016,6 +1016,9 @@ endif
 # SM2 is a 256-bit curve, so the sizes follow ECC256. SM2's Z digest is
 # SM3, so SM3 is compiled in even when the image hash is something else.
 ifeq ($(SIGN),SM2)
+  ifneq ($(filter 1,$(WOLFBOOT_TPM_VERIFY) $(WOLFBOOT_TPM_SEAL)),)
+    $(error SIGN=SM2 is not supported with WOLFBOOT_TPM_VERIFY or WOLFBOOT_TPM_SEAL)
+  endif
   KEYGEN_OPTIONS+=--sm2
   SIGN_OPTIONS+=--sm2
   WOLFSM_SHIM_NEEDED=1
@@ -2124,6 +2127,9 @@ ifeq ($(HASH),SHA3)
 endif
 
 ifeq ($(HASH),SM3)
+  ifeq ($(WOLFCRYPT_TZ_PSA),1)
+    $(error HASH=SM3 is not supported with WOLFCRYPT_TZ_PSA)
+  endif
   ifneq ($(filter RSA2048 RSA3072 RSA4096 RSA2048ENC RSA3072ENC RSA4096ENC,$(SIGN) $(SIGN_SECONDARY)),)
     $(error HASH=SM3 is not supported with RSA signing)
   endif

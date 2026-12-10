@@ -965,8 +965,8 @@ static uint8_t *load_key(uint8_t **key_buffer, uint32_t *key_buffer_sz,
                 key_buffer, key_buffer_sz, pubkey, pubkey_sz, secondary);
             if (ret == 0)
                 break;
-            FALL_THROUGH;
-#endif /* we didn't solve the key, keep trying */
+            FALL_THROUGH; /* we didn't solve the key, keep trying */
+#endif
 
         case SIGN_RSA2048:
             ret = load_key_rsa(SIGN_RSA2048, 256, KEYSTORE_PUBKEY_SIZE_RSA2048, 512,
@@ -4503,6 +4503,9 @@ int main(int argc, char** argv)
                 break;
         case ENC_AES256:
                 printf("Encryption Algorithm: AES256-CTR\n");
+                break;
+        case ENC_SM4:
+                printf("Encryption Algorithm: SM4-CTR\n");
                 break;
     }
     printf("Input image:          %s\n", CMD.image_file);

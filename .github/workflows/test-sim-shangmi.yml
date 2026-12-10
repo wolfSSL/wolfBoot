@@ -92,6 +92,19 @@ jobs:
           make keysclean && make clean
           make test-sim-update-flash SIGN=SM2 HASH=SM3 SPMATH=1 WOLFBOOT_SMALL_STACK=1
 
+      - name: SM2/SM3 Cortex-M0 build
+        run: |
+          cp config/examples/stm32g0.config .config
+          make keysclean && make clean
+          make wolfboot.elf SIGN=SM2 HASH=SM3
+
+      - name: SM2/SM3 delta update
+        run: |
+          cp config/examples/sim-shangmi.config .config
+          make keysclean && make clean
+          make test-sim-internal-flash-with-delta-update DELTA_UPDATES=1 IMAGE_HEADER_SIZE=512
+          tools/scripts/sim-sunnyday-update.sh
+
       - name: Invalid configurations are rejected
         run: |
           cp config/examples/sim-shangmi.config .config
@@ -99,6 +112,9 @@ jobs:
           if make wolfboot.elf SIGN_SECONDARY=ECC256; then exit 1; fi
           if make wolfboot.elf WOLFBOOT_SMALL_STACK=1 SPMATH=0; then exit 1; fi
           if make wolfboot.elf SIGN=RSA2048 HASH=SM3; then exit 1; fi
+          if make wolfboot.elf HASH=SM3 WOLFCRYPT_TZ_PSA=1; then exit 1; fi
+          if make wolfboot.elf SIGN=SM2 WOLFBOOT_TPM_VERIFY=1 WOLFTPM=1; then exit 1; fi
+          if make wolfboot.elf SIGN=SM2 WOLFBOOT_TPM_SEAL=1 WOLFTPM=1; then exit 1; fi
 
       - name: SM4-CTR encrypted update (SM2/SM3, external flash)
         run: |

@@ -352,7 +352,7 @@ extern "C" {
 #define AUTH_KEY_RSAPSS2048  0x0C
 #define AUTH_KEY_RSAPSS3072  0x0D
 #define AUTH_KEY_RSAPSS4096  0x0E
-#define AUTH_KEY_SM2       0x0F
+#define AUTH_KEY_SM2         0x0F
 #define AUTH_KEY_NUM         0x10
 
 /*
@@ -377,7 +377,7 @@ extern "C" {
 #define HDR_IMG_TYPE_AUTH_RSAPSS2048 (AUTH_KEY_RSAPSS2048 << 8)
 #define HDR_IMG_TYPE_AUTH_RSAPSS3072 (AUTH_KEY_RSAPSS3072 << 8)
 #define HDR_IMG_TYPE_AUTH_RSAPSS4096 (AUTH_KEY_RSAPSS4096 << 8)
-#define HDR_IMG_TYPE_AUTH_SM2      (AUTH_KEY_SM2     << 8)
+#define HDR_IMG_TYPE_AUTH_SM2     (AUTH_KEY_SM2     << 8)
 
 #define HDR_IMG_TYPE_DIFF         0x00D0
 
