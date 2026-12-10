@@ -450,6 +450,9 @@ static uint32_t get_pubkey_size(uint32_t keyType)
         case AUTH_KEY_ECC384:
             size = KEYSTORE_PUBKEY_SIZE_ECC384;
             break;
+        case AUTH_KEY_ECC521:
+            size = KEYSTORE_PUBKEY_SIZE_ECC521;
+            break;
         case AUTH_KEY_RSA2048:
             size = KEYSTORE_PUBKEY_SIZE_RSA2048;
             break;
@@ -1499,6 +1502,19 @@ static void key_import(uint32_t ktype, const char *fname, uint32_t id_mask)
 
     /* parse the key if it has a header */
     keySz = get_pubkey_size(ktype);
+
+    if (keySz == 0) {
+        fprintf(stderr, "Fatal error: key type %u is not supported for"
+                " public key import\n", (unsigned int)ktype);
+        exit(6);
+    }
+
+    if ((ktype == AUTH_KEY_ECC256 || ktype == AUTH_KEY_ECC384 ||
+            ktype == AUTH_KEY_ECC521) && readLen < (int)keySz) {
+        fprintf(stderr, "Fatal error: public key %s is shorter than %u bytes\n",
+                fname, (unsigned int)keySz);
+        exit(6);
+    }
 
     if (readLen > (int)keySz) {
         if (ktype == AUTH_KEY_ECC256 || ktype == AUTH_KEY_ECC384 ||

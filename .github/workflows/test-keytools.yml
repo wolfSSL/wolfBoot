@@ -68,6 +68,23 @@ jobs:
           ./tools/keytools/sign --ecc256 --sha256 --manual-sign test-app/image.elf public-key.der 1 test-app/image_v1.sig
 
 
+      # ECC521 public key import regression (F-19534)
+      - name: make clean
+        run: |
+          make distclean
+
+      - name: Select config
+        run: |
+          cp config/examples/sim.config .config && make include/target.h
+
+      - name: Build tools
+        run: |
+          make -C tools/keytools && make -C tools/bin-assemble
+
+      - name: Import ECC521 public keys
+        run: python3 tools/keytools/test_ecc521_import.py
+
+
       # ED25519
       - name: make clean
         run: |
