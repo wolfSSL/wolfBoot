@@ -160,6 +160,12 @@ DO "&scriptdir\\e247_debug.cmm"
 
 AREA.OPEN A000 "~~/e247_csec_load_test_keys.log" /Create /NoFileCache
 PRINT "e247_csec_load_test_keys.cmm " DATE.DATE() " " DATE.TIME()
+IF !SYStem.Up()||STATE.RUN()
+(
+  PRINT %ERROR "ABORT: not connected or CPU not halted, see ~~/e247_debug.log"
+  AREA.CLOSE A000
+  ENDDO
+)
 IF (Data.Long(AD:0x40048024)&0x80)==0
 (
   PRINT %ERROR "ABORT: SIM_SDID[7] clear, this part has no CSEc"
