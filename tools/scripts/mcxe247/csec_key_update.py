@@ -148,7 +148,7 @@ def write_cmm(path):
 ;; updated or erased later. Each load is authorized by the slot itself with
 ;; the blank (all ones) value, so it only succeeds on an empty slot; a slot
 ;; that already holds a key returns ERC_KEY_UPDATE_ERROR (0x0080) or
-;; ERC_KEY_INVALID and is left unchanged.
+;; ERC_KEY_INVALID, is left unchanged, and stops the script.
 ;;
 ;; CAUTION: do not reset or remove power while a key loads; an interrupted
 ;; CMD_LOAD_KEY can leave the slot unusable.
@@ -218,6 +218,12 @@ PRINT "FCSESTAT=0x" FORMAT.HEX(2.,Data.Byte(AD:0x4002002C))
         out.append("(")
         out.append("  PRINT %%ERROR \"ABORT: %s load rejected (ACCERR/FPVIOL)\""
                    % name)
+        out.append("  AREA.CLOSE A000")
+        out.append("  ENDDO")
+        out.append(")")
+        out.append("IF &erc!=0x0001")
+        out.append("(")
+        out.append("  PRINT %%ERROR \"ABORT: %s load refused by CSEc\"" % name)
         out.append("  AREA.CLOSE A000")
         out.append("  ENDDO")
         out.append(")")
