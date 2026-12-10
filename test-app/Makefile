@@ -890,6 +890,16 @@ ifeq ($(TARGET),stm32c5)
   CFLAGS+=-I..
 endif
 
+ifeq ($(TARGET),rp2040)
+  LSCRIPT_TEMPLATE=ARM-rp2040.ld
+  CFLAGS+=-mcpu=cortex-m0plus -ffunction-sections -fdata-sections -fno-common
+  LDFLAGS+=-mcpu=cortex-m0plus
+  LDFLAGS+=-Wl,-gc-sections -Wl,-Map=image.map
+  CFLAGS+=-I..
+  # A wolfHAL board; its app is app_rp2040.c, not the generic app_wolfhal.c.
+  APP_OBJS:=$(patsubst app_wolfhal.o,app_rp2040.o,$(APP_OBJS))
+endif
+
 ifeq ($(TARGET),psoc_c3)
   LSCRIPT_TEMPLATE=ARM-psoc_c3.ld
   CFLAGS+=-mcpu=cortex-m33 -ffunction-sections -fdata-sections -fno-common
