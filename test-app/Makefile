@@ -712,6 +712,10 @@ ifeq ($(TARGET),stm32f7)
   CFLAGS+=-DDUALBANK_SWAP
 endif
 
+ifeq ($(TARGET),xmc4)
+  LSCRIPT_TEMPLATE=ARM-xmc4.ld
+endif
+
 ifeq ($(TARGET),stm32h7)
   LSCRIPT_TEMPLATE=ARM-stm32h7.ld
   ifeq ($(WOLFCRYPT_SUPPORT),1)

@@ -30,6 +30,20 @@
 
 #include "wolfHAL_board.h"
 
+#if defined(WOLFCRYPT_TEST) || defined(WOLFCRYPT_BENCHMARK)
+#include "printf.h"
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfssl/wolfcrypt/wc_port.h>
+#endif
+#ifdef WOLFCRYPT_TEST
+#include <wolfcrypt/test/test.h>
+int wolfcrypt_test(void *args);
+#endif
+#ifdef WOLFCRYPT_BENCHMARK
+#include <wolfcrypt/benchmark/benchmark.h>
+int benchmark_test(void *args);
+#endif
+
 /* Chip drivers behind the wolfHAL API are singletons (configured via
  * wolfHAL_board.h). Use the BOARD_*_DEV handles defined there. */
 
@@ -63,6 +77,21 @@ void main(void)
     ver_buf[3] = (version >> 8) & 0xFF;
     ver_buf[4] = version & 0xFF;
     whal_Uart_Send(BOARD_UART_DEV, ver_buf, sizeof(ver_buf));
+
+#ifdef WOLFCRYPT_TEST
+    wolfBoot_printf("\r\nRunning wolfCrypt tests...\r\n");
+    wolfCrypt_Init();
+    wolfcrypt_test(NULL);
+    wolfCrypt_Cleanup();
+    wolfBoot_printf("Tests complete.\r\n");
+#endif
+#ifdef WOLFCRYPT_BENCHMARK
+    wolfBoot_printf("\r\nRunning wolfCrypt benchmarks...\r\n");
+    wolfCrypt_Init();
+    benchmark_test(NULL);
+    wolfCrypt_Cleanup();
+    wolfBoot_printf("Benchmarks complete.\r\n");
+#endif
 
     if ((version == 1) && (updv != 8)) {
         /* LED off */

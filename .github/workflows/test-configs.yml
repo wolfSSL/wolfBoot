@@ -1710,6 +1710,18 @@ jobs:
       config-file: ./config/examples/stm32wba.config
       make-args: DEBUG_UART=1
 
+  xmc4700_relax_wolfhal_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/xmc4700-relax.config
+
+  xmc4700_relax_wolfhal_wolfcrypt_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/xmc4700-relax-wolfcrypt.config
+
   # TODO: ti-tms570lc435.config requires F021 Flash API (Windows installer only)
   # ti_tms570lc435_test:
   #   uses: ./.github/workflows/test-build-ti-hercules.yml

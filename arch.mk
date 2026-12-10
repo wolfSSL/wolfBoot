@@ -822,6 +822,15 @@ ifeq ($(ARCH),ARM)
     endif
   endif
 
+  ifeq ($(TARGET),xmc4)
+    # Infineon XMC4000: wolfHAL board only, e.g. BOARD=xmc4700_relax
+    ifneq ($(WOLFHAL),1)
+      $(error TARGET=xmc4 needs WOLFHAL=1 and BOARD, e.g. BOARD=xmc4700_relax)
+    endif
+    ARCH_FLASH_OFFSET=0x0C000000
+    WOLFBOOT_ORIGIN=0x0C000000
+  endif
+
   ifeq ($(TARGET),stm32wba)
     CORTEX_M33=1
     ARCH_FLASH_OFFSET=0x08000000

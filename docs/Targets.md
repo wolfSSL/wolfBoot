@@ -15,6 +15,7 @@ This README describes configuration of supported targets.
 * [Infineon PSOC Edge E8](#infineon-psoc-edge-e8)
 * [Infineon AURIX TC3xx](#infineon-aurix-tc3xx)
 * [Infineon AURIX TC4xx](#infineon-aurix-tc4xx)
+* [Infineon XMC4700](#infineon-xmc4700)
 * [Intel x86-64 Intel FSP](#intel-x86_64-with-intel-fsp-support)
 * [Kontron VX3060-S2](#kontron-vx3060-s2)
 * [NAI 68INT6 (Intel Tiger Lake)](#nai-68int6-intel-tiger-lake)
@@ -5409,6 +5410,102 @@ Image Selector, write it to the start of Bank A instead
 - wolfHAL timeouts: the board is built with `WHAL_CFG_NO_TIMEOUT`, so a
   flash or UART that never answers makes wolfBoot hang.
 - High DDR for Linux: `mk_board_dtb.sh` keeps the low 2 GB only.
+
+## Infineon XMC4700
+
+The XMC4700-F144K2048 is a Cortex-M4F at 144 MHz with 2 MB of flash and
+352 KB of SRAM. The port runs on the wolfHAL backend (`WOLFHAL=1
+BOARD=xmc4700_relax`, see [wolfHAL.md](wolfHAL.md)) and is tested on the
+XMC4700 Relax Kit (KIT_XMC47_RELAX_V1), whose on-board J-Link provides SWD and
+the console. No repo-local HAL exists for this part.
+
+Flash is mapped twice: `0x0C000000` (uncached, used by wolfBoot) and
+`0x08000000` (cached). Sectors S0-S7 are 16 KB, S8 is 128 KB and S9-S15 are
+256 KB. Erased flash reads `0x00`, and each 256-byte page carries ECC and can
+be programmed only once per erase, so the configs set `FLAGS_INVERT=1` and the
+journaled trailer in ECC mode (`NVM_FLASH_JOURNAL=1 NVM_FLASH_ECC=1
+FLASH_WRITE_UNIT=256`). The erase and program routine runs from RAM with
+interrupts masked, because the single flash bank cannot be read while busy.
+
+```
+0x0C000000  wolfBoot          256 KB  (S0-S8)
+0x0C040000  BOOT partition    768 KB  (S9-S11)
+0x0C100000  UPDATE partition  768 KB  (S12-S14)
+0x0C1C0000  SWAP              256 KB  (S15)
+```
+
+`hal_init` clears `CCR.UNALIGN_TRP`, which the boot ROM leaves set while GCC
+emits unaligned loads, then sets four flash wait states and brings the PLL from
+the 12 MHz crystal to 144 MHz. The console is USIC0 channel 0 (TX P1.5, RX
+P1.4) at 115200 baud, routed to the J-Link virtual COM port.
+`hal_prepare_boot` releases the console and, with `WOLFBOOT_RESTORE_CLOCK`,
+returns the CPU to the boot clock and restores the reset wait states.
+
+### XMC4700: Configuring and compiling
+
+```
+cp config/examples/xmc4700-relax.config .config
+make
+```
+
+`config/examples/xmc4700-relax-wolfcrypt.config` adds the wolfCrypt test and
+benchmark to the test-app. Benchmark timing uses the DWT cycle counter at
+`BOARD_CPU_HZ`.
+
+### XMC4700: Flashing
+
+With SEGGER J-Link (the Relax Kit's on-board probe):
+
+```
+JLinkExe -device XMC4700-2048 -if SWD -speed 4000 -autoconnect 1
+J-Link> r
+J-Link> h
+J-Link> loadbin factory.bin, 0x0C000000
+J-Link> verifybin factory.bin, 0x0C000000
+J-Link> r
+J-Link> g
+```
+
+Add `-USB <serial>` when more than one J-Link is attached.
+
+### XMC4700: Testing an update
+
+The test-app triggers an update when it runs as version 1 and confirms any
+later version except 7, which is left unconfirmed to exercise rollback.
+
+```
+tools/keytools/sign --ecc256 --sha256 test-app/image.bin \
+    wolfboot_signing_private_key.der 2
+```
+
+Load `test-app/image_v2_signed.bin` at `0x0C100000` with `loadbin`, reset, and
+wolfBoot swaps and boots version 2. Tested on the Relax Kit: update to v2,
+rollback from an unconfirmed v7, and a swap interrupted by a reset that resumes
+on the next boot.
+
+A bootloader self-update is an image signed with `--wolfboot-update` and loaded
+at the same address. It needs `RAM_CODE=1`, which places the whole flash driver
+in RAM. Tested on the Relax Kit.
+
+### XMC4700: wolfCrypt benchmark
+
+Measured on the XMC4700 Relax Kit at 144 MHz with
+`xmc4700-relax-wolfcrypt.config` (software only, no crypto accelerator on this
+part). The wolfCrypt test passes. The test-app is 155208 bytes and wolfBoot is
+28656 bytes (ECC256, SHA256, `DEBUG_UART=1`).
+
+| Algorithm | Result |
+| --- | --- |
+| AES-128-CBC encrypt | 623 KiB/s |
+| AES-256-CBC encrypt | 449 KiB/s |
+| AES-128-GCM encrypt | 410 KiB/s |
+| AES-128-CTR | 617 KiB/s |
+| SHA-256 | 1.035 MiB/s |
+| SHA3-256 | 435 KiB/s |
+| HMAC-SHA256 | 1.025 MiB/s |
+| ECC P-256 key generation | 12.0 ms |
+| ECDSA P-256 sign | 25.8 ms |
+| ECDSA P-256 verify | 42.3 ms |
 
 ## Infineon PSoC 6
 
