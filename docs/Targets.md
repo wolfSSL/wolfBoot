@@ -982,6 +982,8 @@ The PolarFire SoC is a 64-bit RISC-V SoC with a five-core CPU cluster (1x E51 mo
 | **M-Mode + DDR, Icicle Kit** | `polarfire_mpfs250_icicle_m.config` | M-mode (E51, no HSS) | SD Card (FAT32 file) | LPDDR4 (DDR) | No |
 | **Boot mode 2 UBL** | `polarfire_mpfs250_ubl.config` | System Controller -> sNVM stub | eNVM (verifies it) | L2-LIM | No |
 
+Any M-mode configuration can also be authenticated by the System Controller: see [Boot mode 3](PolarFire.md#boot-mode-3-factory-secure-boot).
+
 ### PolarFire SoC build options
 
 Make variables, on the command line or in the `.config`. See [PolarFire.md](PolarFire.md) for what each one does and what it requires.
