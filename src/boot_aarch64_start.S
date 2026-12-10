@@ -1419,7 +1419,13 @@ _cm4_entry:
 
 1:  mov x0, #3 << 20
     msr cpacr_el1, x0           // Enable FP/SIMD for EL1
-    msr     sp_el1, x1
+    msr spsel, #1               /* SP_EL1 is not accessible by name at EL1 */
+#if defined(TARGET_cm4) || defined(TARGET_cm5) || defined(TARGET_imx8qm) || \
+    (defined(TARGET_imx8mm) && defined(IMX8MM_BL33))
+    ldr x2, =simple_el2_vectors
+    msr VBAR_EL1, x2
+#endif
+    isb
 
    /* Suspend slave CPUs */
 0: mrs x3, mpidr_el1  // read MPIDR_EL1
@@ -1431,6 +1437,7 @@ _cm4_entry:
 8:
 #if defined(TARGET_tegra234) || defined(TARGET_imx8qm) || \
     defined(TARGET_imx95_a55) || defined(TARGET_s32g2) || \
+    (defined(TARGET_cm5) && defined(CM5_EL1)) || \
     (defined(TARGET_imx8mm) && defined(IMX8MM_BL33))
     /* Reserved in-DRAM stack from the linker script: the generic path sets sp
      * to the image base, which here is the BL33 load address. */
@@ -1532,9 +1539,17 @@ simple_el2_fault_common:
      * read the system registers into x0-x2 without disturbing it. */
     ldr x4, =simple_el2_fault_stack_top
     mov sp, x4
+    mrs x4, CurrentEL
+    cmp x4, #(1 << 2)
+    b.eq 8f
     mrs x0, esr_el2
     mrs x1, elr_el2
     mrs x2, far_el2
+    bl  simple_el2_fault_handler /* void (esr, elr, far, vector) */
+    b   9f
+8:  mrs x0, esr_el1
+    mrs x1, elr_el1
+    mrs x2, far_el1
     bl  simple_el2_fault_handler /* void (esr, elr, far, vector) */
 #endif
 9:  wfi

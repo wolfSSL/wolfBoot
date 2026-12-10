@@ -228,16 +228,29 @@ void hal_prepare_boot(void)
 #define CM5_L1_AXI_BLOCK  0x40 /* 0x10_00000000 */
 #define CM5_L1_SOC_BLOCK  0x41 /* 0x10_40000000 */
 
+/* The level wolfBoot runs at: EL2, or EL1 under an EL2 monitor. */
+#ifdef CM5_EL1
+#define CM5_EL      "el1"
+#define CM5_EL_NUM  1
+#define CM5_TLBI    "vmalle1"
+#define CM5_TCR     (0x3519UL | (2UL << 32) | (1UL << 23)) /* IPS, EPD1 */
+#else
+#define CM5_EL      "el2"
+#define CM5_EL_NUM  2
+#define CM5_TLBI    "alle2"
+#define CM5_TCR     (0x23519UL | (1UL << 31) | (1UL << 23)) /* PS, RES1 */
+#endif
+
 static volatile uint64_t cm5_l1_table[512] __attribute__((aligned(4096)));
 
-static void cm5_require_el2(void)
+static void cm5_require_el(void)
 {
     unsigned long el;
     __asm__ volatile("mrs %0, CurrentEL" : "=r"(el));
-    if (((el >> 2) & 0x3) != 2) {
+    if (((el >> 2) & 0x3) != CM5_EL_NUM) {
 #if defined(DEBUG_UART)
-        wolfBoot_printf("cm5: MMU setup requires EL2 (running at EL%d); halting\n",
-            (int)((el >> 2) & 0x3));
+        wolfBoot_printf("cm5: built for EL%d, running at EL%d; halting\n",
+            CM5_EL_NUM, (int)((el >> 2) & 0x3));
 #endif
         while (1)
             __asm__ volatile("wfi");
@@ -249,7 +262,7 @@ void cm5_mmu_enable(void)
     unsigned long sctlr;
     int i;
 
-    cm5_require_el2();
+    cm5_require_el();
     for (i = 0; i < CM5_L1_RAM_BLOCKS; i++)
         cm5_l1_table[i] = ((uint64_t)i << 30) | MMU_BLOCK_NORMAL;
 #ifdef CM5_LOG_RING
@@ -262,23 +275,22 @@ void cm5_mmu_enable(void)
     cm5_l1_table[CM5_L1_SOC_BLOCK] =
         ((uint64_t)CM5_L1_SOC_BLOCK << 30) | MMU_BLOCK_DEVICE;
     /* MAIR: Attr0 = Normal WB, Attr1 = Device-nGnRnE, Attr2 = Normal NC. */
-    __asm__ volatile("msr mair_el2, %0" :: "r"(0x00000000004400FFUL));
-    __asm__ volatile("msr ttbr0_el2, %0"
+    __asm__ volatile("msr mair_" CM5_EL ", %0" :: "r"(0x00000000004400FFUL));
+    __asm__ volatile("msr ttbr0_" CM5_EL ", %0"
         :: "r"((uint64_t)(uintptr_t)cm5_l1_table));
-    /* TCR_EL2: T0SZ=25, 4KB granule, WB cacheable inner-shareable table
-     * walks, PS=010 (40-bit PA). Bits 31 and 23 are RES1. */
-    __asm__ volatile("msr tcr_el2, %0"
-        :: "r"(0x0000000000023519UL | (1UL << 31) | (1UL << 23)));
+    /* TCR: T0SZ=25, 4KB granule, WB cacheable inner-shareable table walks,
+     * 40-bit PA. */
+    __asm__ volatile("msr tcr_" CM5_EL ", %0" :: "r"(CM5_TCR));
     __asm__ volatile("isb");
-    __asm__ volatile("tlbi alle2");
+    __asm__ volatile("tlbi " CM5_TLBI);
     __asm__ volatile("dsb sy");
     aarch64_dcache_maint(0);
     __asm__ volatile("ic iallu");
     __asm__ volatile("dsb sy");
     __asm__ volatile("isb");
-    __asm__ volatile("mrs %0, sctlr_el2" : "=r"(sctlr));
+    __asm__ volatile("mrs %0, sctlr_" CM5_EL : "=r"(sctlr));
     sctlr |= (1UL << 0) | (1UL << 2) | (1UL << 12); /* M, C, I */
-    __asm__ volatile("msr sctlr_el2, %0" :: "r"(sctlr));
+    __asm__ volatile("msr sctlr_" CM5_EL ", %0" :: "r"(sctlr));
     __asm__ volatile("isb");
 }
 
@@ -286,16 +298,16 @@ void cm5_mmu_disable(void)
 {
     unsigned long sctlr;
 
-    cm5_require_el2();
+    cm5_require_el();
     /* Flush while the D-cache is still on: this function's own stack frame is
      * in dirty lines, so clearing SCTLR.C first would return to stale DRAM. */
     aarch64_dcache_maint(1);
-    __asm__ volatile("mrs %0, sctlr_el2" : "=r"(sctlr));
+    __asm__ volatile("mrs %0, sctlr_" CM5_EL : "=r"(sctlr));
     sctlr &= ~((1UL << 0) | (1UL << 2) | (1UL << 12));
-    __asm__ volatile("msr sctlr_el2, %0" :: "r"(sctlr));
+    __asm__ volatile("msr sctlr_" CM5_EL ", %0" :: "r"(sctlr));
     __asm__ volatile("isb");
     __asm__ volatile("ic iallu");
-    __asm__ volatile("tlbi alle2");
+    __asm__ volatile("tlbi " CM5_TLBI);
     __asm__ volatile("dsb sy");
     __asm__ volatile("isb");
 }

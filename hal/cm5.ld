@@ -4,13 +4,15 @@
  *
  * The EEPROM bootloader loads the image named by kernel= in config.txt to
  * kernel_address (0x200000) and its BL31 enters it in place at EL2, so
- * wolfBoot links at 0x200000. RAM below 0x80000 belongs to that BL31 and must
- * not be used. DDR_MEM ends at 0x3c000000, inside the first RAM bank of every
- * CM5 variant. The initial stack grows down from 0x200000.
+ * wolfBoot links at 0x200000 (CM5_LOAD_ADDRESS, set by arch.mk). RAM below
+ * 0x80000 belongs to that BL31 and must not be used. DDR_MEM ends at
+ * 0x3c000000, inside the first RAM bank of every CM5 variant. The initial
+ * stack grows down from 0x200000; under an EL2 monitor (CM5_EL1) the RAM below
+ * the image belongs to the monitor, and the stack follows the BSS instead.
  */
 MEMORY
 {
-    DDR_MEM(rwx): ORIGIN = 0x00200000, LENGTH = 0x3be00000
+    DDR_MEM(rwx): ORIGIN = CM5_LOAD_ADDRESS, LENGTH = 0x3c000000 - CM5_LOAD_ADDRESS
 }
 ENTRY(_vector_table);
 
@@ -52,6 +54,13 @@ SECTIONS
         . = ALIGN(4);
         _end_bss = .;
         __bss_end__ = .;
+    } > DDR_MEM
+
+    .stack (NOLOAD) :
+    {
+        . = ALIGN(16);
+        . = . + (CM5_LOAD_ADDRESS == 0x200000 ? 0 : 0x40000);
+        _end_stack = .;
         _end = .;
     } > DDR_MEM
     . = ALIGN(8);
@@ -60,13 +69,13 @@ SECTIONS
     PROVIDE(_heap_start = .);
 }
 
-END_STACK = _start_text;
+END_STACK = CM5_LOAD_ADDRESS == 0x200000 ? _start_text : _end_stack;
 /* RAM-boot staging addresses: the firmware loads wolfBoot plus the
- * concatenated signed app to 0x200000, so the app lands at 0x200000 + its
+ * concatenated signed app to the load address, so the app lands at that + its
  * bin-assemble offset. */
-kernel_addr  = 0x02C0000;   /* 0x200000 load + 0xC0000 bin-assemble offset */
-update_addr  = 0x12C0000;
-dts_addr     = 0x0280000;
+kernel_addr  = CM5_LOAD_ADDRESS + 0x00C0000; /* bin-assemble offset */
+update_addr  = CM5_LOAD_ADDRESS + 0x10C0000;
+dts_addr     = CM5_LOAD_ADDRESS + 0x0080000;
 kernel_load_addr = 0x20000000;
 dts_load_addr = 0x21000000;
 
