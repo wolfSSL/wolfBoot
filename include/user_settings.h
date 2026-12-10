@@ -820,7 +820,12 @@ extern int tolower(int c);
         #endif
 
         #define HAVE_AESGCM
-        #define GCM_TABLE
+        #ifdef TARGET_s32k1xx
+            /* 512 bytes of GCM table per Aes instead of 4 KB */
+            #define GCM_TABLE_4BIT
+        #else
+            #define GCM_TABLE
+        #endif
     #else
         #define HAVE_HASHDRBG
         #define WOLFSSL_AES_CFB

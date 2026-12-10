@@ -7869,7 +7869,7 @@ The S32K1xx test application (`test-app/app_s32k1xx.c`) provides a feature-rich 
 | `wolfcrypt` | Run the wolfCrypt test |
 | `benchmark` | Run the wolfCrypt benchmark |
 | `csec` | Test and time AES and CMAC on CSEc |
-| `she` | Test SHE key update on CSEc; writes KEY_3 in the CSEc key store |
+| `she` | Test SHE key management on CSEc; `she update` also writes KEY_3 in the CSEc key store |
 | `csecflash` | Test and time CSEc CMAC over program flash |
 | `reboot` | Perform software reset |
 
@@ -8097,15 +8097,16 @@ and `csecflash` has CSEc MAC program flash itself (see below).
 
 ```sh
 cp config/examples/mcxe247-benchmark.config .config
-make
+make                    # software only wolfCrypt
+make S32K1XX_CSEC=1     # with CSEc
 ```
 
 `S32K1XX_CSEC` selects the wolfCrypt backend:
 
 | `S32K1XX_CSEC` | Backend |
 |---|---|
-| `1` (default) | CSEc (SHE) engine registered as a crypto callback device. The test and benchmark reach it through `WC_USE_DEVID`. Needs a wolfSSL with `wolfcrypt/src/port/nxp/csec_port.c` |
-| `0` | Software only wolfCrypt, the baseline to compare against |
+| `0` (default) | Software only wolfCrypt, the baseline to compare against |
+| `1` | CSEc (SHE) engine registered as a crypto callback device. The test and benchmark reach it through `WC_USE_DEVID`. Needs a wolfSSL with `wolfcrypt/src/port/nxp/csec_port.c` |
 
 Object files depend on the setting, so run `make clean` after changing it.
 At startup the app prints the backend it uses, and with CSEc the `FCSESTAT`
@@ -8137,43 +8138,24 @@ CMAC for 16, 64 and 1024 bytes with a slot key, with a plain key on CSEc,
 and in software.
 
 The CSEc build also enables `WOLFSSL_SHE`, and the `she` command runs the
-wolfCrypt SHE API on CSEc. It reads the UID with `CMD_GET_ID`, loads a
-plain key into RAM_KEY with `wc_Csec_LoadPlainKey`, exports it as M1 to M5
-and loads it back, then updates KEY_3: software
-computes M1 to M3 and the expected M4 and M5, `wc_SHE_LoadKey_Verify` loads
-them, and the command checks that KEY_3 encrypts with the new key, that a
-replay of the same update is refused (its authorizing key is gone), and
-that an update authorized by the current key but with the same counter is
-refused (the counter must increase). KEY_3 holds key
-`101112131415161718191a1b` followed by its counter as 32 bits, so each run
-finds the current counter, by trying each one up to 4096 in software, and
-moves to the next one. At 4096 the command stops updating KEY_3, past it
-the command reports an unknown key, and in both cases KEY_3 must be reset.
-Only erasing the CSEc key store resets it (`CMD_DBG_CHAL` and
-`CMD_DBG_AUTH`, which erase every key), a manual step the app never runs;
-see `csec_pyocd.py erase-keys` under
-[Programming with pyOCD](#nxp-mcxe247-programming-with-pyocd).
-The first run loads the empty slot, authorized by its
-blank value. A failed `CMD_GET_ID` stops the command before KEY_3 is
-written. Each run writes KEY_3 in the
-CSEc key store, with no protection flags. The stock `she_test` skips its
-LoadKey vector (`NO_WC_SHE_LOADKEY_TEST`): it is made for UID 00..01 and
-cannot pass on a real part.
+wolfCrypt SHE API on CSEc: it reads the UID, exports a plain RAM_KEY as M1
+to M5 and loads it back, and finds the counter of the test key in KEY_3.
+`she update` then also updates KEY_3 to the next counter with
+`wc_SHE_LoadKey_Verify`, and checks the new key and that a replay or a
+repeated counter is refused. Each update writes the CSEc key store and
+spends a counter. After 4096 updates KEY_3 can only be reset by erasing
+the key store with `csec_pyocd.py erase-keys` (see
+[Programming with pyOCD](#nxp-mcxe247-programming-with-pyocd)), a manual
+step the app never runs. The stock `she_test` skips its LoadKey vector
+(`NO_WC_SHE_LOADKEY_TEST`): it is made for UID 00..01 and cannot pass on a
+real part.
 
 The `csecflash` command tests `wc_Csec_CmacFlash`, where the engine reads
-the message from program flash (CMD_GENERATE_MAC, pointer method), with the
-KEY_2 test key. It reads the program flash size of the part from
-`SIM_SDID`, MACs 64 KB and 48 bytes of the app in read partition 0, the
-last 16 bytes of program flash and, on parts with 1 MB or more, all of
-partition 1 (0x80000). It compares each with a software CMAC of the same
-flash with the bytes of each 32-bit word reversed, which is how the engine
-reads it. It checks that a range past the end of program flash or across
-partitions, an unaligned start, a size that is not whole words, the AES key
-KEY_1 and the empty KEY_4 are refused. It then times 1 KB, 64 KB and the
-largest single partition range at a nonzero address (512 KB of partition 1,
-or the upper half of flash on smaller parts) with the pointer method, with
-KEY_2 through CSE_PRAM, with software CMAC and with software SHA-256. On
-the MCXE247:
+the message from program flash itself (pointer method), with the KEY_2
+test key. It compares ranges of the app and of read partition 1 with a
+software CMAC, checks that invalid ranges and keys are refused, and then
+times 1 KB, 64 KB and 512 KB against CMAC through CSE_PRAM, software CMAC
+and software SHA-256. On the MCXE247:
 
 | Method | 1 KB | 64 KB | 512 KB |
 |---|---|---|---|
@@ -8190,6 +8172,14 @@ counter, since SysTick stops counting while interrupts are masked.
 
 The `wolfcrypt` command also runs wolfCrypt's `csec_test`, which needs the
 same KEY_1 and KEY_2 test keys (an empty slot is skipped) and writes no key.
+It runs once per boot: the test sets up its static memory pool on the first
+run, so reboot to run it again.
+
+CSEc is there for key isolation more than speed. At 80 MHz, AES-CBC on
+CSEc is slightly slower than software at 1 KB and about 4 times slower at
+16 bytes, and the benchmark's CSEc rows for SHA-256, ECC and streaming
+CMAC are software run through the callback. Only CMAC with a slot key and
+the pointer-method flash MAC are faster on CSEc.
 
 CSEc commands need the FlexNVM partitioned for CSEc first; see
 `csec_pyocd.py pgmpart` under
@@ -8238,10 +8228,14 @@ python3 tools/scripts/mcxe247/csec_pyocd.py check      # read-only status
 python3 tools/scripts/mcxe247/csec_pyocd.py pgmpart    # partition for CSEc
 python3 tools/scripts/mcxe247/csec_pyocd.py load-keys  # KEY_1 and KEY_2
 # Factory reset of the CSEc key store, then pgmpart and load-keys again
-python3 tools/scripts/mcxe247/csec_pyocd.py load-master-key --master-key <hex>
+python3 tools/scripts/mcxe247/csec_pyocd.py load-master-key --master-key-file <file>
 python3 tools/scripts/mcxe247/csec_pyocd.py erase-keys --yes-erase-all-keys \
-    --master-key <hex>
+    --master-key-file <file>
 ```
+
+The master key is 32 hex digits, given with `--master-key`,
+`--master-key-file` or the `CSEC_MASTER_KEY` environment variable; the last
+two keep it out of the shell history.
 
 `pgmpart` partitions the FlexNVM with the same settings and limits as
 `e247_csec_pgmpart.cmm "PROGRAM"` (see the TRACE32 section): only on a part
@@ -8296,7 +8290,7 @@ keys, and it can never succeed again if a key is write protected.
 computes the SHE key update messages M1 to M5 and checks them against the SHE
 specification example. Each key is loaded into an empty slot, authorized by
 the slot's blank value, with counter 1 and no protection flags, so it can be
-updated later. Check the M4 and M5 the engine returned against the expected
+updated later. The script stops at the first key the engine refuses. Check the M4 and M5 the engine returned against the expected
 values with:
 
 ```sh

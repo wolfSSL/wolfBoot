@@ -9,7 +9,7 @@
 ;; updated or erased later. Each load is authorized by the slot itself with
 ;; the blank (all ones) value, so it only succeeds on an empty slot; a slot
 ;; that already holds a key returns ERC_KEY_UPDATE_ERROR (0x0080) or
-;; ERC_KEY_INVALID and is left unchanged.
+;; ERC_KEY_INVALID, is left unchanged, and stops the script.
 ;;
 ;; CAUTION: do not reset or remove power while a key loads; an interrupted
 ;; CMD_LOAD_KEY can leave the slot unusable.
@@ -111,6 +111,12 @@ IF (&fstat&0x30)!=0
   AREA.CLOSE A000
   ENDDO
 )
+IF &erc!=0x0001
+(
+  PRINT %ERROR "ABORT: KEY_1 load refused by CSEc"
+  AREA.CLOSE A000
+  ENDDO
+)
 
 ;; KEY_2: M1 00000000000000000000000000000055
 ;;        M2 b6e8d3adc981a512cf8e5bb5537249d672624b61b187a1d8038068207a29e09b
@@ -185,6 +191,12 @@ Data.Set AD:0x1400107C %Long 0
 IF (&fstat&0x30)!=0
 (
   PRINT %ERROR "ABORT: KEY_2 load rejected (ACCERR/FPVIOL)"
+  AREA.CLOSE A000
+  ENDDO
+)
+IF &erc!=0x0001
+(
+  PRINT %ERROR "ABORT: KEY_2 load refused by CSEc"
   AREA.CLOSE A000
   ENDDO
 )

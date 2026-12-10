@@ -649,7 +649,6 @@ jobs:
     with:
       arch: arm
       config-file: ./config/examples/mcxe247-benchmark.config
-      make-args: S32K1XX_CSEC=0
 
   nxp_mcxe31b_test:
     uses: ./.github/workflows/test-build.yml

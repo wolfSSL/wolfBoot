@@ -323,6 +323,7 @@ ifeq ($(S32K1XX_CSEC),1)
   APP_OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/cryptocb.o
   APP_OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/port/nxp/csec_port.o
   APP_OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/wc_she.o
+  APP_OBJS+=s32k1xx_csec_test.o
 endif
 
 ifeq ($(WOLFCRYPT_TEST),1)
@@ -1188,8 +1189,10 @@ ifeq ($(TARGET),s32k1xx)
     ifneq ($(filter 1,$(WOLFCRYPT_TEST) $(WOLFCRYPT_BENCHMARK)),)
         # The wolfCrypt test and benchmark need more than 12 KB of RAM: use
         # all of SRAM_U, which the app clears at reset for its ECC
-        ifeq ($(filter -DMCXE247,$(CFLAGS_EXTRA)),)
-            $(error WOLFCRYPT_TEST/WOLFCRYPT_BENCHMARK on s32k1xx is only supported on MCXE247)
+        ifneq ($(MCXE247),1)
+          ifeq ($(filter clean,$(MAKECMDGOALS)),)
+            $(error WOLFCRYPT_TEST/WOLFCRYPT_BENCHMARK on s32k1xx is only supported on MCXE247 (MCXE247=1))
+          endif
         endif
         LSCRIPT_TEMPLATE=ARM-mcxe247.ld
         CFLAGS+=-DAPP_RAM_ECC_INIT
@@ -1868,7 +1871,7 @@ ifeq ($(ENABLE_WOLFIP),1)
     WOLFIP_PORT_OBJ:=nxp_enetc.o
     CFLAGS+=-DWOLFIP_PORT_ENETC
   else ifeq ($(TARGET),s32k1xx)
-    ifeq ($(filter -DMCXE247,$(CFLAGS_EXTRA)),)
+    ifneq ($(MCXE247),1)
       $(error ENABLE_WOLFIP=1 on s32k1xx is only supported on MCXE247)
     endif
     # The network test needs the UART

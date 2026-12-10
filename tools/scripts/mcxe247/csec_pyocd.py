@@ -48,7 +48,9 @@ while a key loads. load-keys only succeeds on empty slots; a slot that
 already holds a key is left unchanged.
 
 erase-keys derives its authorization from MASTER_ECU_KEY, passed with
---master-key and checked against the GET_ID MAC first. With MASTER_ECU_KEY
+--master-key, --master-key-file or the CSEC_MASTER_KEY environment
+variable (the last two keep it out of shell history) and checked against
+the GET_ID MAC first. With MASTER_ECU_KEY
 empty (GET_ID returns a zero MAC) the MCXE247 refuses DBG_AUTH with
 ERC_GENERAL_ERROR whatever the authorization, so the command stops then. A
 failed authorization erases nothing.
@@ -60,6 +62,7 @@ Python cryptography package.
 """
 
 import argparse
+import os
 import sys
 import time
 
@@ -284,7 +287,10 @@ def main():
                    help="required by erase-keys")
     p.add_argument("--master-key",
                    help="MASTER_ECU_KEY as 32 hex digits, required by "
-                   "load-master-key and erase-keys")
+                   "load-master-key and erase-keys (or use "
+                   "--master-key-file or CSEC_MASTER_KEY)")
+    p.add_argument("--master-key-file",
+                   help="file holding MASTER_ECU_KEY as 32 hex digits")
     p.add_argument("-t", "--target", default="mcxe247vlq",
                    help="pyOCD target type (default mcxe247vlq)")
     p.add_argument("-u", "--uid", help="probe unique ID, if more than one")
@@ -297,12 +303,26 @@ def main():
               "add --yes-erase-all-keys")
         return 1
     if args.command in ("load-master-key", "erase-keys"):
-        if args.master_key is None:
-            print("%s needs --master-key" % args.command)
+        hexkey = args.master_key
+        if hexkey is None and args.master_key_file is not None:
+            try:
+                with open(args.master_key_file) as f:
+                    hexkey = f.read()
+            except OSError as e:
+                print("cannot read --master-key-file: %s" % e)
+                return 1
+        if hexkey is None:
+            hexkey = os.environ.get("CSEC_MASTER_KEY")
+        if hexkey is None:
+            print("%s needs --master-key, --master-key-file or "
+                  "CSEC_MASTER_KEY" % args.command)
             return 1
-        master_key = bytes.fromhex(args.master_key)
+        try:
+            master_key = bytes.fromhex(hexkey.strip())
+        except ValueError:
+            master_key = b""
         if len(master_key) != 16:
-            print("--master-key must be 16 bytes")
+            print("the master key must be 32 hex digits")
             return 1
 
     selftest()
