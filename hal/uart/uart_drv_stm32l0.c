@@ -190,7 +190,7 @@ int RAMFUNCTION uart_tx(const uint8_t c)
     if (!uart_wait(UART_ISR_TX_EMPTY))
         return 0;
     UART_TDR = c;
-#ifdef UART_ALT_CONFIGURATION
+#ifdef UART_TX_WAIT_COMPLETE
     return uart_wait(UART_ISR_TX_COMPLETE);
 #else
     return 1;
