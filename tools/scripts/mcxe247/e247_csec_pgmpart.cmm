@@ -38,6 +38,12 @@ DO "&scriptdir\e247_debug.cmm"
 
 AREA.OPEN A000 "~~/e247_csec_pgmpart.log" /Create /NoFileCache
 PRINT "e247_csec_pgmpart.cmm &mode " DATE.DATE() " " DATE.TIME()
+IF !SYStem.Up()||STATE.RUN()
+(
+  PRINT %ERROR "ABORT: not connected or CPU not halted, see ~~/e247_debug.log"
+  AREA.CLOSE A000
+  ENDDO
+)
 
 &sdid=Data.Long(AD:0x40048024)
 &fcfg1=Data.Long(AD:0x4004804C)
