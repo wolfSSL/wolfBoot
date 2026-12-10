@@ -542,6 +542,8 @@ Use `make TARGET=stm32l0`. The option `CORTEX_M0` is automatically selected for 
 
 The STM32L0 UART driver uses USART2 on PA2/PA3 by default. Set
 `CFLAGS_EXTRA+=-DUART_ALT_CONFIGURATION` to use USART1 on PA9/PA10 instead.
+Set `CFLAGS_EXTRA+=-DUART_TX_WAIT_COMPLETE` to wait for each byte to finish
+transmitting before `uart_tx()` returns.
 The driver selects PCLK for either USART and assumes the HAL's 32 MHz clock
 configuration. If the HAL clock configuration changes, update the UART
 frequency accordingly. `UART_FLASH=1` initializes the UART at 115200 8N1 by

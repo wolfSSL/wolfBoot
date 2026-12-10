@@ -2331,7 +2331,7 @@ unit-stm32l0-uart-clock: unit-stm32l0-uart-clock.c ../../hal/uart/uart_drv_stm32
 	$(CC) -o $@ $< $(CFLAGS) $(LDFLAGS)
 
 unit-stm32l0-uart-clock-alt: unit-stm32l0-uart-clock.c ../../hal/uart/uart_drv_stm32l0.c
-	$(CC) -o $@ $< -DUART_ALT_CONFIGURATION $(CFLAGS) $(LDFLAGS)
+	$(CC) -o $@ $< -DUART_ALT_CONFIGURATION -DUART_TX_WAIT_COMPLETE $(CFLAGS) $(LDFLAGS)
 
 # unit-stm32h7-flash-write: the bank-boundary dispatcher splits cross-bank
 # requests (F-12871); hal_flash_write_part is mocked.

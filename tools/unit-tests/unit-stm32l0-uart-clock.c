@@ -75,7 +75,7 @@ END_TEST
 START_TEST(test_transmit_completion)
 {
     UART_ISR = UART_ISR_TX_EMPTY;
-#ifdef UART_ALT_CONFIGURATION
+#ifdef UART_TX_WAIT_COMPLETE
     ck_assert_int_eq(uart_tx(0x5a), 0);
     UART_ISR |= UART_ISR_TX_COMPLETE;
 #endif

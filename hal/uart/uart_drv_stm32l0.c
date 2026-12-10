@@ -4,6 +4,7 @@
  *
  * Default: USART2 (RX=PA3, TX=PA2).
  * UART_ALT_CONFIGURATION: USART1 (RX=PA10, TX=PA9).
+ * UART_TX_WAIT_COMPLETE: wait until each transmitted byte is complete.
  *
  * Copyright (C) 2026 wolfSSL Inc.
  *
