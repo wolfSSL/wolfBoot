@@ -77,6 +77,20 @@
 #define WOLFSSL_SHA3
 #undef  NO_SHA256
 
+/* SM2/SM3/SM4 (wolfsm): enabled only when the wolfsm submodule is populated.
+ * The Makefile defines WOLFBOOT_HAVE_WOLFSM in that case; western-only builds
+ * (empty submodule) leave these off and compile no SM code at all. SP math is
+ * always on here, so the SM2 curve must be in the SP set (sp_sm2_c32.o). */
+#ifdef WOLFBOOT_HAVE_WOLFSM
+#define WOLFSSL_SM2
+#define WOLFSSL_SM3
+#define WOLFSSL_SP_SM2
+
+/* SM4: image-encryption cipher, CTR mode. Pure block cipher - no SP math. */
+#define WOLFSSL_SM4
+#define WOLFSSL_SM4_CTR
+#endif /* WOLFBOOT_HAVE_WOLFSM */
+
 /* Enable experimental PQ algos */
 #define WOLFSSL_EXPERIMENTAL_SETTINGS
 

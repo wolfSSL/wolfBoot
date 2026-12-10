@@ -61,6 +61,10 @@
 #include <wolfssl/wolfcrypt/ed448.h>
 #endif
 
+#ifdef WOLFSSL_SM2
+#include <wolfssl/wolfcrypt/sm2.h>
+#endif
+
 #if defined(WOLFSSL_HAVE_LMS)
     #ifdef HAVE_LIBLMS
         #include <wolfssl/wolfcrypt/ext_lms.h>
@@ -278,7 +282,7 @@ const char Keystore_API[] =
 static void usage(const char *pname) /* implies exit */
 {
     printf("Usage: %s [--ed25519 | --ed448 | --ecc256 | --ecc384 "
-           "| --ecc521 | --rsa2048 | --rsa3072 | --rsa4096 ] "
+           "| --ecc521 | --sm2 | --rsa2048 | --rsa3072 | --rsa4096 ] "
            "[-g privkey] [-i pubkey] [-keystoreDir dir] "
            "[--id {list}] [--der] [--exportpubkey] [--nolocalkeys]\n", pname);
     exit(125);
@@ -315,7 +319,8 @@ const char KType[][21] = {
     "AUTH_KEY_ML_DSA",
     "AUTH_KEY_RSAPSS2048",
     "AUTH_KEY_RSAPSS3072",
-    "AUTH_KEY_RSAPSS4096"
+    "AUTH_KEY_RSAPSS4096",
+    "AUTH_KEY_SM2"
 };
 
 const char KSize[][32] = {
@@ -351,7 +356,8 @@ const char KName[][12] = {
     "ML_DSA",
     "RSAPSS2048",
     "RSAPSS3072",
-    "RSAPSS4096"
+    "RSAPSS4096",
+    "SM2"
 };
 
 #define MAX_PUBKEYS 64
@@ -452,6 +458,9 @@ static uint32_t get_pubkey_size(uint32_t keyType)
             break;
         case AUTH_KEY_ECC521:
             size = KEYSTORE_PUBKEY_SIZE_ECC521;
+            break;
+        case AUTH_KEY_SM2:
+            size = KEYSTORE_PUBKEY_SIZE_SM2;
             break;
         case AUTH_KEY_RSA2048:
             size = KEYSTORE_PUBKEY_SIZE_RSA2048;
@@ -769,6 +778,128 @@ cleanup:
     else if (ecc_key_size == 66)
         keystore_add(AUTH_KEY_ECC521, k_buffer, 2 * ecc_key_size, priv_fname, id_mask);
 }
+
+#ifdef WOLFSSL_SM2
+static void keygen_sm2(const char *priv_fname, uint32_t id_mask)
+{
+    int ret;
+    ecc_key k;
+    uint8_t Qx[SM2_KEY_SIZE], Qy[SM2_KEY_SIZE], d[SM2_KEY_SIZE];
+    uint32_t qxsize = SM2_KEY_SIZE,
+             qysize = SM2_KEY_SIZE,
+             dsize  = SM2_KEY_SIZE;
+    uint8_t priv_der[ECC_BUFSIZE];
+    int privlen;
+    uint8_t k_buffer[2 * SM2_KEY_SIZE];
+    FILE *fpriv = NULL;
+    int exit_code = 0;
+    int key_init = 0;
+
+    wc_ecc_init(&k);
+    key_init = 1;
+
+    /* wc_ecc_sm2_make_key pins the key to the SM2P256V1 curve. */
+    if (wc_ecc_sm2_make_key(&rng, &k, 0) != 0) {
+        fprintf(stderr, "Unable to create sm2 key\n");
+        exit_code = 1;
+        goto cleanup;
+    }
+
+    ret = wc_EccKeyToDer(&k, priv_der, (word32)sizeof(priv_der));
+    if (ret <= 0) {
+        fprintf(stderr, "Unable to export private key to DER\n");
+        exit_code = 2;
+        goto cleanup;
+    }
+    privlen = ret;
+    ret = 0;
+
+    if (wc_ecc_export_private_raw(&k, Qx, &qxsize, Qy, &qysize, d, &dsize) != 0)
+    {
+        fprintf(stderr, "Unable to export private key to raw\n");
+        exit_code = 2;
+        goto cleanup;
+    }
+
+    if (wc_ecc_export_public_raw(&k, Qx, &qxsize, Qy, &qysize) != 0)
+    {
+        fprintf(stderr, "Unable to export public key\n");
+        exit_code = 3;
+        goto cleanup;
+    }
+
+    fpriv = fopen(priv_fname, "wb");
+    if (fpriv == NULL) {
+        fprintf(stderr, "Unable to open file '%s' for writing: %s", priv_fname,
+                strerror(errno));
+        exit_code = 3;
+        goto cleanup;
+    }
+    /* Unbuffered: keep no libc-owned copy of the private key. */
+    setvbuf(fpriv, NULL, _IONBF, 0);
+
+    if (saveAsDer) {
+        /* save file as standard ASN.1 / DER */
+        fwrite(priv_der, privlen, 1, fpriv);
+    }
+    else {
+        /* save file as RAW public X/Y and private K */
+        fwrite(Qx, qxsize, 1, fpriv);
+        fwrite(Qy, qysize, 1, fpriv);
+        fwrite(d, dsize, 1, fpriv);
+    }
+    fclose(fpriv);
+    fpriv = NULL;
+
+    if (exportPubKey) {
+        int pubOutLen;
+        /* Reuse priv_der buffer for public key */
+        wc_ForceZero(priv_der, sizeof(priv_der));
+
+        if (saveAsDer) {
+            /* If you want public key also exported as a DER file and not as RAW
+             * point. Note that this is the expected format if loading the public
+             * key into wolfHSM */
+            pubOutLen = ret =
+                wc_EccPublicKeyToDer(&k, priv_der, (word32)sizeof(priv_der), 1);
+        }
+        else {
+            memcpy(priv_der, Qx, qxsize);
+            memcpy(priv_der + qxsize, Qy, qysize);
+            pubOutLen = qxsize + qysize;
+        }
+        if (ret < 0) {
+            fprintf(stderr, "Unable to export public key to DER, ret=%d\n",
+                    ret);
+            exit_code = 4;
+            goto cleanup;
+        }
+        if (export_pubkey_file(priv_fname, priv_der, pubOutLen) != 0) {
+            fprintf(stderr, "Unable to export public key to file\n");
+            exit_code = 4;
+            goto cleanup;
+        }
+        ret = 0;
+    }
+
+cleanup:
+    if (fpriv != NULL)
+        fclose(fpriv);
+    if (key_init)
+        wc_ecc_free(&k);
+    wc_ForceZero(&k, sizeof(k));
+    wc_ForceZero(d, sizeof(d));
+    wc_ForceZero(priv_der, sizeof(priv_der));
+
+    if (exit_code != 0)
+        keygen_die(exit_code);
+
+    memcpy(k_buffer,                Qx, SM2_KEY_SIZE);
+    memcpy(k_buffer + SM2_KEY_SIZE, Qy, SM2_KEY_SIZE);
+
+    keystore_add(AUTH_KEY_SM2, k_buffer, 2 * SM2_KEY_SIZE, priv_fname, id_mask);
+}
+#endif /* WOLFSSL_SM2 */
 
 
 static void keygen_ed25519(const char *privkey, uint32_t id_mask)
@@ -1427,6 +1558,12 @@ static void key_generate(uint32_t ktype, const char *kfilename, uint32_t id_mask
             break;
 #endif
 
+#ifdef WOLFSSL_SM2
+        case AUTH_KEY_SM2:
+            keygen_sm2(kfilename, id_mask);
+            break;
+#endif
+
 #ifndef NO_RSA
         case AUTH_KEY_RSA2048:
             keygen_rsa(kfilename, 2048, id_mask, AUTH_KEY_RSA2048);
@@ -1510,7 +1647,8 @@ static void key_import(uint32_t ktype, const char *fname, uint32_t id_mask)
     }
 
     if ((ktype == AUTH_KEY_ECC256 || ktype == AUTH_KEY_ECC384 ||
-            ktype == AUTH_KEY_ECC521) && readLen < (int)keySz) {
+            ktype == AUTH_KEY_ECC521 || ktype == AUTH_KEY_SM2) &&
+            readLen < (int)keySz) {
         fprintf(stderr, "Fatal error: public key %s is shorter than %u bytes\n",
                 fname, (unsigned int)keySz);
         exit(6);
@@ -1518,10 +1656,14 @@ static void key_import(uint32_t ktype, const char *fname, uint32_t id_mask)
 
     if (readLen > (int)keySz) {
         if (ktype == AUTH_KEY_ECC256 || ktype == AUTH_KEY_ECC384 ||
-            ktype == AUTH_KEY_ECC521) {
+            ktype == AUTH_KEY_ECC521 || ktype == AUTH_KEY_SM2) {
             initKey = ret = wc_ecc_init(eccKey);
             if (ret == 0)
                 ret = wc_EccPublicKeyDecode(buf, &keySzOut, eccKey, readLen);
+
+            if (ret == 0 && ktype == AUTH_KEY_SM2 &&
+                    wc_ecc_get_curve_id(eccKey->idx) != ECC_SM2P256V1)
+                ret = -1;
 
             if (ret == 0) {
                 ret = wc_ecc_export_public_raw(eccKey, buf, &qxSz,
@@ -1644,6 +1786,11 @@ int main(int argc, char** argv)
         else if (strcmp(argv[i], "--ecc521") == 0) {
             keytype = AUTH_KEY_ECC521;
         }
+#ifdef WOLFSSL_SM2
+        else if (strcmp(argv[i], "--sm2") == 0) {
+            keytype = AUTH_KEY_SM2;
+        }
+#endif
         else if (strcmp(argv[i], "--rsa2048") == 0) {
             keytype = AUTH_KEY_RSA2048;
         }

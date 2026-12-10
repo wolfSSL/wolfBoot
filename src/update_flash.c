@@ -1076,6 +1076,9 @@ static int wolfBoot_delta_update(struct wolfBoot_image *boot,
 #elif defined(WOLFBOOT_HASH_SHA3_384)
     base_hash_sz = wolfBoot_find_header(boot->hdr + IMAGE_HEADER_OFFSET,
             HDR_SHA3_384, &base_hash);
+#elif defined(WOLFBOOT_HASH_SM3)
+    base_hash_sz = wolfBoot_find_header(boot->hdr + IMAGE_HEADER_OFFSET,
+            HDR_SM3, &base_hash);
 #else
     #error "Delta update: Fatal error, no hash algorithm defined!"
 #endif

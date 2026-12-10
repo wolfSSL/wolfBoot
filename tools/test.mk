@@ -170,6 +170,30 @@ test-sim-external-flash-with-enc-update: wolfboot.bin test-app/image.elf FORCE
 	$(Q)$(BINASSEMBLE) external_flash.dd 0 test-app/image_v$(TEST_UPDATE_VERSION)_signed_and_encrypted.bin \
 		$(WOLFBOOT_PARTITION_SIZE) erased_sec.dd
 
+test-sim-external-flash-with-enc-sm4-update:SIGN_ENC_ARGS=--encrypt $(WOLFBOOT_ROOT)/build-wolfsm/sm4-test-key.der --sm4
+test-sim-external-flash-with-enc-sm4-update: wolfboot.bin test-app/image.elf FORCE
+	$(Q)cp test-app/image.elf test-app/image.bak.elf
+	$(Q)dd if=/dev/urandom of=test-app/image.elf bs=1k count=16 oflag=append conv=notrunc
+	@mkdir -p $(WOLFBOOT_ROOT)/build-wolfsm
+	@printf "0123456789abcdef0123456789abcdef0123456789abcdef" > $(WOLFBOOT_ROOT)/build-wolfsm/sm4-test-key.der
+	# First sign command: Create version 1 of the encrypted application (base image)
+	$(Q)$(SIGN_ENV) $(SIGN_TOOL) $(SIGN_OPTIONS) $(SIGN_ENC_ARGS) test-app/image.elf $(PRIVATE_KEY) 1
+	$(Q)cp test-app/image.bak.elf test-app/image.elf
+	$(Q)dd if=/dev/urandom of=test-app/image.elf bs=1k count=16 oflag=append conv=notrunc
+	# Second sign command: Create a full encrypted update (version 2 by default)
+	# This produces image_v2_signed_and_encrypted.bin which is needed for the first flash assembly step
+	$(Q)$(SIGN_ENV) $(SIGN_TOOL) $(SIGN_OPTIONS) $(SIGN_ENC_ARGS) test-app/image.elf $(PRIVATE_KEY) $(TEST_UPDATE_VERSION)
+	# Assembling internal flash image
+	#
+	$(Q)dd if=/dev/zero bs=$$(($(WOLFBOOT_PARTITION_SIZE))) count=1 2>/dev/null $(INVERSION) > v1_part.dd
+	$(Q)dd if=test-app/image_v1_signed.bin bs=256 of=v1_part.dd conv=notrunc
+	$(Q)$(BINASSEMBLE) internal_flash.dd \
+		0 wolfboot.bin \
+		$$(($(WOLFBOOT_PARTITION_BOOT_ADDRESS) - $(ARCH_FLASH_OFFSET))) v1_part.dd
+	$(Q)dd if=/dev/zero bs=$$(($(WOLFBOOT_SECTOR_SIZE))) count=1 2>/dev/null $(INVERSION) > erased_sec.dd
+	$(Q)$(BINASSEMBLE) external_flash.dd 0 test-app/image_v$(TEST_UPDATE_VERSION)_signed_and_encrypted.bin \
+		$(WOLFBOOT_PARTITION_SIZE) erased_sec.dd
+
 test-sim-external-flash-with-enc-delta-update:
 	# This target first calls test-sim-external-flash-with-enc-update to generate both
 	# image_v2_signed_and_encrypted.bin (full update) and image_v2_signed_diff_encrypted.bin (delta update)

@@ -7,9 +7,16 @@ endif
 
 # Default library paths (can be overridden)
 WOLFBOOT_LIB_WOLFSSL?=../../lib/wolfssl
+WOLFBOOT_LIB_WOLFSM?=../../lib/wolfsm
 
 # Convert to absolute paths for standalone usage
 WOLFBOOT_LIB_WOLFSSL:=$(abspath $(WOLFBOOT_LIB_WOLFSSL))
+WOLFBOOT_LIB_WOLFSM:=$(abspath $(WOLFBOOT_LIB_WOLFSM))
+
+# SM support (SM2/SM3/SM4) is enabled only when the wolfsm submodule is
+# populated: a fresh clone leaves lib/wolfsm empty, so western-only users
+# never compile SM code. Detect via one file that must exist in the tree.
+WOLFSM_PRESENT:=$(wildcard $(WOLFBOOT_LIB_WOLFSM)/sm2.c)
 
 # Link against an already configured and installed wolfSSL instead of
 # compiling the wolfCrypt sources from $(WOLFBOOT_LIB_WOLFSSL):
@@ -53,8 +60,13 @@ ifeq ($(WOLFSSL_LIB),1)
   endif
   LDFLAGS += -lwolfssl
 else
-  CFLAGS  += -DWOLFSSL_USER_SETTINGS -I$(WOLFBOOT_LIB_WOLFSSL)
+  # The wolfsm header shim must precede the wolfSSL include dir: the in-tree
+  # wolfSSL sm2.h/sm3.h/sm4.h are stubs that #error pointing at wolfsm.
+  CFLAGS  += -DWOLFSSL_USER_SETTINGS -I$(WOLFBOOTDIR)/build-wolfsm -I$(WOLFBOOT_LIB_WOLFSSL)
 endif
+
+# SM2/SM3 from the wolfsm submodule.
+WOLFSM_SHIM_DIR:=$(WOLFBOOTDIR)/build-wolfsm/wolfssl/wolfcrypt
 
 ML_DSA_LEVEL?=2
 CFLAGS+=-DML_DSA_LEVEL=$(ML_DSA_LEVEL)
@@ -146,17 +158,52 @@ OBJS_REAL+=\
 	$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/wc_xmss.o \
 	$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/wc_xmss_impl.o
 OBJS_REAL+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/wc_mldsa.o
+
+# SM2/SM3/SM4 (wolfsm), only when the submodule is populated. sp_sm2_c32.o
+# matches the keytools SP math build, which runs 32-bit SP words on 64-bit
+# hosts (SP_WORD_SIZE 32, like sp_c32.o); WOLFSSL_SP_SM2 is set in
+# user_settings.h. WOLFBOOT_HAVE_WOLFSM gates the SM code in sign.c,
+# keygen.c and user_settings.h.
+ifneq ($(WOLFSM_PRESENT),)
+CFLAGS += -DWOLFBOOT_HAVE_WOLFSM
+OBJS_REAL+=\
+	$(WOLFBOOT_LIB_WOLFSM)/sm2.o \
+	$(WOLFBOOT_LIB_WOLFSM)/sm3.o \
+	$(WOLFBOOT_LIB_WOLFSM)/sm4.o \
+	$(WOLFBOOT_LIB_WOLFSM)/sp_sm2_c32.o
+WOLFSM_SHIM_HEADERS=$(WOLFSM_SHIM_DIR)/sm2.h $(WOLFSM_SHIM_DIR)/sm3.h \
+	$(WOLFSM_SHIM_DIR)/sm4.h
+endif
 endif
 
 OBJS_VIRT=$(addprefix $(OBJDIR), $(notdir $(OBJS_REAL)))
 DEPS=$(OBJS_VIRT:.o=.d) sign.d keygen.d
+# wolfsm first: sm2/sm3 exist in both trees and the wolfSSL copies are stubs
+# that #error.
+vpath %.c $(WOLFBOOT_LIB_WOLFSM)
 vpath %.c $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/
 vpath %.c $(WOLFBOOTDIR)/src/
 vpath %.c ./
 
+# SM headers resolve through the shim; build the symlinks before compiling.
+.PHONY: wolfsm-shim-force
+$(WOLFSM_SHIM_DIR)/%.h: wolfsm-shim-force
+	@mkdir -p $(WOLFSM_SHIM_DIR)
+	ln -sfn $(WOLFBOOT_LIB_WOLFSM)/$*.h $@
+
 .PHONY: clean all
 
 all: sign keygen
+
+# Every object needs the symlinks before its first compile, not only sm*.o:
+# with WOLFSSL_SM2/SM3/SM4 defined, wolfSSL's own sources (hash.c, ecc.c,
+# asn.c, ...) and sign.c/keygen.c include <wolfssl/wolfcrypt/smX.h> too, and
+# without the shim they pick up the in-tree stubs that #error. Order-only, so
+# the symlinks' timestamps never force a rebuild.
+# Must stay after 'all': the first target in the file is the default goal.
+ifneq ($(WOLFSM_SHIM_HEADERS),)
+$(OBJS_VIRT) sign.o keygen.o: | $(WOLFSM_SHIM_HEADERS)
+endif
 
 debug: CFLAGS+=$(DEBUG_FLAGS)
 debug: all

@@ -35,6 +35,8 @@
 
 #ifdef ENCRYPT_WITH_CHACHA
     #include "wolfssl/wolfcrypt/chacha.h"
+#elif defined(ENCRYPT_WITH_SM4)
+    #include "wolfssl/wolfcrypt/sm4.h"
 #else
     #include "wolfssl/wolfcrypt/aes.h"
 #endif
@@ -63,6 +65,18 @@ extern Aes aes_dec, aes_enc;
 
 int aes_init(void);
 void aes_set_iv(uint8_t *nonce, uint32_t address);
+
+#elif defined(ENCRYPT_WITH_SM4)
+
+extern wc_Sm4 sm4_dec, sm4_enc;
+
+#define crypto_init() sm4_init()
+#define crypto_encrypt(eb,b,sz) wc_Sm4CtrEncrypt(&sm4_enc, eb, b, sz)
+#define crypto_decrypt(db,b,sz) wc_Sm4CtrEncrypt(&sm4_dec, db, b, sz)
+#define crypto_set_iv(n,a) sm4_set_iv(n, a)
+
+int sm4_init(void);
+void sm4_set_iv(uint8_t *nonce, uint32_t address);
 
 #elif defined(ENCRYPT_PKCS11)
 #include "wolfboot/wcs_pkcs11.h"

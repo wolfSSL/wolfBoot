@@ -163,6 +163,9 @@ To activate RSA2048, RSA3072 or RSA4096, use:
 
 Ed448 is also supported via `SIGN=ED448`.
 
+SM2 (ShangMi) is supported via `SIGN=SM2`, and the SM3 image hash via
+`HASH=SM3`. Both require the `lib/wolfsm` submodule; see [SM.md](SM.md).
+
 The default option, if no value is provided for the `SIGN` variable, is
 
 `SIGN=ED25519`

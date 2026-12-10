@@ -19,3 +19,6 @@
 [submodule "lib/wolfCOSE"]
 	path = lib/wolfCOSE
 	url = https://github.com/wolfSSL/wolfCOSE.git
+[submodule "lib/wolfsm"]
+	path = lib/wolfsm
+	url = https://github.com/wolfSSL/wolfsm.git

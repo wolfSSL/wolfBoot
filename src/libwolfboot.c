@@ -2960,7 +2960,7 @@ void RAMFUNCTION wolfBoot_crypto_set_iv(const uint8_t *nonce, uint32_t iv_counte
 #if defined(ENCRYPT_WITH_CHACHA)
     crypto_set_iv((uint8_t *)nonce, iv_counter + encrypt_iv_offset);
 #elif defined(ENCRYPT_WITH_AES128) || defined(ENCRYPT_WITH_AES256) || \
-        defined(ENCRYPT_PKCS11)
+        defined(ENCRYPT_WITH_SM4) || defined(ENCRYPT_PKCS11)
     uint8_t local_nonce[ENCRYPT_NONCE_SIZE];
     XMEMCPY(local_nonce, nonce, ENCRYPT_NONCE_SIZE);
     crypto_set_iv(local_nonce, iv_counter + encrypt_iv_offset);
@@ -3238,6 +3238,39 @@ int RAMFUNCTION wolfBoot_erase_encrypt_key(void)
 #if defined(__WOLFBOOT) || defined(UNIT_TEST)
 
 
+/* Build the 16-byte CTR counter block: the stored nonce with the 32-bit
+ * block counter added to its final four bytes (big-endian, branch-free
+ * carry). Shared by the AES and SM4 backends, which both use a 128-bit CTR
+ * counter. */
+static void encrypt_build_ctr_iv(const uint8_t *nonce, uint32_t iv_ctr,
+        uint32_t *iv)
+{
+    uint32_t carry, old, prev;
+    int i;
+    XMEMCPY(iv, nonce, ENCRYPT_NONCE_SIZE);
+#ifndef BIG_ENDIAN_ORDER
+    for (i = 0; i < 4; i++) {
+        iv[i] = wb_reverse_word32(iv[i]);
+    }
+#endif
+    /* Add the block counter with an unconditional, branch-free carry:
+     * a conditional carry loop's trip count would depend on the nonce
+     * content and leak it through timing. */
+    old = iv[3];
+    iv[3] = old + iv_ctr;
+    carry = (uint32_t)(iv[3] < old);
+    for (i = 2; i >= 0; i--) {
+        prev = iv[i];
+        iv[i] = prev + carry;
+        carry = (uint32_t)(iv[i] < prev);
+    }
+#ifndef BIG_ENDIAN_ORDER
+    for (i = 0; i < 4; i++) {
+        iv[i] = wb_reverse_word32(iv[i]);
+    }
+#endif
+}
+
 #ifdef ENCRYPT_WITH_CHACHA
 
 ChaCha chacha;
@@ -3398,32 +3431,92 @@ exit:
 void aes_set_iv(uint8_t *nonce, uint32_t iv_ctr)
 {
     uint32_t iv_buf[ENCRYPT_BLOCK_SIZE / sizeof(uint32_t)];
-    uint32_t carry, old, prev;
-    int i;
-    XMEMCPY(iv_buf, nonce, ENCRYPT_NONCE_SIZE);
-#ifndef BIG_ENDIAN_ORDER
-    for (i = 0; i < 4; i++) {
-        iv_buf[i] = wb_reverse_word32(iv_buf[i]);
-    }
-#endif
-    /* Add the block counter with an unconditional, branch-free carry:
-     * a conditional carry loop's trip count would depend on the nonce
-     * content and leak it through timing. */
-    old = iv_buf[3];
-    iv_buf[3] = old + iv_ctr;
-    carry = (uint32_t)(iv_buf[3] < old);
-    for (i = 2; i >= 0; i--) {
-        prev = iv_buf[i];
-        iv_buf[i] = prev + carry;
-        carry = (uint32_t)(iv_buf[i] < prev);
-    }
-#ifndef BIG_ENDIAN_ORDER
-    for (i = 0; i < 4; i++) {
-        iv_buf[i] = wb_reverse_word32(iv_buf[i]);
-    }
-#endif
+    encrypt_build_ctr_iv(nonce, iv_ctr, iv_buf);
     wc_AesSetIV(&aes_enc, (byte *)iv_buf);
     wc_AesSetIV(&aes_dec, (byte *)iv_buf);
+    ForceZero(iv_buf, sizeof(iv_buf));
+}
+
+#elif defined(ENCRYPT_WITH_SM4)
+
+wc_Sm4 sm4_dec, sm4_enc;
+
+/**
+ * @brief Initialize SM4 encryption.
+ *
+ * SM4 runs in CTR mode, mirroring the AES-CTR backend: a 128-bit key and a
+ * 128-bit counter block. The key and nonce are sourced exactly as for AES.
+ * (The RENESAS_TSIP hardware path is AES-only and does not apply here.)
+ *
+ * @return 0 if successful, -1 on failure.
+ */
+int sm4_init(void)
+{
+    int ret = 0;
+#ifdef CUSTOM_ENCRYPT_KEY
+    uint8_t stored_nonce[ENCRYPT_NONCE_SIZE];
+    uint8_t key[ENCRYPT_KEY_SIZE];
+#else
+    uint8_t *stored_nonce;
+    uint8_t *key;
+#endif
+#ifdef CUSTOM_ENCRYPT_KEY
+    ret = wolfBoot_get_encrypt_key(key, stored_nonce);
+    if (ret != 0)
+        goto exit;
+#else
+    #if defined(MMU) || defined(UNIT_TEST)
+        key = ENCRYPT_KEY;
+    #else
+        key = (uint8_t*)(WOLFBOOT_PARTITION_BOOT_ADDRESS +
+            ENCRYPT_TMP_SECRET_OFFSET);
+    #endif
+    #ifdef NVM_FLASH_WRITEONCE
+        key -= WOLFBOOT_SECTOR_SIZE * nvm_select_fresh_sector(PART_BOOT);
+    #endif
+        stored_nonce = key + ENCRYPT_KEY_SIZE;
+#endif
+
+    XMEMSET(&sm4_enc, 0, sizeof(sm4_enc));
+    XMEMSET(&sm4_dec, 0, sizeof(sm4_dec));
+    wc_Sm4Init(&sm4_enc, NULL, WOLFBOOT_DEVID_CRYPT);
+    wc_Sm4Init(&sm4_dec, NULL, WOLFBOOT_DEVID_CRYPT);
+
+    if (!encrypt_key_is_valid(key, ENCRYPT_KEY_SIZE)) {
+        ret = -1;
+        goto exit;
+    }
+
+    wc_Sm4SetKey(&sm4_enc, key, ENCRYPT_KEY_SIZE);
+    wc_Sm4SetKey(&sm4_dec, key, ENCRYPT_KEY_SIZE);
+
+    /* Set global IV nonce used in sm4_set_iv */
+    XMEMCPY(encrypt_iv_nonce, stored_nonce, ENCRYPT_NONCE_SIZE);
+    encrypt_initialized = 1;
+
+exit:
+#ifdef CUSTOM_ENCRYPT_KEY
+    ForceZero(key, sizeof(key));
+    ForceZero(stored_nonce, sizeof(stored_nonce));
+#endif
+    return ret;
+}
+
+/**
+ * @brief Set the SM4 initialization vector (IV) for CTR mode.
+ *
+ * Mirrors aes_set_iv: builds the 128-bit CTR counter block from the nonce
+ * and the 32-bit block counter, then loads it into both SM4 contexts.
+ *
+ * @param nonce Pointer to the 16-byte nonce (IV) buffer.
+ * @param iv_ctr The IV counter value.
+ */
+void sm4_set_iv(uint8_t *nonce, uint32_t iv_ctr)
+{
+    uint32_t iv_buf[ENCRYPT_BLOCK_SIZE / sizeof(uint32_t)];
+    encrypt_build_ctr_iv(nonce, iv_ctr, iv_buf);
+    wc_Sm4SetIV(&sm4_enc, (byte *)iv_buf);
+    wc_Sm4SetIV(&sm4_dec, (byte *)iv_buf);
     ForceZero(iv_buf, sizeof(iv_buf));
 }
 

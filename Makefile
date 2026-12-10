@@ -235,6 +235,7 @@ endif
 # Default paths for wolf* submodules - can be overridden with absolute or relative paths
 # Convert all paths to absolute paths for consistent handling across sub-makefiles
 WOLFBOOT_LIB_WOLFSSL?=lib/wolfssl
+WOLFBOOT_LIB_WOLFSM?=lib/wolfsm
 WOLFBOOT_LIB_WOLFTPM?=lib/wolfTPM
 WOLFBOOT_LIB_WOLFPKCS11?=lib/wolfPKCS11
 WOLFBOOT_LIB_WOLFPSA?=lib/wolfPSA
@@ -243,6 +244,7 @@ WOLFBOOT_LIB_WOLFCOSE?=lib/wolfCOSE
 
 # Convert to absolute paths using abspath function
 WOLFBOOT_LIB_WOLFSSL:=$(abspath $(WOLFBOOT_LIB_WOLFSSL))
+WOLFBOOT_LIB_WOLFSM:=$(abspath $(WOLFBOOT_LIB_WOLFSM))
 WOLFBOOT_LIB_WOLFTPM:=$(abspath $(WOLFBOOT_LIB_WOLFTPM))
 WOLFBOOT_LIB_WOLFPKCS11:=$(abspath $(WOLFBOOT_LIB_WOLFPKCS11))
 WOLFBOOT_LIB_WOLFPSA:=$(abspath $(WOLFBOOT_LIB_WOLFPSA))
@@ -251,6 +253,7 @@ WOLFBOOT_LIB_WOLFCOSE:=$(abspath $(WOLFBOOT_LIB_WOLFCOSE))
 
 # Export variables so they are available to sub-makefiles
 export WOLFBOOT_LIB_WOLFSSL
+export WOLFBOOT_LIB_WOLFSM
 export WOLFBOOT_LIB_WOLFTPM
 export WOLFBOOT_LIB_WOLFPKCS11
 export WOLFBOOT_LIB_WOLFPSA
@@ -297,8 +300,24 @@ OBJS+=$(WOLFHSM_OBJS)
 # Vendored wolfHSM sources: keep cosmetic unused-parameter warnings non-fatal
 $(WOLFHSM_OBJS): CFLAGS += -Wno-error=unused-parameter
 
+# wolfsm headers live at the repo root, but the implementations include them
+# as <wolfssl/wolfcrypt/smX.h> (the layout wolfsm's install.sh produces).
+# The shim directory puts symlinks at that path ahead of the in-tree wolfSSL
+# stubs, which #error pointing at wolfsm. Only populated when an SM build
+# needs it (options.mk sets WOLFSM_SHIM_NEEDED); git-ignored build artifact.
+WOLFSM_SHIM_DIR:=$(WOLFBOOT_ROOT)/build-wolfsm/wolfssl/wolfcrypt
+WOLFSM_SHIM_CFLAGS=
+ifeq ($(WOLFSM_SHIM_NEEDED),1)
+  WOLFSM_SHIM_HEADERS:=$(WOLFSM_SHIM_DIR)/sm2.h $(WOLFSM_SHIM_DIR)/sm3.h $(WOLFSM_SHIM_DIR)/sm4.h
+  .PHONY: wolfsm-shim-force
+  $(WOLFSM_SHIM_DIR)/%.h: wolfsm-shim-force
+	@mkdir -p $(WOLFSM_SHIM_DIR)
+	ln -sfn $(WOLFBOOT_LIB_WOLFSM)/$*.h $@
+  WOLFSM_SHIM_CFLAGS=-I"$(WOLFBOOT_ROOT)/build-wolfsm"
+endif
+
 CFLAGS+= \
-  -I"." -I"include/" -I"$(WOLFBOOT_LIB_WOLFSSL)" \
+  -I"." -I"include/" $(WOLFSM_SHIM_CFLAGS) -I"$(WOLFBOOT_LIB_WOLFSSL)" \
   -D"WOLFSSL_USER_SETTINGS" \
   -D"WOLFTPM_USER_SETTINGS"
 # -Wno-array-bounds is a gcc/clang option; the TI cl2000 driver rejects it.
@@ -602,6 +621,15 @@ endif
 ASFLAGS:=$(CFLAGS)
 
 all: $(SECONDARY_PRIVATE_KEY) $(MAIN_TARGET)
+
+# Every object (including the wolfBoot sources that include smX.h via
+# encrypt.h/wolfboot.h) needs the symlinks before the first compile. An
+# EXPLICIT order-only rule on $(OBJS) merges with the %.o: %.c recipe; a
+# pattern-rule prereq loses to make's built-in %.o: %.c rule.
+# Must stay after 'all' (default goal).
+ifeq ($(WOLFSM_SHIM_NEEDED),1)
+$(OBJS): | $(WOLFSM_SHIM_HEADERS)
+endif
 
 stage1: stage1/loader_stage1.bin
 stage1/loader_stage1.bin: wolfboot.elf
@@ -982,6 +1010,7 @@ clean:
 	$(Q)rm -f src/wolfboot_tz_nsc.o
 	$(Q)rm -f *.asm  # TI cl2000 (ARCH=C2000) intermediate listings in repo root
 	$(Q)rm -f $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/*.o $(WOLFBOOT_LIB_WOLFTPM)/src/*.o $(WOLFBOOT_LIB_WOLFTPM)/src/fwtpm/*.o $(WOLFBOOT_LIB_WOLFTPM)/hal/*.o $(WOLFBOOT_LIB_WOLFTPM)/examples/pcr/*.o
+	$(Q)rm -f $(WOLFBOOT_LIB_WOLFSM)/*.o
 	$(Q)rm -f $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/port/*/*.o
 	$(Q)rm -f wolfboot.bin wolfboot.elf wolfboot.map test-update.rom wolfboot.hex wolfboot.srec factory.srec
 	$(Q)rm -f $(MACHINE_OBJ) $(MAIN_TARGET) $(LSCRIPT)
