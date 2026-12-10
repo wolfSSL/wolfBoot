@@ -156,6 +156,9 @@ TESTS+=unit-nrf54l-uart-write
 TESTS+=unit-nrf54l-flash
 TESTS+=unit-nrf54lm20-flash
 TESTS+=unit-x86-uart
+ifeq ($(UNAME_S),Linux)
+TESTS+=unit-stm32l0-uart-clock unit-stm32l0-uart-clock-alt
+endif
 TESTS+=unit-stm32h7-flash-write
 TESTS+=unit-stm32h7-trailer unit-stm32h7-trailer-journal
 TESTS+=unit-stm32u3-flash-write
@@ -2366,6 +2369,12 @@ unit-nrf54lm20-flash: unit-nrf54l-flash.c ../../hal/nrf54l.c ../../hal/nrf54l.h
 # requested stop count (F-12885); port I/O is mocked.
 unit-x86-uart: unit-x86-uart.c ../../hal/x86_uart.c
 	gcc -o $@ unit-x86-uart.c ../../hal/x86_uart.c $(CFLAGS) $(LDFLAGS)
+
+unit-stm32l0-uart-clock: unit-stm32l0-uart-clock.c ../../hal/uart/uart_drv_stm32l0.c
+	$(CC) -o $@ $< $(CFLAGS) $(LDFLAGS)
+
+unit-stm32l0-uart-clock-alt: unit-stm32l0-uart-clock.c ../../hal/uart/uart_drv_stm32l0.c
+	$(CC) -o $@ $< -DUART_ALT_CONFIGURATION -DUART_TX_WAIT_COMPLETE $(CFLAGS) $(LDFLAGS)
 
 # unit-stm32h7-flash-write: the bank-boundary dispatcher splits cross-bank
 # requests (F-12871); hal_flash_write_part is mocked.
