@@ -610,4 +610,166 @@ int x86_run_fsp_32bit(void* api, void* arg)
    return 0;
 }
 #endif /* !STAGE1 */
+
+#if defined(HAVE_FIPS) && !defined(BUILD_LOADER_STAGE1)
+#include <stdarg.h>
+#include <stddef.h>
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfssl/wolfcrypt/memory.h>
+
+#if !defined(__x86_64__)
+#error FIPS=1 on x86 needs a 64-bit stage 2 (64BIT=1)
+#endif
+
+#define CPUID_EXT_FEATURES 0x7
+#define CPUID_EBX_RDSEED (1 << 18)
+/* Intel SDM: RDSEED may underflow under load, retry with PAUSE in between */
+#define RDSEED_RETRIES 100000
+
+/**
+ * @brief Entropy seed for the wolfCrypt FIPS DRBG, from the RDSEED
+ * instruction (the CPU's SP 800-90B conditioned entropy source).
+ *
+ * @param output Buffer to fill.
+ * @param sz Number of bytes to write.
+ * @return 0 on success, -1 if RDSEED is missing or returns no data.
+ */
+int wolfBoot_fips_seed(unsigned char* output, unsigned int sz)
+{
+    uint32_t eax = 0, ebx = 0;
+    uint64_t val = 0;
+    unsigned char ok;
+    unsigned int pos = 0;
+    unsigned int i, n, tries;
+    int ret = 0;
+
+    cpuid(0, &eax, NULL, NULL, NULL);
+    if (eax < CPUID_EXT_FEATURES)
+        return -1;
+    cpuid_subleaf(CPUID_EXT_FEATURES, 0, &eax, &ebx);
+    if ((ebx & CPUID_EBX_RDSEED) == 0)
+        return -1;
+    while (pos < sz && ret == 0) {
+        ok = 0;
+        for (tries = 0; tries < RDSEED_RETRIES && !ok; tries++) {
+            __asm__ __volatile__ ("rdseed %0\n"
+                                  "setc %1\n"
+                                  : "=r"(val), "=qm"(ok) : : "cc");
+            if (!ok)
+                __asm__ __volatile__ ("pause");
+        }
+        if (!ok) {
+            ret = -1;
+            break;
+        }
+        n = (sz - pos) < sizeof(val) ? (sz - pos) : (unsigned int)sizeof(val);
+        for (i = 0; i < n; i++)
+            output[pos++] = (unsigned char)(val >> (i * 8));
+    }
+    wc_ForceZero(&val, sizeof(val));
+    return ret;
+}
+
+/* The FIPS module calls printf() and snprintf(); wolfBoot links no libc. */
+#if defined(PRINTF_ENABLED) && (defined(DEBUG_UART) || defined(DEBUG_RTT))
+void log_vprintf(const char* fmt, va_list argp);
+#define X86_FIPS_HAVE_LOG
+#endif
+
+int printf(const char* fmt, ...)
+{
+#ifdef X86_FIPS_HAVE_LOG
+    va_list argp;
+
+    va_start(argp, fmt);
+    log_vprintf(fmt, argp);
+    va_end(argp);
+#else
+    (void)fmt;
+#endif
+    return 0;
+}
+
+/* Small snprintf: %d %i %u %x %c %s %%, with an optional l/z length. Flags,
+ * width and precision are skipped. Enough for the module's version string. */
+int snprintf(char* buf, size_t len, const char* fmt, ...)
+{
+    static const char digits[] = "0123456789abcdef";
+    va_list argp;
+    size_t pos = 0;
+    char num[24];
+    const char* str;
+    unsigned long u;
+    long d;
+    int i, islong, neg, base;
+
+    va_start(argp, fmt);
+    for (; *fmt != '\0'; fmt++) {
+        str = NULL;
+        i = 0;
+        if (*fmt != '%') {
+            num[i++] = *fmt;
+        }
+        else {
+            fmt++;
+            while (*fmt == '-' || *fmt == '+' || *fmt == ' ' || *fmt == '#' ||
+                   *fmt == '.' || (*fmt >= '0' && *fmt <= '9'))
+                fmt++;
+            islong = 0;
+            while (*fmt == 'l' || *fmt == 'z') {
+                islong = 1;
+                fmt++;
+            }
+            if (*fmt == '\0')
+                break;
+            if (*fmt == 's') {
+                str = va_arg(argp, const char*);
+                if (str == NULL)
+                    str = "(null)";
+            }
+            else if (*fmt == 'c') {
+                num[i++] = (char)va_arg(argp, int);
+            }
+            else if (*fmt == '%') {
+                num[i++] = '%';
+            }
+            else {
+                neg = 0;
+                base = (*fmt == 'x') ? 16 : 10;
+                if (*fmt == 'd' || *fmt == 'i') {
+                    d = islong ? va_arg(argp, long) : (long)va_arg(argp, int);
+                    neg = (d < 0);
+                    u = neg ? 0UL - (unsigned long)d : (unsigned long)d;
+                }
+                else {
+                    u = islong ? va_arg(argp, unsigned long) :
+                                 (unsigned long)va_arg(argp, unsigned int);
+                }
+                do {
+                    num[i++] = digits[u % (unsigned int)base];
+                    u /= (unsigned int)base;
+                } while (u > 0);
+                if (neg)
+                    num[i++] = '-';
+            }
+        }
+        while (str != NULL && *str != '\0') {
+            if (pos + 1 < len)
+                buf[pos] = *str;
+            pos++;
+            str++;
+        }
+        while (i > 0) {
+            i--;
+            if (pos + 1 < len)
+                buf[pos] = num[i];
+            pos++;
+        }
+    }
+    va_end(argp);
+    if (len > 0)
+        buf[pos < len ? pos : len - 1] = '\0';
+    return (int)pos;
+}
+#endif /* HAVE_FIPS && !BUILD_LOADER_STAGE1 */
 #endif /* COMMON_H_ */

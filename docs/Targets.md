@@ -10357,6 +10357,31 @@ TPM NV is used instead of the partition state trailer because the floor must sur
 
 The booted OS cannot lower the floor. The index is platform-created and writable only under platform auth (`TPMA_NV_PPWRITE`), and on every boot wolfBoot disables the platform hierarchy (`TPM2_HierarchyControl`) until the next TPM reset, as in section 10 of the TCG PC Client Platform specification. The OS can then neither write nor undefine the index. An index with any other write attributes is treated as corrupt. Platform-auth provisioning, such as `TPM2_PCR_Allocate`, must be done before wolfBoot is installed.
 
+### Post-quantum signatures (ML-DSA)
+
+Both boards also build with `SIGN=ML_DSA`; stage 1 then verifies stage 2 and stage 2 verifies the OS image with ML-DSA. For ML-DSA-87 change these lines of the example config (other levels are in [PQ.md](PQ.md)):
+
+```
+SIGN=ML_DSA
+ML_DSA_LEVEL=5
+IMAGE_SIGNATURE_SIZE=4627
+IMAGE_HEADER_SIZE=12288
+WOLFBOOT_SECTOR_SIZE?=0x4000
+```
+
+`WOLFBOOT_SECTOR_SIZE` must be at least `IMAGE_HEADER_SIZE`. Sign the OS image with the same `ML_DSA_LEVEL`, `IMAGE_SIGNATURE_SIZE` and `IMAGE_HEADER_SIZE` in the environment and `--ml_dsa` in place of `--ecc384`. On the 68INT6H an ML-DSA-87 build reaches the Linux login prompt in the same 30 s as the ECC P-384 build (three cold boots, timed on the serial console).
+
+### FIPS 140-3
+
+`FIPS=1` builds stage 2 on the wolfCrypt FIPS 140-3 module, as described in [FIPS.md](FIPS.md): the power-on self-test runs before any image is verified and wolfBoot halts unless the module is operational. The DRBG is seeded from the CPU's `RDSEED` instruction. `FIPS=1` does not combine with the TPM options, and stage 1 authentication is left off so that all cryptography runs inside the module:
+
+```
+make FIPS=1 WOLFBOOT_LIB_WOLFSSL=/path/to/wolfssl-fips \
+    WOLFTPM=0 MEASURED_BOOT=0 ANTI_ROLLBACK=0 STAGE1_AUTH=0
+```
+
+Seal the in-core hash as in [FIPS.md](FIPS.md); stage 2 is linked at a fixed address, so the hash does not change between boots. With `STAGE1_AUTH=0` stage 1 starts stage 2 without verifying it, so stage 2 is protected only by the BIOS region lock. This build has no measured boot and no TPM rollback floor, and it leaves the TPM unstarted for the OS.
+
 ### Boot, programming and recovery
 
 wolfBoot boots the highest-versioned signed 64-bit `bzImage` or Multiboot2 ELF that verifies from the two GPT boot partitions. It falls back to the other slot only if that is not a downgrade (see Anti-rollback), and halts if neither boots. Before handoff it sets FULL_RST in the Reset Control register (0xCF9), as the stock BIOS does, so a later reset such as SYS_RESET# from the IPMC is a full reset. A kernel command line signed into the OS image (`sign --cmdline`, the `HDR_CMDLINE` TLV) replaces the built-in one, so changing a kernel argument does not need a reflash. Keep `reboot=acpi` in a replacement: the FADT is hardware-reduced and there are no EFI runtime services, so without it Linux picks EFI reboot and a warm reboot hangs. Program the flash with a Dediprog SF100 on JP4 while the board is off; the BIOS region lock blocks `flashrom` from the booted OS. JP36 selects which bank boots and which one the programmer sees; move it only with the board off.
@@ -10379,6 +10404,31 @@ The two paths differ only in the handoff:
 | RTC | The legacy CMOS RTC is ignored under the hardware-reduced ACPI tables; the I2C0 RTC is declared in the DSDT | The CMOS RTC is usable directly; I2C0 is enabled for the board RTC |
 
 Segments are loaded from the verified image only, and a segment that would overlap wolfBoot's own memory (from the stage 2 load address up to 4 GB) is rejected before anything is copied. Everything else is shared: FSP silicon setup (VT-d at the stock BIOS addresses, Hyper-Threading off), the halted PCH TCO watchdog, the BIOS region lock, measured boot, anti-rollback and A/B selection.
+
+### 68INT6H variant
+
+The 68INT6H is built from the same target with `NAI_68INT6_BOARD=68INT6H` ([config/examples/nai_68int6h.config](../config/examples/nai_68int6h.config)), which adds `-DWOLFBOOT_TGL_PCH_H`. The console, flash layout, FSP-T and FSP-M are the same as on the 68INT6.
+
+| | |
+|---|---|
+| CPU | Xeon W-11865MRE (`06-8D-01`), Tiger Lake-H, RM590E PCH-H, 8 cores / 16 threads. Hyper-Threading is off by default, so the OS sees 8 processors; the tables are sized for 16 (`MP_CPU_NUM_ENTRY=16`) |
+| Memory | DDR4-2667 with sideband ECC (`FSP_IN_BAND_ECC=0`) |
+| BIOS flash | 2 x W25R256JV (32 MB), selected by JP36: installed selects the primary device, open the secondary |
+| Programming header | JP4, a 0.050" 2x4 header that is not in the Dediprog pin order, so the SF100 needs an adapter cable |
+
+```
+cp config/examples/nai_68int6h.config .config
+./tools/scripts/x86_fsp/tgl/tgl_download_fsp.sh
+./tools/scripts/x86_fsp/tgl/nai_extract_fsp.sh <68INT6H.bin> 0x806D1
+make
+./tools/scripts/x86_fsp/tgl/assemble_image.sh -n <68INT6H.bin>
+```
+
+`WOLFBOOT_TGL_PCH_H` selects the PCH-H DSDT interrupt routing (the stock `_PRT`, with each root port rotated by its function number) and the FSP UPDs that match the stock BIOS: PCH root ports 1-10 and 16, CPU root ports at `00:06.0` and `00:01.0`, LPSS I2C 0, 1, 2 and 4, no ISH, and interleaved DQ pins (`DqPinsInterleaved=1`), without which FSP-M memory training fails with `0x80000007`.
+
+A distribution kernel needs its initrd: Ubuntu builds the AHCI driver as a module, so a bare `bzImage` waits for the root device forever. Sign the kernel and the initrd as one image with the container described in [Booting a Linux bzImage payload](#booting-a-linux-bzimage-payload-with-an-optional-initrd).
+
+Hardware status: on a 68INT6H the image trains 64 GB of memory, verifies and boots Ubuntu 22.04 from the SSD to a serial login with the TPM, SATA and all three Ethernet ports present. With `FSP_HYPERTHREADING=1` Linux brings up all 16 threads.
 
 ## Infineon PSOC Control C3
 

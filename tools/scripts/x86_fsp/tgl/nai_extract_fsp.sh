@@ -3,11 +3,13 @@
 # Extract FSP-T/M/S and microcode from a 68INT6 BIOS image and rebase them
 # to the .config addresses (the public TGL_IOT FSP does not train this board).
 #
-# Usage:  tools/scripts/x86_fsp/tgl/nai_extract_fsp.sh <68INT6_bios_image.bin>
+# Usage:  tools/scripts/x86_fsp/tgl/nai_extract_fsp.sh <68INT6_bios_image.bin> [cpuid]
+#         cpuid selects the microcode: 0x806C1 (68INT6, default), 0x806D1 (68INT6H)
 
 set -eu
 
-IMG=${1:?usage: $0 <nai_bios_image.bin>}
+IMG=${1:?usage: $0 <nai_bios_image.bin> [cpuid]}
+CPUID=${2:-0x806C1}
 WORK_DIR=/tmp/tgl_fsp
 EDK2_COMMIT_ID=df25a5457f04ec465dce97428cfee96f462676e7
 FSP_TOOL_URL=https://github.com/tianocore/edk2/raw/${EDK2_COMMIT_ID}/IntelFsp2Pkg/Tools/SplitFspBin.py
@@ -16,7 +18,7 @@ WOLFBOOT_DIR="${SCRIPT_DIR}/../../../.."
 CFG="${WOLFBOOT_DIR}/.config"
 
 [ -f "$IMG" ] || { echo "error: image not found: $IMG" >&2; exit 1; }
-[ -f "$CFG" ] || { echo "error: no .config in ${WOLFBOOT_DIR}; copy config/examples/nai_68int6.config there first" >&2; exit 1; }
+[ -f "$CFG" ] || { echo "error: no .config in ${WOLFBOOT_DIR}; copy config/examples/nai_68int6.config or nai_68int6h.config there first" >&2; exit 1; }
 
 cfgval() { grep -E "^$1=" "$CFG" | tail -1 | cut -d= -f2 | tr -d ' '; }
 FSP_T_BASE=$(cfgval FSP_T_BASE)
@@ -34,10 +36,11 @@ fi
 
 # Locate FSP-T/M/S by their FSP_INFO_HEADER (type = ComponentAttribute bits
 # 15:12; the FV starts 0x94 before the header, inner FV for FSP-S).
-python3 - "$IMG" "$WORK_DIR" <<'PY'
+python3 - "$IMG" "$WORK_DIR" "$CPUID" <<'PY'
 import struct, sys
 img = open(sys.argv[1], 'rb').read()
 work = sys.argv[2]
+cpuid = int(sys.argv[3], 16)
 names = {1: 'T', 2: 'M', 3: 'S'}
 found = {}
 i = 0
@@ -67,7 +70,7 @@ for off in range(0, len(img) - 48, 16):
     if struct.unpack_from('<I', img, off)[0] != 1:
         continue
     hv, urev, date, sig, cks, ldr, pf, dsz, tsz = struct.unpack_from('<9I', img, off)
-    if ldr != 1 or sig != 0x000806C1 or tsz == 0 or tsz > 0x40000 or off + tsz > len(img):
+    if ldr != 1 or sig != cpuid or tsz == 0 or tsz > 0x40000 or off + tsz > len(img):
         continue
     blob = img[off:off + tsz]
     if sum(struct.unpack_from('<%dI' % (tsz // 4), blob)) & 0xFFFFFFFF:
@@ -75,10 +78,10 @@ for off in range(0, len(img) - 48, 16):
     if best is None or urev > best[0]:
         best = (urev, date, blob)
 if best is None:
-    print("error: no valid 06-8c-01 microcode found in image"); sys.exit(1)
+    print("error: no valid microcode for CPUID 0x%X found in image" % cpuid); sys.exit(1)
 urev, date, blob = best
 open("%s/NAI_ucode0.bin" % work, 'wb').write(blob)
-print("  ucode  06-8c-01 rev 0x%02X date %08X  %d bytes" % (urev, date, len(blob)))
+print("  ucode  CPUID 0x%X rev 0x%02X date %08X  %d bytes" % (cpuid, urev, date, len(blob)))
 PY
 
 rebase() {
