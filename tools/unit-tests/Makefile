@@ -206,6 +206,7 @@ TESTS+=unit-fsp-nvs-save
 TESTS+=unit-tgl-spi-hwseq
 TESTS+=unit-x86-apic-ids
 TESTS+=unit-x86-acpi
+TESTS+=unit-x86-acpi-nai-68int6h
 TESTS+=unit-boot-x86-fsp-measure
 TESTS+=unit-boot-x86-fsp-payload
 TESTS+=unit-nrf5340-flash-protect
@@ -950,7 +951,7 @@ unit-store-sbrk: unit-store-sbrk.c ../../src/store_sbrk.c
 	gcc -o $@ $^ $(CFLAGS) $(LDFLAGS)
 
 unit-string: ../../include/target.h unit-string.c
-	gcc -o $@ $^ $(CFLAGS) -DDEBUG_UART -DPRINTF_ENABLED $(LDFLAGS)
+	gcc -o $@ $^ $(CFLAGS) -DDEBUG_UART -DPRINTF_ENABLED -DWOLFBOOT_SNPRINTF $(LDFLAGS)
 
 unit-psci: ../../include/target.h unit-psci.c ../../src/psci.c
 	gcc -o $@ unit-psci.c $(CFLAGS) $(LDFLAGS)
@@ -972,7 +973,7 @@ unit-xmodem-rx: ../../include/target.h unit-xmodem-rx.c \
 	gcc -o $@ unit-xmodem-rx.c $(CFLAGS) -Wall -Wextra $(LDFLAGS)
 
 unit-string-unaligned: ../../include/target.h unit-string.c
-	gcc -o $@ $^ $(CFLAGS) -DDEBUG_UART -DPRINTF_ENABLED \
+	gcc -o $@ $^ $(CFLAGS) -DDEBUG_UART -DPRINTF_ENABLED -DWOLFBOOT_SNPRINTF \
 		-DUNIT_STRING_UNALIGNED -DFAST_MEMCPY_UNALIGNED \
 		-U__ARM_FEATURE_UNALIGNED -D__ARM_FEATURE_UNALIGNED=1 \
 		-U__ARM_ARCH_PROFILE "-D__ARM_ARCH_PROFILE='M'" $(LDFLAGS)
@@ -2595,6 +2596,11 @@ unit-x86-apic-ids: unit-x86-apic-ids.c x86_apic_ids_extract.h
 # against mocked PCI, MMIO and CPU topology reads.
 unit-x86-acpi: unit-x86-acpi.c ../../src/x86/acpi.c ../../include/x86/acpi_dsdt.h
 	gcc -o $@ unit-x86-acpi.c $(CFLAGS) $(LDFLAGS)
+
+# The same tests with the NAI 68INT6H DSDT.
+unit-x86-acpi-nai-68int6h: unit-x86-acpi-nai-68int6h.c unit-x86-acpi.c ../../src/x86/acpi.c \
+		../../include/x86/acpi_dsdt.h
+	gcc -o $@ unit-x86-acpi-nai-68int6h.c $(CFLAGS) $(LDFLAGS)
 
 # unit-boot-x86-fsp-payload runs the ELF segment check and the per-image
 # Multiboot2 ELF or Linux choice (src/boot_x86_fsp_payload.c).

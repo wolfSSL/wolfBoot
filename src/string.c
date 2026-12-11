@@ -57,6 +57,9 @@ size_t strlen(const char *s); /* forward declaration */
     #include <stdarg.h>
     #endif
 #endif
+#ifdef WOLFBOOT_SNPRINTF
+    #include <stdarg.h>
+#endif
 
 #if !defined(__IAR_SYSTEMS_ICC__) && !defined(TARGET_X86_64_EFI) && \
     !defined(__CCRX__) && !defined(_RENESAS_RA_)
@@ -485,7 +488,11 @@ void __aeabi_memclr8(void *dst, size_t n)
 /* fail build when neither uart or rtt are defined */
 #endif
 
-#if defined(PRINTF_ENABLED) && ( defined(DEBUG_UART) || defined(DEBUG_RTT) )
+#if (defined(PRINTF_ENABLED) && (defined(DEBUG_UART) || defined(DEBUG_RTT))) \
+    || defined(WOLFBOOT_SNPRINTF)
+/* The formatter writes through this callback: the console or a buffer */
+typedef void (*log_write_cb)(void *ctx, const char *buf, int sz);
+
 /* Shared digit table -- avoids duplicating the literal in each width's
  * formatting loop. */
 static const char write_num_digits[] = "0123456789ABCDEF";
@@ -494,18 +501,18 @@ static const char write_num_digits[] = "0123456789ABCDEF";
  * run into place, and emits to UART. Caller has filled digits at the
  * tail of `buf` and counted them in `sz`; `i` is the prefix length
  * (sign character only). */
-static void write_num_emit(char *buf, int bufsize, int i, int sz,
-    int zeropad, int maxdigits)
+static void write_num_emit(log_write_cb out, void *ctx, char *buf,
+    int bufsize, int i, int sz, int zeropad, int maxdigits)
 {
     if (zeropad && sz < maxdigits) {
         i += maxdigits - sz;
     }
     memmove(&buf[i], &buf[bufsize - sz], sz);
-    write_str(buf, i + sz);
+    out(ctx, buf, i + sz);
 }
 
-void write_num(int num, int base, int zeropad, int maxdigits,
-    int is_signed)
+static void write_num_out(log_write_cb out, void *ctx, int num, int base,
+    int zeropad, int maxdigits, int is_signed)
 {
     int i = 0, sz = 0;
     /* Sized for decimal (3 chars/byte) plus sign -- wider than hex. */
@@ -532,7 +539,7 @@ void write_num(int num, int base, int zeropad, int maxdigits,
         sz++;
         val /= (unsigned)base;
     } while (val > 0U);
-    write_num_emit(buf, sizeof(buf), i, sz, zeropad, maxdigits);
+    write_num_emit(out, ctx, buf, sizeof(buf), i, sz, zeropad, maxdigits);
 }
 
 #ifdef PRINTF_LONG_LONG
@@ -540,8 +547,9 @@ void write_num(int num, int base, int zeropad, int maxdigits,
  * (__udivmoddi4 / __aeabi_uldivmod) so it's only compiled when needed
  * and only called from the long-long printf paths -- never from the
  * 32-bit write_num() fast path above. */
-static void write_num_ll(unsigned long long val, int is_negative,
-    int base, int zeropad, int maxdigits)
+static void write_num_ll(log_write_cb out, void *ctx,
+    unsigned long long val, int is_negative, int base, int zeropad,
+    int maxdigits)
 {
     int i = 0, sz = 0;
     /* Sized for decimal (3 chars/byte) plus sign -- wider than hex. */
@@ -563,18 +571,19 @@ static void write_num_ll(unsigned long long val, int is_negative,
         sz++;
         val /= (unsigned)base;
     } while (val > 0ULL);
-    write_num_emit(buf, sizeof(buf), i, sz, zeropad, maxdigits);
+    write_num_emit(out, ctx, buf, sizeof(buf), i, sz, zeropad, maxdigits);
 }
 #endif /* PRINTF_LONG_LONG */
 
-void log_vprintf(const char* fmt, va_list argp)
+static void log_format(log_write_cb out, void *ctx, const char* fmt,
+    va_list argp)
 {
     char* fmtp = (char*)fmt;
     int zeropad, maxdigits, precision, leftjust, islong, iszl;
     while (fmtp != NULL && *fmtp != '\0') {
         /* print non formatting characters */
         if (*fmtp != '%') {
-            write_str(fmtp++, 1);
+            out(ctx, fmtp++, 1);
             continue;
         }
         fmtp++; /* skip % */
@@ -637,7 +646,7 @@ void log_vprintf(const char* fmt, va_list argp)
 
         switch (*fmtp) {
             case '%':
-                write_str(fmtp, 1);
+                out(ctx, fmtp, 1);
                 break;
             case 'u':
             case 'i':
@@ -663,7 +672,7 @@ void log_vprintf(const char* fmt, va_list argp)
                     else {
                         val = va_arg(argp, unsigned long long);
                     }
-                    write_num_ll(val, is_neg, 10, zeropad, maxdigits);
+                    write_num_ll(out, ctx, val, is_neg, 10, zeropad, maxdigits);
                 }
                 else if (islong == 1 || iszl) {
                     /* %ld / %lu / %zd / %zu: long is 64-bit here */
@@ -683,7 +692,7 @@ void log_vprintf(const char* fmt, va_list argp)
                         val = (unsigned long long)va_arg(argp,
                             unsigned long);
                     }
-                    write_num_ll(val, is_neg, 10, zeropad, maxdigits);
+                    write_num_ll(out, ctx, val, is_neg, 10, zeropad, maxdigits);
                 }
                 else
             #endif
@@ -691,17 +700,17 @@ void log_vprintf(const char* fmt, va_list argp)
                     int n;
                     if (*fmtp == 'u') {
                         n = (int)va_arg(argp, unsigned int);
-                        write_num(n, 10, zeropad, maxdigits, 0);
+                        write_num_out(out, ctx, n, 10, zeropad, maxdigits, 0);
                     }
                     else {
                         n = (int)va_arg(argp, int);
-                        write_num(n, 10, zeropad, maxdigits, 1);
+                        write_num_out(out, ctx, n, 10, zeropad, maxdigits, 1);
                     }
                 }
                 break;
             }
             case 'p':
-                write_str("0x", 2);
+                out(ctx, "0x", 2);
                 /* fall through */
             case 'x':
             case 'X':
@@ -711,7 +720,7 @@ void log_vprintf(const char* fmt, va_list argp)
                     /* %llx: full 64-bit value */
                     unsigned long long val =
                         va_arg(argp, unsigned long long);
-                    write_num_ll(val, 0, 16, zeropad, maxdigits);
+                    write_num_ll(out, ctx, val, 0, 16, zeropad, maxdigits);
                 }
                 else if (islong == 1 || iszl || *fmtp == 'p') {
                     /* %lx / %zx / %p: consume at the type's natural width
@@ -725,7 +734,7 @@ void log_vprintf(const char* fmt, va_list argp)
                         val = (unsigned long long)va_arg(argp,
                             unsigned long);
                     }
-                    write_num_ll(val, 0, 16, zeropad, maxdigits);
+                    write_num_ll(out, ctx, val, 0, 16, zeropad, maxdigits);
                 }
                 else
             #endif
@@ -737,7 +746,7 @@ void log_vprintf(const char* fmt, va_list argp)
                     else {
                         n = (int)va_arg(argp, int);
                     }
-                    write_num(n, 16, zeropad, maxdigits, 0);
+                    write_num_out(out, ctx, n, 16, zeropad, maxdigits, 0);
                 }
                 break;
             }
@@ -746,24 +755,24 @@ void log_vprintf(const char* fmt, va_list argp)
                 char* str = (char*)va_arg(argp, char*);
                 int slen = (int)strlen(str);
                 if (leftjust) {
-                    write_str(str, slen);
+                    out(ctx, str, slen);
                     while (slen < maxdigits) {
-                        write_str(" ", 1);
+                        out(ctx, " ", 1);
                         slen++;
                     }
                 } else {
                     while (slen < maxdigits) {
-                        write_str(" ", 1);
+                        out(ctx, " ", 1);
                         slen++;
                     }
-                    write_str(str, (uint32_t)strlen(str));
+                    out(ctx, str, (uint32_t)strlen(str));
                 }
                 break;
             }
             case 'c':
             {
                 char c = (char)va_arg(argp, int);
-                write_str(&c, 1);
+                out(ctx, &c, 1);
                 break;
             }
 #ifdef PRINTF_FLOAT
@@ -778,26 +787,26 @@ void log_vprintf(const char* fmt, va_list argp)
 
                 /* handle negative */
                 if (val < 0.0) {
-                    write_str("-", 1);
+                    out(ctx, "-", 1);
                     val = -val;
                 }
 
                 /* integer part */
                 ipart = (unsigned int)val;
-                write_num((int)ipart, 10, 0, 0, 0);
+                write_num_out(out, ctx, (int)ipart, 10, 0, 0, 0);
 
                 /* fractional part */
                 if (prec > 0) {
                     double frac = val - (double)ipart;
                     char c;
                     int i;
-                    write_str(".", 1);
+                    out(ctx, ".", 1);
                     for (i = 0; i < prec; i++) {
                         frac *= 10.0;
                         digit = (int)frac;
                         if (digit > 9) digit = 9;
                         c = '0' + digit;
-                        write_str(&c, 1);
+                        out(ctx, &c, 1);
                         frac -= (double)digit;
                     }
                 }
@@ -810,6 +819,26 @@ void log_vprintf(const char* fmt, va_list argp)
         fmtp++;
     };
 }
+#endif /* (PRINTF_ENABLED && (DEBUG_UART || DEBUG_RTT)) || WOLFBOOT_SNPRINTF */
+
+#if defined(PRINTF_ENABLED) && ( defined(DEBUG_UART) || defined(DEBUG_RTT) )
+static void log_write_console(void *ctx, const char *buf, int sz)
+{
+    (void)ctx;
+    write_str(buf, sz);
+}
+
+void write_num(int num, int base, int zeropad, int maxdigits,
+    int is_signed)
+{
+    write_num_out(log_write_console, NULL, num, base, zeropad, maxdigits,
+        is_signed);
+}
+
+void log_vprintf(const char* fmt, va_list argp)
+{
+    log_format(log_write_console, NULL, fmt, argp);
+}
 void log_printf(const char* fmt, ...)
 {
     va_list argp;
@@ -818,3 +847,69 @@ void log_printf(const char* fmt, ...)
     va_end(argp);
 }
 #endif /* PRINTF_ENABLED && ( DEBUG_UART || DEBUG_RTT ) */
+
+#ifdef WOLFBOOT_SNPRINTF
+struct log_buf {
+    char *buf;
+    size_t len;
+    size_t pos;
+};
+
+static void log_write_buf(void *ctx, const char *buf, int sz)
+{
+    struct log_buf *b = (struct log_buf *)ctx;
+    int i;
+
+    for (i = 0; i < sz; i++) {
+        if (b->pos + 1 < b->len)
+            b->buf[b->pos] = buf[i];
+        b->pos++;
+    }
+}
+
+/* C99 semantics: writes at most len - 1 characters plus a NUL and returns
+ * the length the full output would have had. */
+int log_vsnprintf(char *buf, size_t len, const char *fmt, va_list argp)
+{
+    struct log_buf b;
+
+    b.buf = buf;
+    b.len = len;
+    b.pos = 0;
+    log_format(log_write_buf, &b, fmt, argp);
+    if (len > 0)
+        buf[(b.pos < len) ? b.pos : len - 1] = '\0';
+    return (int)b.pos;
+}
+
+int log_snprintf(char *buf, size_t len, const char *fmt, ...)
+{
+    va_list argp;
+    int ret;
+
+    va_start(argp, fmt);
+    ret = log_vsnprintf(buf, len, fmt, argp);
+    va_end(argp);
+    return ret;
+}
+
+#ifndef UNIT_TEST
+/* For libraries that call snprintf (the wolfCrypt FIPS module) when no
+ * libc is linked */
+int vsnprintf(char *buf, size_t len, const char *fmt, va_list argp)
+{
+    return log_vsnprintf(buf, len, fmt, argp);
+}
+
+int snprintf(char *buf, size_t len, const char *fmt, ...)
+{
+    va_list argp;
+    int ret;
+
+    va_start(argp, fmt);
+    ret = log_vsnprintf(buf, len, fmt, argp);
+    va_end(argp);
+    return ret;
+}
+#endif /* !UNIT_TEST */
+#endif /* WOLFBOOT_SNPRINTF */

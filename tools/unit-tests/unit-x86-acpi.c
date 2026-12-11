@@ -27,6 +27,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#define MP_CPU_NUM_ENTRY 16
 #include "../../src/x86/acpi.c"
 
 static int g_cpus;
@@ -36,7 +37,8 @@ static uint8_t g_buf[4096] __attribute__((aligned(16)));
 
 int x86_cpu_apic_ids(uint8_t *ids, int max)
 {
-    const uint8_t order[] = { 0, 2, 4, 6, 1, 3, 5, 7 };
+    const uint8_t order[] = { 0, 2, 4, 6, 1, 3, 5, 7,
+                              8, 10, 12, 14, 9, 11, 13, 15 };
     int i;
 
     for (i = 0; i < g_cpus && i < max; i++)
@@ -93,7 +95,7 @@ START_TEST(test_madt_lists_present_cpus)
     const struct madt_lapic *l;
     int i, n;
 
-    for (n = 4; n <= 8; n += 4) {
+    for (n = 4; n <= 16; n *= 2) {
         reset_mocks();
         g_cpus = n;
         end = acpi_build_madt(g_buf);
@@ -122,6 +124,12 @@ START_TEST(test_madt_falls_back_to_the_bsp)
     l = (const struct madt_lapic *)(g_buf + sizeof(struct acpi_madt));
     ck_assert_uint_eq(l[0].apic_id, 5);
     ck_assert_uint_eq(l[1].type, MADT_TYPE_IOAPIC);
+}
+END_TEST
+
+START_TEST(test_dsdt_is_a_valid_table)
+{
+    ck_assert(table_ok(acpi_dsdt_aml, "DSDT", acpi_dsdt_aml_len));
 }
 END_TEST
 
@@ -201,6 +209,7 @@ static Suite *acpi_suite(void)
 
     tcase_add_test(tc, test_madt_lists_present_cpus);
     tcase_add_test(tc, test_madt_falls_back_to_the_bsp);
+    tcase_add_test(tc, test_dsdt_is_a_valid_table);
     tcase_add_test(tc, test_tpm2_and_hpet);
     tcase_add_test(tc, test_dmar_with_igd);
     tcase_add_test(tc, test_dmar_without_igd);

@@ -36,7 +36,12 @@ wolfboot_raw.o: wolfboot_raw.bin
 	$(OBJCOPY) -I binary -O elf32-i386 -B i386 --rename-section .data=.wolfboot $^ $@
 
 sig_wolfboot_raw.o: wolfboot_raw.bin $(SIGN_KEY)
-	$(SIGN_TOOL) $(SIGN_OPTIONS) wolfboot_raw.bin $(SIGN_KEY) 1
+	IMAGE_HEADER_SIZE=$(IMAGE_HEADER_SIZE) \
+		IMAGE_SIGNATURE_SIZE=$(IMAGE_SIGNATURE_SIZE) \
+		ML_DSA_LEVEL=$(ML_DSA_LEVEL) \
+		LMS_LEVELS=$(LMS_LEVELS) LMS_HEIGHT=$(LMS_HEIGHT) \
+		LMS_WINTERNITZ=$(LMS_WINTERNITZ) XMSS_PARAMS=$(XMSS_PARAMS) \
+		$(SIGN_TOOL) $(SIGN_OPTIONS) wolfboot_raw.bin $(SIGN_KEY) 1
 	@dd if=wolfboot_raw_v1_signed.bin of=wolfboot_raw_signature.bin bs=$(IMAGE_HEADER_SIZE) count=1
 	$(OBJCOPY) -I binary -O elf32-i386 -B i386 --rename-section .data=.sig_wolfboot_raw wolfboot_raw_signature.bin sig_wolfboot_raw.o
 

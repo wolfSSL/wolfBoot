@@ -631,6 +631,45 @@ START_TEST(test_log_printf_negative_star_width)
 }
 END_TEST
 
+START_TEST(test_log_snprintf)
+{
+    char buf[32];
+    int ret;
+
+    ret = log_snprintf(buf, sizeof(buf), "wolfCrypt v%d.%d.%d%s", 7, 0, 0,
+        "-x86");
+    ck_assert_str_eq(buf, "wolfCrypt v7.0.0-x86");
+    ck_assert_int_eq(ret, 20);
+
+    ret = log_snprintf(buf, sizeof(buf), "%u %d %x %c %% %04u", 5U, -3, 0x2a,
+        '!', 12U);
+    ck_assert_str_eq(buf, "5 -3 2A ! % 0012");
+    ck_assert_int_eq(ret, 16);
+
+    /* truncation keeps the NUL and returns the untruncated length */
+    memset(buf, 'Z', sizeof(buf));
+    ret = log_snprintf(buf, 6, "%s", "truncated");
+    ck_assert_str_eq(buf, "trunc");
+    ck_assert_int_eq(ret, 9);
+    ck_assert_int_eq(buf[6], 'Z');
+
+    memset(buf, 'Z', sizeof(buf));
+    ret = log_snprintf(buf, 1, "%d", 123);
+    ck_assert_int_eq(buf[0], '\0');
+    ck_assert_int_eq(buf[1], 'Z');
+    ck_assert_int_eq(ret, 3);
+
+    /* a zero length writes nothing */
+    ret = log_snprintf(NULL, 0, "%s", "abc");
+    ck_assert_int_eq(ret, 3);
+
+    /* nothing reaches the console */
+    reset_uart_buf();
+    log_snprintf(buf, sizeof(buf), "quiet");
+    ck_assert_str_eq(uart_buf, "");
+}
+END_TEST
+
 Suite *string_suite(void)
 {
     Suite *s = suite_create("String");
@@ -669,6 +708,7 @@ Suite *string_suite(void)
     tcase_add_test(tcase_misc, test_log_printf_formats);
     tcase_add_test(tcase_misc, test_log_printf_64bit_args);
     tcase_add_test(tcase_misc, test_log_printf_negative_star_width);
+    tcase_add_test(tcase_misc, test_log_snprintf);
 
     suite_add_tcase(s, tcase_strncasecmp);
     suite_add_tcase(s, tcase_misc);
