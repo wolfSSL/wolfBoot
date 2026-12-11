@@ -94,7 +94,7 @@ TESTS:=unit-parser unit-parser-large-header unit-fdt unit-extflash unit-string \
        unit-update-flash-self-update-monolithic \
        unit-nsc-update \
        unit-update-flash-enc unit-update-flash-enc-cache unit-update-flash-enc-full unit-update-flash-enc-intswap unit-update-ram unit-update-ram-fit unit-update-ram-uboot unit-update-ram-enc unit-update-ram-enc-start unit-update-ram-enc-nopart unit-update-ram-nofixed unit-update-ram-nofixed-noramboot unit-update-ram-noramboot unit-update-ram-custom-trailer unit-update-ram-rollback-unconfirmed unit-compressed-tlv unit-custom-trailer-nopart unit-update-flash-hwswap unit-update-flash-custom-trailer unit-pkcs11_store unit-psa_store unit-wolfhsm_flash_hal unit-disk \
-       unit-update-disk unit-update-disk-confirm unit-update-disk-golden unit-update-disk-failover unit-update-disk-golden-enckey unit-update-disk-fsp unit-update-disk-oob unit-update-disk-amp unit-update-disk-fit unit-update-disk-fit-ramdisk unit-multiboot unit-boot-x86-fsp unit-loader-tpm-init unit-qspi-flash unit-fwtpm-stub unit-tpm-rsa-exp \
+       unit-update-disk unit-update-disk-confirm unit-update-disk-confirm-diag unit-update-disk-golden unit-update-disk-failover unit-update-disk-golden-enckey unit-update-disk-fsp unit-update-disk-oob unit-update-disk-amp unit-update-disk-fit unit-update-disk-fit-ramdisk unit-multiboot unit-boot-x86-fsp unit-loader-tpm-init unit-qspi-flash unit-fwtpm-stub unit-tpm-rsa-exp \
        unit-image-nopart unit-image-sha384 unit-image-sha3-384 unit-image-dts \
        unit-image-dts-sha384 unit-image-dts-sha3-384 unit-store-sbrk \
        unit-tpm-blob unit-policy-create unit-policy-sign unit-rot-auth unit-sdhci-response-bits \
@@ -119,6 +119,7 @@ TESTS+=unit-psoc-c3-divider
 TESTS+=unit-psoc-e8-tz
 TESTS+=unit-psoc-e8-flash
 TESTS+=unit-diagnostics-256
+TESTS+=unit-update-disk-diag unit-update-disk-diag-plain unit-update-disk-golden-diag
 TESTS+=unit-fit-gzip unit-fit-nogzip
 TESTS+=unit-gzip-small unit-gzip-bits32 unit-gzip-root7 unit-fit-gzip-small
 TESTS+=unit-fit-dest-limit
@@ -672,12 +673,24 @@ unit-custom-trailer-nopart:CFLAGS+=-DMOCK_PARTITIONS -DWOLFBOOT_NO_SIGN \
 # the cap update_disk.c now requires; all images here are exactly that size.
 unit-update-disk:CFLAGS+=-DMOCK_PARTITIONS -DPRINTF_ENABLED -DWOLFBOOT_RAMBOOT_MAX_SIZE=0x40 \
 	-DWOLFBOOT_ORIGIN=MOCK_ADDRESS_BOOT -DBOOTLOADER_PARTITION_SIZE=WOLFBOOT_PARTITION_SIZE
+unit-update-disk-diag:CFLAGS+=-DMOCK_PARTITIONS -DPRINTF_ENABLED -DWOLFBOOT_RAMBOOT_MAX_SIZE=0x40 \
+	-DWOLFBOOT_ORIGIN=MOCK_ADDRESS_BOOT -DBOOTLOADER_PARTITION_SIZE=WOLFBOOT_PARTITION_SIZE \
+	-DWOLFBOOT_PERSIST_FAILURE_STATUS
+unit-update-disk-diag-plain:CFLAGS+=-DMOCK_PARTITIONS -DPRINTF_ENABLED -DWOLFBOOT_RAMBOOT_MAX_SIZE=0x40 \
+	-DWOLFBOOT_ORIGIN=MOCK_ADDRESS_BOOT -DBOOTLOADER_PARTITION_SIZE=WOLFBOOT_PARTITION_SIZE \
+	-DWOLFBOOT_PERSIST_FAILURE_STATUS -DUNIT_DISK_PLAIN
 unit-update-disk-confirm:CFLAGS+=-DMOCK_PARTITIONS -DPRINTF_ENABLED -DWOLFBOOT_RAMBOOT_MAX_SIZE=0x400 \
 	-DWOLFBOOT_ORIGIN=MOCK_ADDRESS_BOOT -DBOOTLOADER_PARTITION_SIZE=WOLFBOOT_PARTITION_SIZE
+unit-update-disk-confirm-diag:CFLAGS+=-DMOCK_PARTITIONS -DPRINTF_ENABLED -DWOLFBOOT_RAMBOOT_MAX_SIZE=0x400 \
+	-DWOLFBOOT_ORIGIN=MOCK_ADDRESS_BOOT -DBOOTLOADER_PARTITION_SIZE=WOLFBOOT_PARTITION_SIZE \
+	-DWOLFBOOT_PERSIST_FAILURE_STATUS
 unit-update-disk-golden:CFLAGS+=-DMOCK_PARTITIONS -DPRINTF_ENABLED -DWOLFBOOT_RAMBOOT_MAX_SIZE=0x400 \
 	-DWOLFBOOT_ORIGIN=MOCK_ADDRESS_BOOT -DBOOTLOADER_PARTITION_SIZE=WOLFBOOT_PARTITION_SIZE
 unit-update-disk-failover:CFLAGS+=-DMOCK_PARTITIONS -DPRINTF_ENABLED -DWOLFBOOT_RAMBOOT_MAX_SIZE=0x400 \
 	-DWOLFBOOT_ORIGIN=MOCK_ADDRESS_BOOT -DBOOTLOADER_PARTITION_SIZE=WOLFBOOT_PARTITION_SIZE
+unit-update-disk-golden-diag:CFLAGS+=-DMOCK_PARTITIONS -DPRINTF_ENABLED -DWOLFBOOT_RAMBOOT_MAX_SIZE=0x400 \
+	-DWOLFBOOT_ORIGIN=MOCK_ADDRESS_BOOT -DBOOTLOADER_PARTITION_SIZE=WOLFBOOT_PARTITION_SIZE \
+	-DWOLFBOOT_PERSIST_FAILURE_STATUS
 unit-update-disk-golden-enckey:CFLAGS+=-DMOCK_PARTITIONS -DPRINTF_ENABLED -DWOLFBOOT_RAMBOOT_MAX_SIZE=0x400 \
 	-DWOLFBOOT_ORIGIN=MOCK_ADDRESS_BOOT -DBOOTLOADER_PARTITION_SIZE=WOLFBOOT_PARTITION_SIZE
 # Non-FSP disk-boot OOB regression (CRIT-03). WOLFBOOT_RAMBOOT_MAX_SIZE is the
@@ -1658,7 +1671,17 @@ unit-update-flash-hwswap: ../../include/target.h unit-update-flash-hwswap.c
 unit-update-disk: ../../include/target.h unit-update-disk.c
 	gcc -o $@ unit-update-disk.c $(CFLAGS) $(LDFLAGS)
 
+# unit-update-disk with failure diagnostics: which refusals are recorded
+unit-update-disk-diag: ../../include/target.h unit-update-disk.c
+	gcc -o $@ unit-update-disk.c $(CFLAGS) $(LDFLAGS)
+
+unit-update-disk-diag-plain: ../../include/target.h unit-update-disk.c
+	gcc -o $@ unit-update-disk.c $(CFLAGS) $(LDFLAGS)
+
 unit-update-disk-confirm: ../../include/target.h unit-update-disk-confirm.c
+	gcc -o $@ unit-update-disk-confirm.c $(CFLAGS) $(LDFLAGS)
+
+unit-update-disk-confirm-diag: ../../include/target.h unit-update-disk-confirm.c
 	gcc -o $@ unit-update-disk-confirm.c $(CFLAGS) $(LDFLAGS)
 
 unit-update-disk-golden: ../../include/target.h unit-update-disk-golden.c
@@ -1666,6 +1689,9 @@ unit-update-disk-golden: ../../include/target.h unit-update-disk-golden.c
 
 unit-update-disk-failover: ../../include/target.h unit-update-disk-failover.c
 	gcc -o $@ unit-update-disk-failover.c $(CFLAGS) $(LDFLAGS)
+
+unit-update-disk-golden-diag: ../../include/target.h unit-update-disk-golden.c
+	gcc -o $@ unit-update-disk-golden.c $(CFLAGS) $(LDFLAGS)
 
 unit-update-disk-golden-enckey: ../../include/target.h unit-update-disk-golden-enckey.c
 	gcc -o $@ unit-update-disk-golden-enckey.c $(CFLAGS) $(LDFLAGS)

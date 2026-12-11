@@ -528,6 +528,10 @@ A dual-boot target that loads the image to RAM (two fixed slots, no swap, `src/u
 
 `DUALBOOT_ROLLBACK_UNCONFIRMED=1` lets that fallback go to a lower version: the other slot boots, and the unconfirmed slot is erased once that image has passed verification. If the other slot fails verification, the unconfirmed image is kept and booted again. The version check for confirmed images is unchanged. The option is not available with the hardware-assisted swap loader. The trade-off is that someone able to reset the board during the probation window can keep it on the older image, which `ALLOW_DOWNGRADE=0` otherwise prevents once the newer one has been written.
 
+### Boot stage timing
+
+`BOOT_BENCHMARK=1` prints the time of each step. On the disk boot path it also passes `/chosen/wolfboot,boot-times` to the OS: six big-endian 32-bit stamps in microseconds of `hal_get_timer_us()`, taken at wolfBoot entry and at the end of load, decrypt, hash, verify and handoff (0 for a stage that did not run). On ZynqMP the counter starts at `psu_init`, so the entry stamp is the time spent before wolfBoot.
+
 ### Linux kernel command line (bootargs)
 
 On the FIT Linux-boot targets whose DTB comes from the signed FIT (Versal, ZynqMP, PolarFire SoC), a DTB that already carries a non-empty `/chosen/bootargs` keeps it by default - the image boots with the arguments its kernel was validated with, and wolfBoot logs `FDT: using DTB bootargs: ...`. Three macros control this:
