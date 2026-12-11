@@ -644,6 +644,12 @@ jobs:
       arch: arm
       config-file: ./config/examples/mcxe247.config
 
+  nxp_mcxe247_benchmark_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/mcxe247-benchmark.config
+
   nxp_mcxe31b_test:
     uses: ./.github/workflows/test-build.yml
     with:

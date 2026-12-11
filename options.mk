@@ -2277,6 +2277,15 @@ endif
 WOLFBOOT_L2SCRATCH_SIZE ?= 256k
 STACK_SIZE ?= 32k
 
+# MCXE247 variant of the s32k1xx target. -DMCXE247 in CFLAGS_EXTRA, as older
+# configurations set it, still selects it.
+ifneq ($(filter -DMCXE247,$(CFLAGS_EXTRA)),)
+  MCXE247:=1
+endif
+ifeq ($(MCXE247),1)
+  CFLAGS+=-DMCXE247
+endif
+
 CFLAGS+=$(CFLAGS_EXTRA)
 LDFLAGS+=$(LDFLAGS_EXTRA)
 OBJS+=$(OBJS_EXTRA)

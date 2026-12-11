@@ -7878,11 +7878,19 @@ The S32K1xx test application (`test-app/app_s32k1xx.c`) provides a feature-rich 
 | `update` | Receive firmware via XMODEM and trigger update |
 | `timestamp` | Show current system time (ms) |
 | `network` | Run the wolfIP network test (MCXE247 only) |
+| `wolfcrypt` | Run the wolfCrypt test |
+| `benchmark` | Run the wolfCrypt benchmark |
+| `csec` | Test and time AES and CMAC on CSEc |
+| `she` | Test SHE key management on CSEc; `she update` also writes KEY_3 in the CSEc key store |
+| `csecflash` | Test and time CSEc CMAC over program flash |
 | `reboot` | Perform software reset |
 
 Note: `network` is available on the MCXE247 only, and requires
 `ENABLE_WOLFIP=1` and, optionally, `WOLFIP_SPEED_TEST=1` or
-`WOLFBOOT_TEST_TFTP=1`.
+`WOLFBOOT_TEST_TFTP=1`. `wolfcrypt` and `benchmark` need
+`WOLFCRYPT_TEST=1` and `WOLFCRYPT_BENCHMARK=1`. `csec`, `she` and
+`csecflash` are in the CSEc build of the MCXE247 benchmark configuration
+(`S32K1XX_CSEC=1`); see below.
 
 **UART Configuration:**
 - LPUART1: PTC7 (TX), PTC6 (RX)
@@ -8090,6 +8098,111 @@ priority: with both options set to 1, the command runs the TFTP fetch and the
 speed server is never started. With both set to 0 it only acquires a DHCP
 lease.
 
+### NXP MCXE247: wolfCrypt test and benchmark
+
+`mcxe247-benchmark.config` builds the test application with the wolfCrypt
+test and benchmark, and adds two console commands: `wolfcrypt` runs the test
+and `benchmark` runs the benchmark. Both run in RUN mode at 80 MHz. With
+CSEc three more commands follow: `csec` tests AES and CMAC with keys held in
+CSEc slots and times them against software, `she` tests SHE key management,
+and `csecflash` has CSEc MAC program flash itself (see below).
+
+```sh
+cp config/examples/mcxe247-benchmark.config .config
+make                    # software only wolfCrypt
+make S32K1XX_CSEC=1     # with CSEc
+```
+
+`S32K1XX_CSEC` selects the wolfCrypt backend:
+
+| `S32K1XX_CSEC` | Backend |
+|---|---|
+| `0` (default) | Software only wolfCrypt, the baseline to compare against |
+| `1` | CSEc (SHE) engine registered as a crypto callback device. The test and benchmark reach it through `WC_USE_DEVID`. Needs a wolfSSL with `wolfcrypt/src/port/nxp/csec_port.c` |
+
+Object files depend on the setting, so run `make clean` after changing it.
+At startup the app prints the backend it uses, and with CSEc the `FCSESTAT`
+status register. With CSEc it then runs the PRNG initialization and prints
+how long it took; `FCSESTAT` bit 5 (RIN) is then set. If CSEc registration
+or the PRNG initialization fails, the `wolfcrypt`, `benchmark`, `csec`,
+`she` and `csecflash` commands refuse to run rather than fall back to
+software with misleading labels.
+
+Both settings use wolfCrypt's Hash-DRBG. With CSEc, the CSEc PRNG seeds
+every DRBG instance. The software-only build seeds it from a counter, which
+is deterministic and only for testing. The CSEc build also sets
+`WOLFSSL_NXP_CSEC_AES_RAM_KEY`, so AES-128 ECB and CBC with a plain key run
+on CSEc (loaded into its RAM_KEY slot), as does a one-shot AES-CMAC with a
+128-bit key. The stock test and benchmark therefore exercise CSEc for those;
+streaming CMAC, other AES modes and key sizes, and every other algorithm run
+in software through the callback. CMAC is built in with both settings, so
+the two benchmark runs cover the same algorithms.
+
+The `csec` command needs the test keys in the CSEc slots: KEY_1 for AES and
+KEY_2 for CMAC, both holding the NIST SP 800-38A/38B example key. Load them
+once per board with `csec_pyocd.py load-keys` (see the pyOCD section) or
+`e247_csec_load_test_keys.cmm` (see the TRACE32 section).
+It checks AES-128 ECB and CBC and AES-CMAC against the SP 800-38A and
+SP 800-38B vectors, a 1 KB CBC message against software, CBC and CMAC with
+a plain key in RAM_KEY, that each slot refuses the other use, and that an
+empty slot (KEY_4) reports `MISSING_KEY`. It then times CBC encryption and
+CMAC for 16, 64 and 1024 bytes with a slot key, with a plain key on CSEc,
+and in software.
+
+The CSEc build also enables `WOLFSSL_SHE`, and the `she` command runs the
+wolfCrypt SHE API on CSEc: it reads the UID, exports a plain RAM_KEY as M1
+to M5 and loads it back, and finds the counter of the test key in KEY_3.
+`she update` then also updates KEY_3 to the next counter with
+`wc_SHE_LoadKey_Verify`, and checks the new key and that a replay or a
+repeated counter is refused. Each update writes the CSEc key store and
+spends a counter. After 4096 updates KEY_3 can only be reset by erasing
+the key store with `csec_pyocd.py erase-keys` (see
+[Programming with pyOCD](#nxp-mcxe247-programming-with-pyocd)), a manual
+step the app never runs. The stock `she_test` skips its LoadKey vector
+(`NO_WC_SHE_LOADKEY_TEST`): it is made for UID 00..01 and cannot pass on a
+real part.
+
+The `csecflash` command tests `wc_Csec_CmacFlash`, where the engine reads
+the message from program flash itself (pointer method), with the KEY_2
+test key. It compares ranges of the app and of read partition 1 with a
+software CMAC, checks that invalid ranges and keys are refused, and then
+times 1 KB, 64 KB and 512 KB against CMAC through CSE_PRAM, software CMAC
+and software SHA-256. On the MCXE247:
+
+| Method | 1 KB | 64 KB | 512 KB |
+|---|---|---|---|
+| CMAC, CSEc pointer | 67 us | 2.2 ms | 17 ms |
+| CMAC, CSEc through CSE_PRAM | 419 us | 24 ms | 192 ms |
+| CMAC, software | 1.3 ms | 56 ms | 441 ms |
+| SHA-256, software | 814 us | 45 ms | 360 ms |
+
+The CPU may not read program flash in any partition while the engine does,
+so the build sets `WOLFSSL_NXP_CSEC_RAMFUNC` to place the routine that waits
+for each CSEc command in `.ramcode`, and the port masks interrupts during a
+pointer-method MAC (17 ms for 512 KB). The command times with the DWT cycle
+counter, since SysTick stops counting while interrupts are masked.
+
+The `wolfcrypt` command also runs wolfCrypt's `csec_test`, which needs the
+same KEY_1 and KEY_2 test keys (an empty slot is skipped) and writes no key.
+It runs once per boot: the test sets up its static memory pool on the first
+run, so reboot to run it again.
+
+CSEc is there for key isolation more than speed. At 80 MHz, AES-CBC on
+CSEc is slightly slower than software at 1 KB and about 4 times slower at
+16 bytes, and the benchmark's CSEc rows for SHA-256, ECC and streaming
+CMAC are software run through the callback. Only CMAC with a slot key and
+the pointer-method flash MAC are faster on CSEc.
+
+CSEc commands need the FlexNVM partitioned for CSEc first; see
+`csec_pyocd.py pgmpart` under
+[Programming with pyOCD](#nxp-mcxe247-programming-with-pyocd), or
+`e247_csec_pgmpart.cmm` under
+[Programming with Lauterbach TRACE32](#nxp-mcxe247-programming-with-lauterbach-trace32).
+
+These builds use `test-app/ARM-mcxe247.ld`: the app gets all of SRAM_U
+(124 KB) and clears it at reset (`APP_RAM_ECC_INIT`), since the bootloader
+initializes the ECC of only the SRAM it uses itself.
+
 ### NXP MCXE247: Programming with pyOCD
 
 The onboard MCU-Link (JP4 open) programs the board with
@@ -8116,6 +8229,48 @@ This keeps the Flash Configuration Field at 0x400. Do not use
 Field, so the part comes back secured after the next reset (see the security
 byte below). Program `factory.bin` after a chip erase, before any reset.
 
+`tools/scripts/mcxe247/csec_pyocd.py` provisions CSEc through pyOCD, as the
+two CSEc TRACE32 scripts below do. It needs the Python `cryptography`
+package as well as pyOCD. It resets the CPU and holds it halted while it
+works, then resets it and lets it run; on an error it leaves the CPU
+halted.
+
+```sh
+python3 tools/scripts/mcxe247/csec_pyocd.py check      # read-only status
+python3 tools/scripts/mcxe247/csec_pyocd.py pgmpart    # partition for CSEc
+python3 tools/scripts/mcxe247/csec_pyocd.py load-keys  # KEY_1 and KEY_2
+# Factory reset of the CSEc key store, then pgmpart and load-keys again
+python3 tools/scripts/mcxe247/csec_pyocd.py load-master-key --master-key-file <file>
+python3 tools/scripts/mcxe247/csec_pyocd.py erase-keys --yes-erase-all-keys \
+    --master-key-file <file>
+```
+
+The master key is 32 hex digits, given with `--master-key`,
+`--master-key-file` or the `CSEC_MASTER_KEY` environment variable; the last
+two keep it out of the shell history.
+
+`pgmpart` partitions the FlexNVM with the same settings and limits as
+`e247_csec_pgmpart.cmm "PROGRAM"` (see the TRACE32 section): only on a part
+with CSEc whose FlexNVM was never partitioned, once per device. `load-keys`
+loads the test keys into the empty KEY_1 and KEY_2 slots like
+`e247_csec_load_test_keys.cmm`, and checks the M4 and M5 the engine returns
+itself. A slot that already holds a key reports ERC 0x0080 and is left
+unchanged. With more than one probe attached, select one with `--uid`.
+
+`erase-keys` runs `CMD_DBG_CHAL` and `CMD_DBG_AUTH` with the authorization
+derived from MASTER_ECU_KEY. It erases every key (MASTER_ECU_KEY included),
+the EEPROM data and the partition, so the part is back in its factory state
+after the reset and needs `pgmpart` and `load-keys` again. It checks the
+`--master-key` value against the MAC that `CMD_GET_ID` returns before it
+starts. With MASTER_ECU_KEY empty, `CMD_DBG_AUTH` returns ERC_GENERAL_ERROR
+and erases nothing, so `load-master-key` first loads a MASTER_ECU_KEY of
+your choice into the empty slot, authorized by its blank value, with no
+flags. A key with its write protection flag set blocks the erase for good.
+Do not reset or remove power while `erase-keys` runs. Tested on the
+FRDM-MCXE247: `load-master-key`, `erase-keys`, `pgmpart` and `load-keys`
+in a row, then the `csec`, `she`, `csecflash` and `wolfcrypt` commands
+pass.
+
 ### NXP MCXE247: Programming with Lauterbach TRACE32
 
 Connect the 10-pin debug cable to J14 and short JP4 to disable the onboard
@@ -8131,8 +8286,28 @@ example `DO <wolfBoot>/tools/scripts/mcxe247/e247_flash_factory_bin.cmm`:
 | `e247_debug.cmm` | Reset and halt the CPU, then load the `wolfboot.elf` and `test-app/image.elf` symbols |
 | `e247_flash_factory_bin.cmm` | Program `factory.bin`, erase the update partition and swap sector, then reset and detach |
 | `e247_flash_update.cmm` | Program `test-app/image_v2_signed.bin` into the update partition, then reset and detach |
+| `e247_csec_pgmpart.cmm` | Check whether the FlexNVM is partitioned for CSEc; with the argument `"PROGRAM"`, partition it (20 keys, 64 KB EEPROM backup) |
+| `e247_csec_load_test_keys.cmm` | Load the CSEc test keys into the empty KEY_1 (AES) and KEY_2 (CMAC) slots, with no protection flags |
 
 Each script writes a log to the TRACE32 system directory (`~~`).
+
+CSEc commands only work after the FlexNVM has been partitioned with keys,
+which is done once per device. `e247_csec_pgmpart.cmm "PROGRAM"` does this
+only on a part with CSEc whose FlexNVM was never partitioned. It erases the
+FlexNVM (unused by wolfBoot). Afterwards a mass erase (Erase All Blocks)
+fails until the CSEc debug challenge and authentication commands delete all
+keys, and it can never succeed again if a key is write protected.
+
+`e247_csec_load_test_keys.cmm` is generated by `csec_key_update.py`, which
+computes the SHE key update messages M1 to M5 and checks them against the SHE
+specification example. Each key is loaded into an empty slot, authorized by
+the slot's blank value, with counter 1 and no protection flags, so it can be
+updated later. The script stops at the first key the engine refuses. Check the M4 and M5 the engine returned against the expected
+values with:
+
+```sh
+python3 tools/scripts/mcxe247/csec_key_update.py --check-m4m5 <T32 dir>/e247_csec_load_test_keys.log
+```
 
 `factory.bin` includes the Flash Configuration Field at `0x400`. Its security
 byte at `0x40C` must be programmed to `0xFE`: an erased byte secures the chip
