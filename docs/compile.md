@@ -261,6 +261,15 @@ make DEBUG_RTT=/path/to/segger_rtt DEBUG_UART=0 \
     CFLAGS_EXTRA=-I/path/to/rtt_config/
 ```
 
+Both `SEGGER_RTT_MAX_NUM_UP_BUFFERS` and `SEGGER_RTT_MAX_NUM_DOWN_BUFFERS` must be at least `1`.
+A zero down-buffer count is unsafe because SEGGER RTT initialization accesses the first down buffer.
+For example, the configuration can set the down-buffer count and size to:
+
+```c
+#define SEGGER_RTT_MAX_NUM_DOWN_BUFFERS 1
+#define BUFFER_SIZE_DOWN                1
+```
+
 This automatically enables `PRINTF_ENABLED` and sends `wolfBoot_printf` output to RTT up-channel 0.
 `DEBUG_UART=1` takes precedence over RTT, so disable it when using RTT. Read the output with an RTT-capable debugger or viewer.
 
