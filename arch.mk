@@ -3261,6 +3261,15 @@ ifeq ($(ARCH), AURIX)
       # Common wolfHSM port files
       CFLAGS += -I$(WOLFHSM_INFINEON_TC3XX)/port -DWOLFHSM_CFG_DMA \
                 -DWOLFHSM_CFG_NO_SYS_TIME
+      # Port settings that must match the tchsm-server and tchsm-client builds,
+      # set in .config or on the make command line. Empty uses the
+      # port/tchsm_settings.h defaults.
+      ifneq ($(TCHSM_CFG_NUM_CLIENTS),)
+        CFLAGS += -DTCHSM_CFG_NUM_CLIENTS=$(TCHSM_CFG_NUM_CLIENTS)
+      endif
+      ifeq ($(TCHSM_CFG_NO_SSWAIT),1)
+        CFLAGS += -DTCHSM_CFG_NO_SSWAIT
+      endif
       OBJS += $(WOLFHSM_INFINEON_TC3XX)/port/tchsm_common.o \
               $(WOLFHSM_INFINEON_TC3XX)/port/tchsm_hsmhost.o
       # General wolfHSM files
