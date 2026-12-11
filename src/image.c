@@ -2183,11 +2183,12 @@ int wolfBoot_image_part_matches(struct wolfBoot_image *img)
     uint8_t *type_field = NULL;
     uint16_t image_type;
 
-    if (img == NULL || img->hdr == NULL) {
+    /* An external partition's header is a device offset, which may be 0 */
+    if (img == NULL || (!(PART_IS_EXT(img)) && (img->hdr == NULL))) {
         return -1;
     }
-    if (wolfBoot_find_header(img->hdr + IMAGE_HEADER_OFFSET, HDR_IMG_TYPE,
-            &type_field) != WOLFBOOT_HDR_U16_SZ) {
+    if (wolfBoot_get_header(img, HDR_IMG_TYPE, &type_field) !=
+            WOLFBOOT_HDR_U16_SZ) {
         return -1;
     }
     image_type = (uint16_t)(type_field[0] + (type_field[1] << 8));
@@ -3125,6 +3126,96 @@ int wolfBoot_verify_authenticity(struct wolfBoot_image *img)
     return 0;
 }
 #else
+#ifdef WOLFBOOT_CONFIRMED_IMAGE_POLICY
+/* Policy TLVs count only if they end before the digest TLV, where the signed
+ * part of the header ends. Returns the length, 0 if absent, -1 if empty or
+ * unsigned. */
+static int get_signed_policy_header(struct wolfBoot_image *img, uint16_t type,
+        uint8_t **ptr)
+{
+    uint8_t *digest = NULL;
+    uint16_t len = get_header(img, type, ptr);
+
+    if (len == 0)
+        return (*ptr == NULL) ? 0 : -1;
+    if ((*ptr == NULL) ||
+            (get_header(img, WOLFBOOT_SHA_HDR, &digest) == 0) ||
+            (digest == NULL) ||
+            (*ptr + len > digest - 2 * sizeof(uint16_t))) {
+        return -1;
+    }
+    return (int)len;
+}
+#endif
+
+#ifdef WOLFBOOT_SECURITY_VERSION
+/* An image without the TLV has security version 0. */
+static int image_security_version(struct wolfBoot_image *img, uint32_t *svn)
+{
+    uint8_t *tlv = NULL;
+    int len = get_signed_policy_header(img, HDR_SECURITY_VERSION, &tlv);
+
+    *svn = 0;
+    if (len == 0)
+        return 0;
+    if (len != (int)sizeof(uint32_t))
+        return -1;
+    *svn = (uint32_t)tlv[0] | ((uint32_t)tlv[1] << 8) |
+           ((uint32_t)tlv[2] << 16) | ((uint32_t)tlv[3] << 24);
+    return 0;
+}
+#endif
+
+#ifdef WOLFBOOT_KEY_REVOCATION
+static int key_slot_revoked(int key_slot)
+{
+    if ((key_slot < 0) || (key_slot >= 32))
+        return 1;
+    return (hal_get_revoked_keys() & (1U << key_slot)) != 0U;
+}
+
+/* The signed HDR_KEY_REVOKE mask, limited to keystore slots. Returns 0 with
+ * the mask (0 if absent), -1 if malformed or it names a signing key. */
+static int signed_revoke_mask(struct wolfBoot_image *img, uint32_t *mask)
+{
+    uint8_t *tlv = NULL;
+    uint8_t *hint = NULL;
+    uint32_t valid, own_mask;
+    int own, nkeys, len;
+
+    *mask = 0;
+    len = get_signed_policy_header(img, HDR_KEY_REVOKE, &tlv);
+    if (len == 0)
+        return 0;
+    if (len != (int)sizeof(uint32_t))
+        return -1;
+    if (get_header(img, HDR_PUBKEY, &hint) != WOLFBOOT_SHA_DIGEST_SIZE)
+        return -1;
+    own = keyslot_id_by_sha(hint);
+    nkeys = keystore_num_pubkeys();
+    if ((own < 0) || (own >= 32) || (nkeys <= 0))
+        return -1;
+    own_mask = 1U << own;
+#ifdef SIGN_HYBRID
+    if (get_header(img, HDR_SECONDARY_PUBKEY, &hint) !=
+            WOLFBOOT_SHA_DIGEST_SIZE)
+        return -1;
+    own = keyslot_id_by_sha(hint);
+    if ((own < 0) || (own >= 32))
+        return -1;
+    own_mask |= 1U << own;
+#endif
+    valid = (nkeys >= 32) ? 0xFFFFFFFFU : ((1U << nkeys) - 1U);
+    *mask = ((uint32_t)tlv[0] | ((uint32_t)tlv[1] << 8) |
+             ((uint32_t)tlv[2] << 16) | ((uint32_t)tlv[3] << 24)) & valid;
+    if ((*mask & own_mask) != 0U) {
+        wolfBoot_printf("Key revocation refused: mask includes signing key\n");
+        return -1;
+    }
+    return 0;
+}
+#endif
+
 int wolfBoot_verify_authenticity(struct wolfBoot_image *img)
 {
     uint8_t *stored_signature;
@@ -3181,6 +3272,11 @@ int wolfBoot_verify_authenticity(struct wolfBoot_image *img)
         if (key_slot < 0) {
             return -1; /* Key was not found */
         }
+    #ifdef WOLFBOOT_KEY_REVOCATION
+        if (key_slot_revoked(key_slot)) {
+            return -1; /* Key revoked on this device */
+        }
+    #endif
 
     #ifdef WOLFBOOT_TPM_KEYSTORE
         if (wolfBoot_check_rot(key_slot, pubkey_hint) != 0) {
@@ -3206,6 +3302,25 @@ int wolfBoot_verify_authenticity(struct wolfBoot_image *img)
      * way so that skipping the re-check above (or its result) cannot let an
      * image with an unverified digest reach signature verification. */
     SHA_SANITY_CHECK(img);
+#ifdef WOLFBOOT_SECURITY_VERSION
+    {
+        uint32_t svn, svn_floor;
+        if ((image_security_version(img, &svn) != 0) ||
+                (hal_get_security_version(&svn_floor) != 0) ||
+                (svn < svn_floor) || (svn > WOLFBOOT_SECURITY_VERSION_MAX)) {
+            /* Below the floor, or above what the device can store */
+            return -1;
+        }
+    }
+#endif
+#ifdef WOLFBOOT_KEY_REVOCATION
+    {
+        uint32_t revoke;
+        /* Refused here, not after the image is confirmed */
+        if (signed_revoke_mask(img, &revoke) != 0)
+            return -1;
+    }
+#endif
     image_part = image_type & HDR_IMG_TYPE_PART_MASK;
 #ifdef WOLFBOOT_NO_KEYSTORE
     /* No local keystore is linked: there is no per-key partition permission
@@ -3353,6 +3468,11 @@ int wolfBoot_verify_authenticity(struct wolfBoot_image *img)
             if (key_slot < 0) {
                 return -1; /* Key was not found */
             }
+    #ifdef WOLFBOOT_KEY_REVOCATION
+            if (key_slot_revoked(key_slot)) {
+                return -1; /* Key revoked on this device */
+            }
+    #endif
             key_mask = keystore_get_mask(key_slot);
             if (((1U << image_part) & key_mask) != (1U << image_part)) {
                 return -1; /* Key not allowed to verify this partition id */
@@ -3480,4 +3600,87 @@ int keyslot_id_by_sha(const uint8_t *hint)
     }
     return match_id;
 }
+
+#ifdef WOLFBOOT_KEY_REVOCATION
+/**
+ * @brief Apply the signed HDR_KEY_REVOKE mask of a confirmed image. The slot
+ * that signed the image is never revoked.
+ *
+ * @return 0 if nothing to do or applied, -1 on a rejected or failed request.
+ */
+static int wolfBoot_apply_key_revocation(struct wolfBoot_image *img)
+{
+    uint32_t mask, revoked;
+
+    if (signed_revoke_mask(img, &mask) != 0)
+        return -1;
+    revoked = hal_get_revoked_keys();
+    /* All ones is the backends' unreadable value: the verified image's own
+     * key would be revoked otherwise */
+    if (revoked == 0xFFFFFFFFU)
+        return -1;
+    if ((mask & ~revoked) == 0U)
+        return 0;
+    wolfBoot_printf("Revoking key slots 0x%x\n", (unsigned)(mask & ~revoked));
+    return hal_revoke_keys(revoked | mask);
+}
+#endif /* WOLFBOOT_KEY_REVOCATION */
+
+#ifdef WOLFBOOT_SECURITY_VERSION
+static int wolfBoot_apply_security_version(struct wolfBoot_image *img)
+{
+    uint32_t svn, svn_floor;
+
+    if ((image_security_version(img, &svn) != 0) ||
+            (hal_get_security_version(&svn_floor) != 0))
+        return -1;
+    if (svn <= svn_floor)
+        return 0;
+    wolfBoot_printf("Raising security version %u -> %u\n",
+        (unsigned)svn_floor, (unsigned)svn);
+    return hal_raise_security_version(svn);
+}
+#endif
+
+#ifdef WOLFBOOT_CONFIRMED_IMAGE_POLICY
+int wolfBoot_apply_confirmed_image(struct wolfBoot_image *img, int confirmed)
+{
+    int failed = 0;
+
+    /* Only the application image sets device policy */
+    if (!confirmed || (wolfBoot_image_part_matches(img) != 0))
+        return 0;
+#ifdef WOLFBOOT_KEY_REVOCATION
+    if (wolfBoot_apply_key_revocation(img) < 0) {
+        wolfBoot_printf("Key revocation not applied\n");
+        failed = 1;
+    }
+#endif
+#ifdef WOLFBOOT_SECURITY_VERSION
+    if (wolfBoot_apply_security_version(img) < 0) {
+        wolfBoot_printf("Security version not raised\n");
+        failed = 1;
+    }
+#endif
+#ifdef WOLFBOOT_PRODUCTION
+    /* Booting on would let the next boot accept images it should refuse */
+    return failed ? -1 : 0;
+#else
+    (void)failed;
+    return 0;
+#endif
+}
+
+int wolfBoot_commit_confirmed_image(struct wolfBoot_image *img)
+{
+    if ((wolfBoot_verify_integrity(img) != 0) ||
+            (wolfBoot_verify_authenticity(img) != 0) ||
+            (img->sha_ok != 1U) || (img->signature_ok != 1U)) {
+        return -1;
+    }
+    if (wolfBoot_apply_confirmed_image(img, 1) != 0)
+        wolfBoot_panic();
+    return 0;
+}
+#endif
 #endif /* !WOLFBOOT_NO_SIGN && !WOLFBOOT_RENESAS_SCEPROTECT */

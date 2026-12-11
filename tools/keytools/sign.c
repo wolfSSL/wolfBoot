@@ -2058,6 +2058,22 @@ static int make_header_ex(int is_diff, uint8_t *pubkey, uint32_t pubkey_sz,
                 goto failure;
             }
         }
+        /* The loader reads the first of each; a second would only mislead */
+        for (i = 0; i < CMD.custom_tlvs; i++) {
+            uint32_t j;
+            if ((CMD.custom_tlv[i].tag != HDR_SECURITY_VERSION) &&
+                    (CMD.custom_tlv[i].tag != HDR_KEY_REVOKE)) {
+                continue;
+            }
+            for (j = i + 1; j < CMD.custom_tlvs; j++) {
+                if (CMD.custom_tlv[j].tag == CMD.custom_tlv[i].tag) {
+                    fprintf(stderr,
+                        "Error: TLV tag 0x%04x given more than once\n",
+                        (unsigned)CMD.custom_tlv[i].tag);
+                    goto failure;
+                }
+            }
+        }
         for (i = 0; i < CMD.custom_tlvs; i++) {
             /* require 8-byte alignment */
             /* The offset '4' takes into account 2B Tag + 2B Len, so that the
@@ -4326,6 +4342,42 @@ int main(int argc, char** argv)
             CMD.custom_tlv[p].tag = tag;
             CMD.custom_tlvs++;
             i += 2;
+        }
+        else if ((strcmp(argv[i], "--security-version") == 0) ||
+                 (strcmp(argv[i], "--revoke-keys") == 0)) {
+            /* The 4-byte HDR_SECURITY_VERSION / HDR_KEY_REVOKE TLVs read
+             * by SECURITY_VERSION=1 and KEY_REVOCATION=1 */
+            int p = CMD.custom_tlvs;
+            const char *s;
+            char *end = NULL;
+            unsigned long long v;
+            if (p >= MAX_CUSTOM_TLVS) {
+                fprintf(stderr, "Too many custom TLVs.\n");
+                exit(16);
+            }
+            if (argc < (i + 2)) {
+                fprintf(stderr, "Missing %s argument.\n", argv[i]);
+                exit(16);
+            }
+            s = argv[i + 1];
+            errno = 0;
+            if (strncmp(s, "0x", 2) == 0)
+                v = strtoull(s, &end, 16);
+            else
+                v = strtoull(s, &end, 10);
+            if ((errno != 0) || (s[0] == '-') || (end == s) ||
+                    (*end != '\0') || (v > 0xFFFFFFFFULL)) {
+                fprintf(stderr, "Invalid %s value: %s\n", argv[i], s);
+                exit(16);
+            }
+            CMD.custom_tlv[p].tag =
+                (strcmp(argv[i], "--security-version") == 0) ?
+                HDR_SECURITY_VERSION : HDR_KEY_REVOKE;
+            CMD.custom_tlv[p].len = 4;
+            CMD.custom_tlv[p].val = (uint64_t)v;
+            CMD.custom_tlv[p].buffer = NULL;
+            CMD.custom_tlvs++;
+            i += 1;
         }
         else if (strcmp(argv[i], "--cmdline") == 0) {
             /* Shorthand for --custom-tlv-string HDR_CMDLINE "<args>": stores the

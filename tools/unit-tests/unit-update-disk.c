@@ -39,6 +39,17 @@ static int mock_verify_integrity_ret;
  * EXT_FLASH build must not route these reads back through external flash. */
 static int mock_integrity_saw_not_ext;
 static int mock_authenticity_saw_not_ext;
+static int mock_part_matches_saw_not_ext;
+#ifdef WOLFBOOT_TPM_POLICY_NV
+/* The loader's image, so the panic hook can look at its header */
+static struct wolfBoot_image *mock_os_image;
+static int mock_policy_lock_ret;
+static int mock_policy_lock_called;
+static int mock_tpm_deinit_called;
+static uint32_t mock_hook_boot_magic;
+static int mock_hook_boot_called;
+static int mock_panic_hdr_wiped;
+#endif
 static int mock_verify_authenticity_ret;
 static int mock_part_mismatch_part;
 static int mock_last_read_part;
@@ -92,10 +103,20 @@ static void reset_mocks(void)
     mock_last_read_part = -1;
     mock_integrity_saw_not_ext = -1;
     mock_authenticity_saw_not_ext = -1;
+    mock_part_matches_saw_not_ext = -1;
     mock_flash_protect_called = 0;
     mock_flash_protect_addr = 0;
     mock_flash_protect_len = 0;
     wolfBoot_panicked = 0;
+#ifdef WOLFBOOT_TPM_POLICY_NV
+    mock_os_image = NULL;
+    mock_policy_lock_ret = 0;
+    mock_policy_lock_called = 0;
+    mock_tpm_deinit_called = 0;
+    mock_hook_boot_magic = 0;
+    mock_hook_boot_called = 0;
+    mock_panic_hdr_wiped = -1;
+#endif
 }
 
 int chacha_init(void)
@@ -206,9 +227,50 @@ int wolfBoot_verify_authenticity(struct wolfBoot_image* img)
     return mock_verify_authenticity_ret;
 }
 
+#ifdef WOLFBOOT_TPM_POLICY_NV
+int wolfBoot_tpm_policy_nv_lock(void);
+void wolfBoot_tpm2_deinit(void);
+
+int wolfBoot_tpm_policy_nv_lock(void)
+{
+    mock_policy_lock_called++;
+    return mock_policy_lock_ret;
+}
+
+/* As the real one: locks the hierarchy and halts if that fails */
+void wolfBoot_tpm2_deinit(void)
+{
+    mock_tpm_deinit_called++;
+    if (wolfBoot_tpm_policy_nv_lock() != 0)
+        wolfBoot_panic();
+}
+
+void wolfBoot_hook_boot(struct wolfBoot_image *boot_img)
+{
+    mock_hook_boot_called++;
+    memcpy(&mock_hook_boot_magic, boot_img->hdr, sizeof(uint32_t));
+}
+
+void wolfBoot_hook_panic(void)
+{
+    int i;
+
+    if (mock_os_image == NULL)
+        return;
+    mock_panic_hdr_wiped = 1;
+    for (i = 0; i < IMAGE_HEADER_SIZE; i++) {
+        if (mock_os_image->hdr[i] != 0)
+            mock_panic_hdr_wiped = 0;
+    }
+}
+#endif
+
 int wolfBoot_image_part_matches(struct wolfBoot_image* img)
 {
-    (void)img;
+#ifdef WOLFBOOT_TPM_POLICY_NV
+    mock_os_image = img;
+#endif
+    mock_part_matches_saw_not_ext = img->not_ext;
     /* The header of the slot under test is the last one read. */
     if ((mock_part_mismatch_part == -1) ||
             (mock_last_read_part == mock_part_mismatch_part))
@@ -354,6 +416,8 @@ START_TEST(test_update_disk_marks_staged_image_not_external)
      * just staged, so a good image fails integrity. */
     ck_assert_int_eq(mock_integrity_saw_not_ext, 1);
     ck_assert_int_eq(mock_authenticity_saw_not_ext, 1);
+    /* So must the partition check, which reads the header from disk in RAM */
+    ck_assert_int_eq(mock_part_matches_saw_not_ext, 1);
 }
 END_TEST
 
@@ -481,6 +545,38 @@ START_TEST(test_update_disk_rejects_partition_mismatch)
 }
 END_TEST
 
+#ifdef WOLFBOOT_TPM_POLICY_NV
+/* The hierarchy is locked before handoff, and the boot hook still gets the
+ * decrypted header */
+START_TEST(test_update_disk_policy_lock_keeps_header_for_hook)
+{
+    reset_mocks();
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(wolfBoot_panicked, 0);
+    ck_assert_int_ge(mock_policy_lock_called, 1);
+    ck_assert_int_eq(mock_tpm_deinit_called, 1);
+    ck_assert_int_eq(mock_hook_boot_called, 1);
+    ck_assert_uint_eq(mock_hook_boot_magic, WOLFBOOT_MAGIC);
+    ck_assert_int_eq(mock_do_boot_called, 1);
+}
+END_TEST
+
+/* A failed lock halts with the decrypted header already wiped */
+START_TEST(test_update_disk_policy_lock_failure_halts)
+{
+    reset_mocks();
+    mock_policy_lock_ret = -1;
+
+    wolfBoot_start();
+
+    ck_assert_int_ge(wolfBoot_panicked, 1);
+    ck_assert_int_eq(mock_panic_hdr_wiped, 1);
+}
+END_TEST
+#endif
+
 Suite *wolfboot_suite(void)
 {
     Suite *s = suite_create("wolfBoot");
@@ -499,6 +595,10 @@ Suite *wolfboot_suite(void)
     tcase_add_test(tc, test_update_disk_rejects_invalid_signature);
     tcase_add_test(tc, test_update_disk_skips_partition_mismatch);
     tcase_add_test(tc, test_update_disk_rejects_partition_mismatch);
+#ifdef WOLFBOOT_TPM_POLICY_NV
+    tcase_add_test(tc, test_update_disk_policy_lock_keeps_header_for_hook);
+    tcase_add_test(tc, test_update_disk_policy_lock_failure_halts);
+#endif
     suite_add_tcase(s, tc);
 
     return s;

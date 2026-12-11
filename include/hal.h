@@ -143,6 +143,38 @@ int ext_flash_is_erased(uintptr_t address, int len);
  * Return 0 on success, or a negative value on failure.
  */
 int hal_flash_protect(haladdr_t address, int len);
+
+#ifdef WOLFBOOT_KEY_REVOCATION
+/*
+ * Revoked keystore slots, bit n = slot n, kept in storage the device cannot
+ * clear (OTP, eFuse, TPM NV with a write-once policy). Set may only add bits.
+ */
+uint32_t hal_get_revoked_keys(void);
+int hal_revoke_keys(uint32_t revoked);
+#endif
+
+#ifdef WOLFBOOT_SECURITY_VERSION
+/*
+ * Security version floor, kept in storage the device cannot decrement.
+ * Get returns non-zero if the floor cannot be read (images are then
+ * rejected); set may only raise it.
+ */
+int hal_get_security_version(uint32_t *svn);
+int hal_raise_security_version(uint32_t svn);
+
+/* Highest floor the backend can store; an image above it is rejected rather
+ * than booted with no floor. */
+#ifndef WOLFBOOT_SECURITY_VERSION_MAX
+    #if defined(WOLFBOOT_TPM_POLICY_NV)
+        #define WOLFBOOT_SECURITY_VERSION_MAX 64U
+    #elif defined(ZYNQMP_EFUSE_SVN_NROWS)
+        #define WOLFBOOT_SECURITY_VERSION_MAX \
+            ((uint32_t)ZYNQMP_EFUSE_SVN_NROWS * 32U)
+    #else
+        #define WOLFBOOT_SECURITY_VERSION_MAX 0xFFFFFFFFU
+    #endif
+#endif
+#endif
 void hal_prepare_boot(void);
 
 /* Re-attribute [start,end) non-cacheable, for memory shared with a

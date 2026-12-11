@@ -375,6 +375,16 @@ Provides a value to be set with a custom tag
    altered without breaking the image signature. Example:
    `--cmdline "root=/dev/mmcblk0p2 rw rootwait console=ttyTCU0,115200"`.
 
+   * `--security-version n`: Sets the image security version, the 4-byte signed TLV
+   `HDR_SECURITY_VERSION` (0x37) checked against the floor with `SECURITY_VERSION=1`
+   (see [firmware_update.md](firmware_update.md#security-version-floor)).
+
+   * `--revoke-keys mask`: Sets the key revocation mask, the 4-byte signed TLV
+   `HDR_KEY_REVOKE` (0x36), one bit per keystore slot, applied with `KEY_REVOCATION=1`
+   (see [keystore.md](keystore.md#key-revocation)).
+
+   Both take a decimal or `0x` hex value up to 32 bits and may each be given once per image.
+
    * `--dts filename`: Binds a raw (non-FIT) device tree blob to the firmware image. The sign
    tool hashes exactly the first `totalsize` bytes of the `.dtb`, per that header field (validating the FDT magic
    and version the same way the bootloader does) with the image hash algorithm and stores the

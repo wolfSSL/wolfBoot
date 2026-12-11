@@ -1,0 +1,100 @@
+name: Key revocation and security version - test with simulator target
+
+on:
+  push:
+    branches: [ 'master', 'main', 'release/**' ]
+  pull_request:
+    branches: [ '*' ]
+
+jobs:
+  revocation_svn_simulator_tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: key-revocation
+            options: KEY_REVOCATION=1
+            scripts: sim-key-revocation.sh
+          - name: security-version
+            options: SECURITY_VERSION=1
+            scripts: sim-security-version.sh
+          - name: both
+            options: KEY_REVOCATION=1 SECURITY_VERSION=1
+            scripts: sim-security-version.sh sim-key-revocation.sh
+          - name: both-production
+            options: KEY_REVOCATION=1 SECURITY_VERSION=1 WOLFBOOT_PRODUCTION=1
+            scripts: sim-security-version.sh sim-key-revocation.sh
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/wolfssl/wolfboot-ci-sim:v1.0
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Trust workspace
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Select config
+        run: |
+          make distclean
+          cp config/examples/sim.config .config
+          for opt in ${{ matrix.options }}; do echo "$opt" >> .config; done
+
+      - name: Build tools
+        run: |
+          make -C tools/keytools && make -C tools/bin-assemble
+
+      - name: Build wolfboot.elf and test-app/image.elf
+        run: |
+          make test-sim-internal-flash-with-update
+
+      - name: Run simulator tests
+        run: |
+          for s in ${{ matrix.scripts }}; do tools/scripts/$s || exit 1; done
+
+  revocation_svn_tpm_nv_tests:
+    name: tpm-nv
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: kgoldman/ibmswtpm2
+          ref: ad169862f25060f6d83ef3018be7dbdc9bf4e266
+          path: ibmswtpm2
+      - name: ibmswtpm2 make
+        working-directory: ./ibmswtpm2/src
+        run: |
+          make
+          ./tpm_server &
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Select config
+        run: |
+          make distclean
+          cp config/examples/sim-tpm.config .config
+          for opt in KEY_REVOCATION=1 SECURITY_VERSION=1 WOLFBOOT_TPM_POLICY_NV=1; do echo "$opt" >> .config; done
+
+      - name: Build tools
+        run: |
+          make -C tools/keytools && make -C tools/bin-assemble
+
+      - name: Build wolfboot.elf and test-app/image.elf
+        run: |
+          make test-sim-internal-flash-with-update
+
+      - name: Build TPM tools
+        run: |
+          make tpmtools
+
+      - name: Run simulator tests
+        run: |
+          for s in sim-security-version.sh sim-key-revocation.sh; do tools/scripts/$s || exit 1; done
