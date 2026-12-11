@@ -28,6 +28,7 @@ This README describes configuration of supported targets.
 * [Nordic nRF5340](#nordic-nrf5340)
 * [Nordic nRF54L15](#nordic-nrf54l15)
 * [Nordic nRF54LM20](#nordic-nrf54lm20)
+* [NXP i.MX 6SoloLite](#nxp-imx-6sololite)
 * [NXP i.MX 8M Mini](#nxp-imx-8m-mini)
 * [NXP i.MX 8QuadMax](#nxp-imx-8quadmax)
 * [NXP S32G2 (S32G274A GoldBox)](#nxp-s32g2-s32g274a-goldbox)
@@ -11202,6 +11203,80 @@ Boot success marked. Version: 1
 | `MAX3266X_TPU` | Enable TPU hardware SHA256 acceleration (requires `MSDK_DIR`). |
 | `MAX3266X_OLD` | Build TPU acceleration against the older, deprecated Maxim SDK tree instead of the modern MSDK. |
 
+
+## NXP i.MX 6SoloLite
+
+wolfBoot runs on the NXP i.MX 6SoloLite (MCIMX6L: one Cortex-A9, ARMv7-A) as the image the boot ROM loads, in place of U-Boot, and boots a signed Linux FIT from the SD card. Developed and tested on the ROHM EVK_BD71805MWV, a BD71805MWV PMIC evaluation board that follows the NXP MCIMX6SLEVK (1 GB LPDDR2, SD slot on uSDHC2, console on UART1).
+
+```
+Boot ROM (DCD trains LPDDR2) -> wolfBoot (DDR 0x87800000, MMU + L1 caches on)
+  -> read signed FIT from SD (MBR p1 or p2) -> verify -> Linux (zImage, DTB in r2)
+```
+
+The ROM reads `wolfboot.imx` from byte 0x400 of the card. Its header carries an IVT and a DCD, the register list the ROM runs before it copies the image. The DCD trains DDR and opens every CCM clock gate, so wolfBoot needs no SPL and links straight into DDR. The HAL sets the UART1, GPT and uSDHC2 clocks and pads itself, because the ROM leaves them unconfigured when it loads over USB. wolfBoot builds a 1:1 section map (DDR write-back, everything else device) and runs with the MMU and L1 caches on. It cleans the caches and turns them off before it jumps to Linux, as the ARM Linux boot protocol requires.
+
+### Example configuration
+
+[/config/examples/imx6sl_sdcard.config](/config/examples/imx6sl_sdcard.config): ECC384 and SHA-384, MBR partitions 0 and 1 as the A and B slots, FIT staged at 0x82000000 and its DTB copied to 0x88000000.
+
+The card must be MBR-partitioned: the ROM's image at 0x400 sits where GPT keeps its partition entries.
+
+| Offset | Contents |
+|---|---|
+| 0x400 | `wolfboot.imx` |
+| p1 (8 MiB, 64 MiB) | signed image A |
+| p2 (72 MiB, 64 MiB) | signed image B |
+
+### Building
+
+```sh
+cp config/examples/imx6sl_sdcard.config .config
+make
+tools/scripts/imx6sl/mkimx.sh            # wolfboot.bin -> wolfboot.imx (needs mkimage, u-boot-tools)
+```
+
+[/tools/scripts/imx6sl/imx6sl_dcd.cfg](/tools/scripts/imx6sl/imx6sl_dcd.cfg) holds the DCD (LPDDR2 at 1 GB, as on the MCIMX6SLEVK). A board with different memory needs its own register list here.
+
+Optional settings:
+- `IMX6SL_USDHC_MAX_CLK_KHZ=<kHz>` caps the SD clock; by default the card runs at the 49.5 MHz high-speed rate.
+- `IMX6SL_SDHCI_PIO=1` reads the card by PIO instead of SDMA.
+- `WOLFHAL=1 BOARD=imx6sl_bd71805` runs the console on the wolfHAL i.MX UART driver ([hal/boards/imx6sl_bd71805](/hal/boards/imx6sl_bd71805)) instead of the one in `hal/imx6sl.c`; the HAL still sets the UART clock and pads.
+
+### Preparing the SD card
+
+From a host card reader, with `wolfboot.imx` and the signed test-app built:
+
+```sh
+sudo tools/scripts/imx6sl/prepare_sdcard.sh /dev/sdX
+```
+
+This writes the MBR, `wolfboot.imx` at 0x400 and `test-app/image_v1_signed.bin` to both partitions. Pass other signed images as the second and third arguments.
+
+### Linux
+
+Build the FIT from a zImage and a device tree and sign it, then write it to p1 or p2:
+
+```sh
+tools/scripts/imx6sl/imx6sl-mkfit.sh zImage 1 wolfboot_signing_private_key.der board.dtb
+sudo dd if=imx6sl-fitImage_v1_signed.bin of=/dev/sdX1 bs=1M conv=fsync
+```
+
+[/hal/imx6sl.its](/hal/imx6sl.its) loads the zImage at 0x80800000. Tested with NXP linux-imx lf-6.12.3-1.0.0 (`imx_v7_defconfig`, busybox initramfs built in). On the ROHM board the device tree must not reference the EVK's PFUZE100 regulators, and it must delete `/soc/busfreq`: NXP's bus-frequency driver switches to low-bus mode 3 s after the last high-bus request, and on that board the PMIC then resets the SoC.
+
+### Loading over USB
+
+With no bootable image on the card the ROM falls back to its USB serial downloader, and `uuu SDP: boot -f wolfboot.imx` runs wolfBoot from RAM. Once the card boots, U-Boot's `bmode usb` (or the same register writes over JTAG: SRC_GPR9 = 0x10, SRC_GPR10 bit 28, then a WDOG1 reset) sends the next boot to USB.
+
+### Boot time
+
+Measured on the ROHM board with a 1 GB SDSC card at 49.5 MHz, 4-bit, and a 10.3 MB FIT:
+
+| Step | Time |
+|---|---|
+| wolfBoot start to partition selection | 0.45 s |
+| Read and verify the FIT (SHA-384, ECC384) | 2.8 s |
+| Copy kernel and DTB, hand over | 0.15 s |
+| Linux to `/init` | 3.7 s |
 
 ## NXP i.MX 8M Mini
 

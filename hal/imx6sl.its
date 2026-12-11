@@ -1,0 +1,26 @@
+/dts-v1/;
+/*
+ * hal/imx6sl.its - FIT for the i.MX 6SoloLite: zImage plus device tree,
+ * built and signed by tools/scripts/imx6sl/imx6sl-mkfit.sh.
+ * Copyright (C) 2026 wolfSSL Inc.  GPLv3.
+ */
+/ {
+    description = "wolfBoot i.MX 6SoloLite Linux + DTB";
+    #address-cells = <1>;
+    images {
+        kernel-1 {
+            description = "Linux kernel (arm zImage)";
+            data = /incbin/("../zImage");
+            type = "kernel"; arch = "arm"; os = "linux"; compression = "none";
+            load = <0x80800000>; entry = <0x80800000>;
+            hash-1 { algo = "sha256"; };
+        };
+        fdt-1 {
+            description = "Flattened device tree";
+            data = /incbin/("../imx6sl.dtb");
+            type = "flat_dt"; arch = "arm"; compression = "none";
+            hash-1 { algo = "sha256"; };
+        };
+    };
+    configurations { default = "conf1"; conf1 { kernel = "kernel-1"; fdt = "fdt-1"; hash-1 { algo = "sha256"; }; }; };
+};

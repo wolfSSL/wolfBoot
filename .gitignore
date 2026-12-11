@@ -37,6 +37,7 @@
 *.hex
 *.rom
 *.bin
+*.imx
 *.efi
 *.srec
 
@@ -699,6 +700,7 @@ tools/unit-tests/unit-rp2350-flash-write
 tools/unit-tests/unit-samr21-erase-advance
 tools/unit-tests/unit-samr21-flash-protect
 tools/unit-tests/unit-sdhci-acmd41-timeout
+tools/unit-tests/unit-sdhci-sdsc
 tools/unit-tests/unit-secure-handoff
 tools/unit-tests/unit-stm32c0-write
 tools/unit-tests/unit-stm32g4-write
@@ -760,3 +762,8 @@ s32g2-fitImage*
 s32g2.dtb
 s32g2_ddr.bin
 build-wolfsm/
+
+# i.MX 6SoloLite FIT build outputs (tools/scripts/imx6sl/imx6sl-mkfit.sh)
+zImage
+imx6sl-fitImage*
+imx6sl.dtb
