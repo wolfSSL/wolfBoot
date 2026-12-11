@@ -206,6 +206,7 @@ TESTS+=unit-fsp-nvs-save
 TESTS+=unit-tgl-spi-hwseq
 TESTS+=unit-x86-apic-ids
 TESTS+=unit-x86-acpi
+TESTS+=unit-x86-acpi-pch-h
 TESTS+=unit-boot-x86-fsp-measure
 TESTS+=unit-boot-x86-fsp-payload
 TESTS+=unit-nrf5340-flash-protect
@@ -2587,6 +2588,11 @@ unit-x86-apic-ids: unit-x86-apic-ids.c x86_apic_ids_extract.h
 # against mocked PCI, MMIO and CPU topology reads.
 unit-x86-acpi: unit-x86-acpi.c ../../src/x86/acpi.c ../../include/x86/acpi_dsdt.h
 	gcc -o $@ unit-x86-acpi.c $(CFLAGS) $(LDFLAGS)
+
+# The same tests with the PCH-H DSDT (NAI 68INT6H).
+unit-x86-acpi-pch-h: unit-x86-acpi-pch-h.c unit-x86-acpi.c ../../src/x86/acpi.c \
+		../../include/x86/acpi_dsdt.h
+	gcc -o $@ unit-x86-acpi-pch-h.c $(CFLAGS) $(LDFLAGS)
 
 # unit-boot-x86-fsp-payload runs the ELF segment check and the per-image
 # Multiboot2 ELF or Linux choice (src/boot_x86_fsp_payload.c).

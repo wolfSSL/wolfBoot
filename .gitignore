@@ -682,6 +682,7 @@ tools/unit-tests/unit-fsp-nvs-save
 tools/unit-tests/unit-tgl-spi-hwseq
 tools/unit-tests/unit-x86-apic-ids
 tools/unit-tests/unit-x86-acpi
+tools/unit-tests/unit-x86-acpi-pch-h
 tools/unit-tests/unit-boot-x86-fsp-measure
 tools/unit-tests/unit-boot-x86-fsp-payload
 tools/unit-tests/unit-nrf5340-flash-protect

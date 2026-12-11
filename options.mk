@@ -63,6 +63,17 @@ ifeq ($(TARGET),nai_68int6)
   ifneq ($(ACPI),1)
     $(error nai_68int6 needs ACPI=1: its PCI interrupt routing is only in the DSDT)
   endif
+  # Board: 68INT6 (Tiger Lake UP3) or 68INT6H (Tiger Lake-H with a PCH-H)
+  NAI_68INT6_BOARD?=68INT6
+  ifneq ($(words $(NAI_68INT6_BOARD)),1)
+    $(error NAI_68INT6_BOARD must be 68INT6 or 68INT6H)
+  endif
+  ifeq ($(filter 68INT6 68INT6H,$(NAI_68INT6_BOARD)),)
+    $(error NAI_68INT6_BOARD must be 68INT6 or 68INT6H)
+  endif
+  ifneq ($(filter 68INT6H,$(NAI_68INT6_BOARD)),)
+    CFLAGS+=-DWOLFBOOT_TGL_PCH_H
+  endif
   # PCIe switch straps and start-up delays (see docs/Targets.md)
   NAI_68INT6_PCIE_LANES?=8x1
   NAI_68INT6_PCIE_LANE_CONFIGS:=8x1 1x4_4x1 4x1_1x4 1x4_1x4 1x8
@@ -76,7 +87,7 @@ ifeq ($(TARGET),nai_68int6)
   CFLAGS+=-DPCI_MMIO32_BASE=0x80000000ULL -DPCI_MMIO32_LENGTH=0x20000000U
   CFLAGS+=-DPCI_MMIO32_PREFETCH_BASE=0xA0000000ULL
   CFLAGS+=-DPCI_MMIO32_PREFETCH_LENGTH=0x20000000U
-  $(foreach option,FSP_HYPERTHREADING NAI_68INT6_PCIE_NT NAI_68INT6_BACKPLANE_CLK \
+  $(foreach option,FSP_HYPERTHREADING FSP_IN_BAND_ECC NAI_68INT6_PCIE_NT NAI_68INT6_BACKPLANE_CLK \
     NAI_68INT6_PCIE_LINK_DELAY_S NAI_68INT6_BOOT_DELAY_S \
     NAI_68INT6_FPGA_READY_DELAY_S NAI_68INT6_DEBUG_CONSENT, \
     $(if $($(option)),$(eval CFLAGS+=-D$(option)=$($(option)))))
