@@ -658,6 +658,9 @@ ifeq ($(SIGN),ECC384)
     else
       ifneq ($(SPMATH),1)
         STACK_USAGE=11248
+      else ifeq ($(ARCH),AARCH64)
+        # sp_arm64.c sp_384_ecc_mulmod_win_add_sub_6 needs 11232 with GCC 13
+        STACK_USAGE=11264
       else
         STACK_USAGE=11216
       endif
@@ -1459,6 +1462,14 @@ ifeq ($(WATCHDOG_ON),1)
   endif
 else ifeq ($(WATCHDOG_HANDOFF),1)
   $(error WATCHDOG_HANDOFF requires WATCHDOG=1)
+endif
+
+ifeq ($(KEY_REVOCATION),1)
+  CFLAGS+= -D"WOLFBOOT_KEY_REVOCATION"
+endif
+
+ifeq ($(SECURITY_VERSION),1)
+  CFLAGS+= -D"WOLFBOOT_SECURITY_VERSION"
 endif
 
 ifeq ($(ALLOW_DOWNGRADE),1)
@@ -2848,27 +2859,23 @@ ifeq ($(FIPS),1)
   # clean-style goals (which do not compile/link) so 'make clean' still works
   # with FIPS=1 in .config.
   ifeq ($(filter %clean,$(MAKECMDGOALS)),)
-    # NO_ARM_ASM is an ARM-only knob; the FIPS module is portable C on every
-    # arch, but only the ARM/AArch64 builds have an asm crypto path to disable
-    # (which would sit outside the validated module boundary). Force it on rather
-    # than erroring when unset, so this works regardless of include order
-    # (test-app/Makefile includes options.mk before arch.mk, so NO_ARM_ASM is
-    # still empty here). Only an explicit NO_ARM_ASM=0 is a hard error.
-    ifneq ($(filter ARM AARCH64,$(ARCH)),)
+    # AArch64 links the module's ARMv8 asm inside the boundary (FIPS_ASM_OBJS
+    # below). 32-bit ARM has no asm objects wired into the boundary, so it must
+    # build the portable-C module: force NO_ARM_ASM there, and fail closed if
+    # arch.mk (included first) already selected the asm path.
+    ifeq ($(ARCH),ARM)
       ifeq ($(NO_ARM_ASM),0)
-        $(error FIPS=1 on $(ARCH) requires NO_ARM_ASM=1 (the FIPS module uses portable-C crypto); NO_ARM_ASM=0 was set)
+        $(error FIPS=1 on ARM requires NO_ARM_ASM=1; NO_ARM_ASM=0 was set)
       endif
       NO_ARM_ASM=1
-      # Fail closed on include order: the top-level Makefile includes arch.mk
-      # BEFORE options.mk, so if NO_ARM_ASM was unset when arch.mk ran (e.g.
-      # TARGET=zynq/versal/nxp_ls1028a) it has already pulled the ARM asm crypto
-      # path into CFLAGS/OBJS - which the WOLFCRYPT_OBJS := reset below does NOT
-      # remove. Force-setting NO_ARM_ASM above is too late to unwind that, so
-      # refuse rather than link asm inside the validated boundary. Set
-      # NO_ARM_ASM=1 in your .config / on the command line (arch.mk sees it first).
       ifneq ($(filter -DWOLFSSL_ARMASM,$(CFLAGS)),)
-        $(error FIPS=1 on $(ARCH): ARM asm crypto (-DWOLFSSL_ARMASM) was already selected before options.mk; set NO_ARM_ASM=1 explicitly so arch.mk sees it first (see docs/FIPS.md))
+        $(error FIPS=1 on ARM: ARM asm crypto (-DWOLFSSL_ARMASM) was already selected before options.mk; set NO_ARM_ASM=1 explicitly so arch.mk sees it first (see docs/FIPS.md))
       endif
+    endif
+    # The test-app links the module for WOLFBOOT_SELF_HEADER, but includes
+    # options.mk before arch.mk, which appends the ARMv8 asm again
+    ifeq ($(ARCH)$(WOLFBOOT_SELF_HEADER),AARCH641)
+      $(error FIPS=1 with WOLFBOOT_SELF_HEADER=1 is not supported on AArch64)
     endif
     # Only the ECDSA object set is wired into the FIPS boundary below. RSA-PSS
     # would additionally need rsa.o inside the boundary and its own CI job.
@@ -2885,8 +2892,15 @@ ifeq ($(FIPS),1)
     ifneq ($(strip $(AUX_PK_ALGOS)),)
       $(error FIPS=1 does not support auxiliary public-key algorithms (AUX_PK_ALGOS=$(AUX_PK_ALGOS)); see docs/FIPS.md)
     endif
+    # Image encryption uses the module's own AES-CTR (aes.o is inside the
+    # boundary below). ChaCha20 and the PKCS#11 cipher are not in the module.
     ifeq ($(ENCRYPT),1)
-      $(error FIPS=1 does not support the image ENCRYPT path (its ChaCha/AES objects sit outside the FIPS boundary); see docs/FIPS.md)
+      ifeq ($(ENCRYPT_PKCS11),1)
+        $(error FIPS=1 does not support ENCRYPT_PKCS11 (the cipher runs outside the FIPS module); see docs/FIPS.md)
+      endif
+      ifeq ($(filter 1,$(ENCRYPT_WITH_AES128) $(ENCRYPT_WITH_AES256)),)
+        $(error FIPS=1 with ENCRYPT=1 requires ENCRYPT_WITH_AES128=1 or ENCRYPT_WITH_AES256=1 (ChaCha20 is not in the FIPS module); see docs/FIPS.md)
+      endif
     endif
     ifeq ($(WOLFTPM),1)
       $(error FIPS=1 with WOLFTPM is not supported)
@@ -2953,17 +2967,40 @@ ifeq ($(FIPS),1)
   endif
   # The FIPS module pulls in libc malloc/printf. On a bare-metal newlib target,
   # stub the syscalls with nosys.specs; the HAL provides a bounded _sbrk so the
-  # heap cannot grow into the unverified image (rpi_common.c). This is WRONG for
+  # heap cannot grow into the unverified image (rpi_common.c, zynq.c). This is WRONG for
   # a hosted / glibc-cross toolchain, so make it opt-in per target rather than
   # "every non-sim ARCH" - a new bare-metal FIPS target sets FIPS_NOSYS_SPECS=1.
   FIPS_NOSYS_SPECS ?= 0
-  ifneq ($(filter cm4 cm5,$(TARGET)),)
+  # Seed the DRBG from the module's CPU-jitter entropy source (wolfentropy.c)
+  # on targets with no hardware TRNG; the HAL's wolfBoot_fips_seed() reads it.
+  FIPS_ENTROPY_MEMUSE ?= 0
+  ifeq ($(TARGET),zynq)
+    FIPS_ENTROPY_MEMUSE = 1
+  endif
+  ifeq ($(FIPS_ENTROPY_MEMUSE),1)
+    CFLAGS+=-DHAVE_ENTROPY_MEMUSE
+  endif
+  ifneq ($(filter cm4 cm5 zynq,$(TARGET)),)
     FIPS_NOSYS_SPECS = 1
   endif
   ifeq ($(FIPS_NOSYS_SPECS),1)
     LDFLAGS += --specs=nosys.specs
   endif
   WCDIR=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src
+  # ARMv8 assembly is part of the module (processor algorithm acceleration);
+  # keep it inside the boundary between wolfcrypt_first.o and wolfcrypt_last.o.
+  FIPS_ASM_OBJS :=
+  ifeq ($(ARCH),AARCH64)
+    ifneq ($(NO_ARM_ASM),1)
+      FIPS_ASM_OBJS := \
+        $(WCDIR)/cpuid.o \
+        $(WCDIR)/port/arm/armv8-aes-asm_c.o \
+        $(WCDIR)/port/arm/armv8-sha256-asm_c.o \
+        $(WCDIR)/port/arm/armv8-sha512-asm_c.o \
+        $(WCDIR)/port/arm/armv8-sha3-asm_c.o \
+        $(WCDIR)/sp_arm64.o
+    endif
+  endif
   WOLFCRYPT_OBJS := \
     $(WCDIR)/wolfcrypt_first.o \
     $(WCDIR)/hash.o \
@@ -2971,6 +3008,7 @@ ifeq ($(FIPS),1)
     $(WCDIR)/kdf.o \
     $(WCDIR)/pwdbased.o \
     $(WCDIR)/random.o \
+    $(if $(filter 1,$(FIPS_ENTROPY_MEMUSE)),$(WCDIR)/wolfentropy.o) \
     $(WCDIR)/sha.o \
     $(WCDIR)/sha256.o \
     $(WCDIR)/sha512.o \
@@ -2979,6 +3017,7 @@ ifeq ($(FIPS),1)
     $(WCDIR)/cmac.o \
     $(WCDIR)/ecc.o \
     $(WCDIR)/sp_int.o \
+    $(FIPS_ASM_OBJS) \
     $(WCDIR)/wolfmath.o \
     $(WCDIR)/memory.o \
     $(WCDIR)/wc_port.o \
@@ -2990,4 +3029,30 @@ ifeq ($(FIPS),1)
     $(WCDIR)/fips.o \
     $(WCDIR)/fips_test.o \
     $(WCDIR)/wolfcrypt_last.o
+endif
+
+# Production build guard: refuse options that disable or weaken verification
+# instead of only warning about them.
+ifeq ($(WOLFBOOT_PRODUCTION),1)
+  CFLAGS+=-DWOLFBOOT_PRODUCTION
+  ifeq ($(SIGN),NONE)
+    $(error WOLFBOOT_PRODUCTION=1 forbids SIGN=NONE)
+  endif
+  ifeq ($(WOLFBOOT_SKIP_BOOT_VERIFY),1)
+    $(error WOLFBOOT_PRODUCTION=1 forbids WOLFBOOT_SKIP_BOOT_VERIFY=1)
+  endif
+  ifeq ($(ALLOW_DOWNGRADE),1)
+    $(error WOLFBOOT_PRODUCTION=1 forbids ALLOW_DOWNGRADE=1)
+  endif
+  ifeq ($(DUALBOOT_ROLLBACK_UNCONFIRMED),1)
+    $(error WOLFBOOT_PRODUCTION=1 forbids DUALBOOT_ROLLBACK_UNCONFIRMED=1)
+  endif
+  ifeq ($(WOLFBOOT_UDS_UID_FALLBACK_FORTEST),1)
+    $(error WOLFBOOT_PRODUCTION=1 forbids WOLFBOOT_UDS_UID_FALLBACK_FORTEST=1)
+  endif
+  ifeq ($(TARGET),zynq)
+    ifeq ($(ZYNQMP_SEC_POLICY),)
+      $(warning WOLFBOOT_PRODUCTION=1 without ZYNQMP_SEC_POLICY: the eFuse security state is not enforced)
+    endif
+  endif
 endif

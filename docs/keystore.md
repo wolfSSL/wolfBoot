@@ -226,6 +226,27 @@ To support this mode of operation, the `keygen` tool supports the `--nolocalkeys
 
 On Microchip PolarFire SoC the trust anchor can be served from the System Controller secure NVM (sNVM) instead of being compiled into the bootloader, using the `SNVM_KEYSTORE` backend. See [PolarFire.md](PolarFire.md#hardware-root-of-trust-puf-kek-snvm-keystore-wrapped-image-key).
 
+## Key revocation
+
+With `KEY_REVOCATION=1` wolfBoot rejects an image signed by a key in a revoked keystore slot. The revoked slots are a 32-bit mask (bit n = slot n) the HAL keeps in storage that cannot be cleared:
+
+```c
+uint32_t hal_get_revoked_keys(void);
+int hal_revoke_keys(uint32_t revoked); /* may only add bits */
+```
+
+An image signed by a valid key revokes others with the signed `HDR_KEY_REVOKE` (0x36) TLV:
+
+```
+./tools/keytools/sign --ecc384 --sha384 --revoke-keys 0x1 image.bin key1.der 2
+```
+
+The mask is applied only from a confirmed application image (`HDR_IMG_TYPE_APP`); if a newer image is waiting, staged or not, the confirmed image applies it before the newer one is verified. As for the security version, disk boot needs `DISK_BOOT_CONFIRM=1` and RAM boot needs partition trailers and, with `DUALBOOT`, fixed partitions. A mask that revokes a key that signed its own image is refused, and the TLV outside the signed header makes the image invalid. To rotate keys, provision spare slots, sign the next release with a spare key and the mask for the old one, and confirm it.
+
+The simulator stores the mask in `sim_revoked_keys.dd`.
+
+`KEY_REVOCATION` and `SECURITY_VERSION` need the verifying key in a keystore slot, so the build refuses them with Renesas TSIP/RSIP, the wolfHSM client, wolfHSM server certificate chains and `DUALBANK_SWAP`. They are also refused with `SELF_UPDATE_MONOLITHIC`, which replaces the application without committing its policy first.
+
 ## Build System Integration
 
 By default, when running `make` to build the default target (`factory.bin`) for the first time, wolfBoot automatically generates a signing keypair and creates a single-key keystore as a "demonstration". This is distinct from using `keygen` directly with `-g` or `-i` options, which provides full control over keystore creation.

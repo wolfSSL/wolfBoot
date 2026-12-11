@@ -93,7 +93,7 @@ TESTS:=unit-parser unit-parser-large-header unit-fdt unit-extflash unit-string \
        unit-update-flash-self-update-ecc \
        unit-update-flash-self-update-monolithic \
        unit-nsc-update \
-       unit-update-flash-enc unit-update-flash-enc-cache unit-update-flash-enc-full unit-update-flash-enc-intswap unit-update-ram unit-update-ram-fit unit-update-ram-uboot unit-update-ram-enc unit-update-ram-enc-start unit-update-ram-enc-nopart unit-update-ram-nofixed unit-update-ram-nofixed-noramboot unit-update-ram-noramboot unit-update-ram-custom-trailer unit-update-ram-rollback-unconfirmed unit-compressed-tlv unit-custom-trailer-nopart unit-update-flash-hwswap unit-update-flash-custom-trailer unit-pkcs11_store unit-psa_store unit-wolfhsm_flash_hal unit-disk \
+       unit-update-flash-enc unit-update-flash-enc-cache unit-update-flash-enc-full unit-update-flash-enc-intswap unit-update-ram unit-update-ram-fit unit-update-ram-uboot unit-update-ram-enc unit-update-ram-enc-start unit-update-ram-enc-nopart unit-update-ram-nofixed unit-update-ram-nofixed-noramboot unit-update-ram-noramboot unit-update-ram-custom-trailer unit-update-ram-rollback-unconfirmed unit-update-ram-confirm-policy unit-update-disk-confirm-policy unit-compressed-tlv unit-custom-trailer-nopart unit-update-flash-hwswap unit-update-flash-custom-trailer unit-pkcs11_store unit-psa_store unit-wolfhsm_flash_hal unit-disk \
        unit-update-disk unit-update-disk-confirm unit-update-disk-golden unit-update-disk-failover unit-update-disk-golden-enckey unit-update-disk-fsp unit-update-disk-oob unit-update-disk-amp unit-update-disk-fit unit-update-disk-fit-ramdisk unit-multiboot unit-boot-x86-fsp unit-loader-tpm-init unit-qspi-flash unit-fwtpm-stub unit-tpm-rsa-exp \
        unit-image-nopart unit-image-sha384 unit-image-sha3-384 unit-image-dts \
        unit-image-dts-sha384 unit-image-dts-sha3-384 unit-store-sbrk \
@@ -177,6 +177,8 @@ TESTS+=unit-ct-compare
 TESTS+=unit-zynqmp-bbram-crc
 TESTS+=unit-zynqmp-efuse-guards
 TESTS+=unit-zynqmp-efuse-burn
+TESTS+=unit-zynqmp-efuse-counter
+TESTS+=unit-zynqmp-sec-bl33 unit-zynqmp-sec-bl33-burn
 TESTS+=unit-zynqmp-puf
 TESTS+=unit-zynqmp-puf-nofsbl
 TESTS+=unit-versal-qspi-dma
@@ -393,6 +395,7 @@ run: $(TESTS)
 	python3 unit-update-flash-diag-build.py || exit 1
 	python3 unit-x86-fsp-stage1auth-build.py || exit 1
 	python3 unit-sign-custom-tlv-le.py || exit 1
+	python3 unit-sign-policy-tlv.py || exit 1
 	python3 unit-sign-custom-tlv-large.py || exit 1
 	python3 unit-sign-custom-tlv-pubkey-der.py || exit 1
 	python3 unit-sign-dts.py || exit 1
@@ -605,6 +608,12 @@ unit-update-ram-rollback-unconfirmed:CFLAGS+=-DMOCK_PARTITIONS -DWOLFBOOT_NO_SIG
 	-DPART_SWAP_EXT -DPART_BOOT_EXT -DWOLFBOOT_DUALBOOT -DNO_XIP \
 	-DWOLFBOOT_DUALBOOT_ROLLBACK_UNCONFIRMED \
 	-DWOLFBOOT_ORIGIN=MOCK_ADDRESS_BOOT -DBOOTLOADER_PARTITION_SIZE=WOLFBOOT_PARTITION_SIZE
+# unit-update-ram with the confirmed-image policy hook mocked by the test.
+unit-update-ram-confirm-policy:CFLAGS+=-DMOCK_PARTITIONS -DWOLFBOOT_NO_SIGN -DUNIT_TEST_AUTH \
+	-DWOLFBOOT_HASH_SHA256 -DPRINTF_ENABLED -DEXT_FLASH -DPART_UPDATE_EXT \
+	-DPART_SWAP_EXT -DPART_BOOT_EXT -DWOLFBOOT_DUALBOOT -DNO_XIP \
+	-DWOLFBOOT_CONFIRMED_IMAGE_POLICY \
+	-DWOLFBOOT_ORIGIN=MOCK_ADDRESS_BOOT -DBOOTLOADER_PARTITION_SIZE=WOLFBOOT_PARTITION_SIZE
 unit-update-ram-noramboot:CFLAGS+=-DMOCK_PARTITIONS -DWOLFBOOT_NO_SIGN -DUNIT_TEST_AUTH \
 	-DWOLFBOOT_HASH_SHA256 -DPRINTF_ENABLED -DEXT_FLASH -DPART_UPDATE_EXT \
 	-DPART_SWAP_EXT -DPART_BOOT_EXT -DWOLFBOOT_DUALBOOT -DNO_XIP -DWOLFBOOT_NO_RAMBOOT \
@@ -674,6 +683,9 @@ unit-update-disk:CFLAGS+=-DMOCK_PARTITIONS -DPRINTF_ENABLED -DWOLFBOOT_RAMBOOT_M
 	-DWOLFBOOT_ORIGIN=MOCK_ADDRESS_BOOT -DBOOTLOADER_PARTITION_SIZE=WOLFBOOT_PARTITION_SIZE
 unit-update-disk-confirm:CFLAGS+=-DMOCK_PARTITIONS -DPRINTF_ENABLED -DWOLFBOOT_RAMBOOT_MAX_SIZE=0x400 \
 	-DWOLFBOOT_ORIGIN=MOCK_ADDRESS_BOOT -DBOOTLOADER_PARTITION_SIZE=WOLFBOOT_PARTITION_SIZE
+unit-update-disk-confirm-policy:CFLAGS+=-DMOCK_PARTITIONS -DPRINTF_ENABLED -DWOLFBOOT_RAMBOOT_MAX_SIZE=0x400 \
+	-DWOLFBOOT_ORIGIN=MOCK_ADDRESS_BOOT -DBOOTLOADER_PARTITION_SIZE=WOLFBOOT_PARTITION_SIZE \
+	-DWOLFBOOT_CONFIRMED_IMAGE_POLICY
 unit-update-disk-golden:CFLAGS+=-DMOCK_PARTITIONS -DPRINTF_ENABLED -DWOLFBOOT_RAMBOOT_MAX_SIZE=0x400 \
 	-DWOLFBOOT_ORIGIN=MOCK_ADDRESS_BOOT -DBOOTLOADER_PARTITION_SIZE=WOLFBOOT_PARTITION_SIZE
 unit-update-disk-failover:CFLAGS+=-DMOCK_PARTITIONS -DPRINTF_ENABLED -DWOLFBOOT_RAMBOOT_MAX_SIZE=0x400 \
@@ -1643,6 +1655,9 @@ unit-update-ram-nofixed-noramboot: ../../include/target.h unit-update-ram-nofixe
 unit-update-ram-rollback-unconfirmed: ../../include/target.h unit-update-ram.c
 	gcc -o $@ unit-update-ram.c ../../src/image.c $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sha256.c $(CFLAGS) $(LDFLAGS)
 
+unit-update-ram-confirm-policy: ../../include/target.h unit-update-ram.c
+	gcc -o $@ unit-update-ram.c ../../src/image.c $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sha256.c $(CFLAGS) $(LDFLAGS)
+
 unit-update-ram-noramboot: ../../include/target.h unit-update-ram-noramboot.c
 	gcc -o $@ unit-update-ram-noramboot.c ../../src/image.c $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sha256.c $(CFLAGS) $(LDFLAGS)
 
@@ -1659,6 +1674,9 @@ unit-update-disk: ../../include/target.h unit-update-disk.c
 	gcc -o $@ unit-update-disk.c $(CFLAGS) $(LDFLAGS)
 
 unit-update-disk-confirm: ../../include/target.h unit-update-disk-confirm.c
+	gcc -o $@ unit-update-disk-confirm.c $(CFLAGS) $(LDFLAGS)
+
+unit-update-disk-confirm-policy: ../../include/target.h unit-update-disk-confirm.c
 	gcc -o $@ unit-update-disk-confirm.c $(CFLAGS) $(LDFLAGS)
 
 unit-update-disk-golden: ../../include/target.h unit-update-disk-golden.c
@@ -1928,6 +1946,47 @@ efuse_guards_extract.h: ../../hal/zynq.c ../../hal/zynq.h
 
 unit-zynqmp-efuse-guards: unit-zynqmp-efuse-guards.c efuse_guards_extract.h ../../hal/zynq.h
 	gcc -o $@ unit-zynqmp-efuse-guards.c $(CFLAGS) -I../.. $(LDFLAGS)
+
+# unit-zynqmp-efuse-counter covers the user-eFuse security version counter
+# encoding (set-bit count, lowest-clear-bits-first raise), extracted verbatim.
+efuse_counter_extract.h: ../../hal/zynq.c
+	sed -n '/^uint32_t zynqmp_efuse_counter_value(/,/^}/p' $< > $@
+	sed -n '/^int zynqmp_efuse_counter_bits(/,/^}/p' $< >> $@
+
+unit-zynqmp-efuse-counter: unit-zynqmp-efuse-counter.c efuse_counter_extract.h
+	gcc -o $@ unit-zynqmp-efuse-counter.c $(CFLAGS) $(LDFLAGS)
+
+# unit-zynqmp-sec-bl33 covers the eFuse security state read through the PMU
+# firmware (BL33), including a read the firmware reports as done without
+# writing the word. The functions under test are extracted verbatim.
+sec_bl33_extract.h: ../../hal/zynq.c
+	sed -n '/^#define ZYNQMP_EFUSE_READ_UNSET /p' $< > $@
+	sed -n '/^static int zynqmp_efuse_cache_read_fill(/,/^}/p' $< >> $@
+	sed -n '/^static int zynqmp_efuse_cache_read(/,/^}/p' $< >> $@
+	sed -n '/^#define ZYNQMP_EFUSE_USER_OFFSET/p' $< >> $@
+	sed -n '/^static int zynqmp_user_efuse_read(/,/^}/p' $< >> $@
+	sed -n '/^typedef struct zynqmp_sec_state {/,/^} zynqmp_sec_state;/p' $< >> $@
+	sed -n '/^static int zynqmp_sec_state_get(/,/^}/p' $< >> $@
+	sed -n '/^int zynqmp_sec_policy_check(/,/^}/p' $< >> $@
+
+unit-zynqmp-sec-bl33: unit-zynqmp-sec-bl33.c sec_bl33_extract.h ../../hal/zynq.h
+	gcc -o $@ unit-zynqmp-sec-bl33.c $(CFLAGS) -I../.. $(LDFLAGS)
+
+# The same, with the BL33 write path for the policy rows (ZYNQMP_EFUSE_BURN)
+sec_bl33_burn_extract.h: ../../hal/zynq.c
+	sed -n '/^#define ZYNQMP_EFUSE_USER_ROW0 /p' $< > $@
+	sed -n '/^uint32_t zynqmp_efuse_counter_value(/,/^}/p' $< >> $@
+	sed -n '/^int zynqmp_efuse_counter_bits(/,/^}/p' $< >> $@
+	sed -n '/^static int zynqmp_user_efuse_program(/,/^}/p' $< >> $@
+	sed -n '/^int hal_get_security_version(/,/^}/p' $< >> $@
+	sed -n '/^int hal_raise_security_version(/,/^}/p' $< >> $@
+	sed -n '/^uint32_t hal_get_revoked_keys(/,/^}/p' $< >> $@
+	sed -n '/^int hal_revoke_keys(/,/^}/p' $< >> $@
+
+unit-zynqmp-sec-bl33-burn: unit-zynqmp-sec-bl33.c sec_bl33_extract.h sec_bl33_burn_extract.h ../../hal/zynq.h
+	gcc -o $@ unit-zynqmp-sec-bl33.c $(CFLAGS) -I../.. -DZYNQMP_EFUSE_BURN \
+		-DZYNQMP_EFUSE_SVN_ROW=0 -DZYNQMP_EFUSE_SVN_NROWS=2 \
+		-DZYNQMP_EFUSE_REVOKE_ROW=3 $(LDFLAGS)
 
 # Same source, compiled with the program strobe enabled, so the burn-only
 # error paths (T-bit refusal, program timeout, cache-reload timeout) and the
@@ -3109,6 +3168,7 @@ GENERATED_SRC:=aurix_erased_extract.h elf_store_extract.h \
 	nrf5340_protect_fn_extract.h \
 	keystore_api_extract.h keystore_emitted.c keystore_gen \
 	rp2350_flash_write_extract.h \
+	sec_bl33_extract.h sec_bl33_burn_extract.h \
 	sdhci_host.c \
 	stm32c0_write_extract.h stm32g0_write_extract.h stm32g4_write_extract.h stm32l4_write_extract.h \
 	stm32h7s_write_extract.h stm32h7_trailer_extract.h \
@@ -3119,7 +3179,8 @@ GENERATED_SRC:=aurix_erased_extract.h elf_store_extract.h \
 	versal_wdt_extract.h \
 	versal_host.h versal_qspidev_extract.h versal_uart_rx_extract.h \
 	raspi3_uart_rx_extract.h zynq_erase_extract.h \
-	bbram_crc_extract.h efuse_guards_extract.h \
+	bbram_crc_extract.h efuse_guards_extract.h efuse_counter_extract.h \
+	sec_bl33_extract.h \
 	puf_extract.h \
 	zynq_write_extract.h \
 	fat32-test.img fat32-test.img.tmp fat32-payload.bin fat32-nested.bin \

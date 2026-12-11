@@ -528,6 +528,21 @@ A dual-boot target that loads the image to RAM (two fixed slots, no swap, `src/u
 
 `DUALBOOT_ROLLBACK_UNCONFIRMED=1` lets that fallback go to a lower version: the other slot boots, and the unconfirmed slot is erased once that image has passed verification. If the other slot fails verification, the unconfirmed image is kept and booted again. The version check for confirmed images is unchanged. The option is not available with the hardware-assisted swap loader. The trade-off is that someone able to reset the board during the probation window can keep it on the older image, which `ALLOW_DOWNGRADE=0` otherwise prevents once the newer one has been written.
 
+### Production build guard
+
+`WOLFBOOT_PRODUCTION=1` makes the following options build errors, whether set as the make variable or passed as the `-D` define:
+
+| Make variable | Define |
+|---|---|
+| `SIGN=NONE` | `WOLFBOOT_NO_SIGN` |
+| `WOLFBOOT_SKIP_BOOT_VERIFY=1` | `WOLFBOOT_SKIP_BOOT_VERIFY` |
+| `ALLOW_DOWNGRADE=1` | `ALLOW_DOWNGRADE` |
+| `DUALBOOT_ROLLBACK_UNCONFIRMED=1` | `WOLFBOOT_DUALBOOT_ROLLBACK_UNCONFIRMED` |
+| `WOLFBOOT_UDS_UID_FALLBACK_FORTEST=1` | `WOLFBOOT_UDS_UID_FALLBACK_FORTEST` |
+| - | `DEBUG_CSU` (JTAG on ZynqMP) |
+
+It also defines `WOLFBOOT_PRODUCTION`: the ZynqMP `ZYNQMP_SEC_POLICY` check then refuses to boot (see [Targets](Targets.md)), and with `KEY_REVOCATION=1` or `SECURITY_VERSION=1` wolfBoot halts when a confirmed image's revocation mask or security version cannot be stored. The ZynqMP report-only eFuse mode counts as stored.
+
 ### Linux kernel command line (bootargs)
 
 On the FIT Linux-boot targets whose DTB comes from the signed FIT (Versal, ZynqMP, PolarFire SoC), a DTB that already carries a non-empty `/chosen/bootargs` keeps it by default - the image boots with the arguments its kernel was validated with, and wolfBoot logs `FDT: using DTB bootargs: ...`. Three macros control this:

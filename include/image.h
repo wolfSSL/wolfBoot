@@ -1771,6 +1771,41 @@ void RAMFUNCTION wolfBoot_invalidate_hdr_cache(void);
 /* Find the key slot ID based on the SHA hash of the key. */
 int keyslot_id_by_sha(const uint8_t *hint);
 
+#if defined(WOLFBOOT_KEY_REVOCATION) || defined(WOLFBOOT_SECURITY_VERSION)
+#if defined(WOLFBOOT_NO_SIGN) || defined(WOLFBOOT_RENESAS_SCEPROTECT) || \
+    defined(WOLFBOOT_NO_KEYSTORE)
+#error "KEY_REVOCATION and SECURITY_VERSION need signature verification and the built-in keystore"
+#endif
+#if defined(WOLFBOOT_RENESAS_TSIP) || defined(WOLFBOOT_RENESAS_RSIP) || \
+    defined(WOLFBOOT_ENABLE_WOLFHSM_CLIENT) || \
+    (defined(WOLFBOOT_ENABLE_WOLFHSM_SERVER) && \
+     defined(WOLFBOOT_CERT_CHAIN_VERIFY))
+#error "KEY_REVOCATION and SECURITY_VERSION need a keystore slot for the verifying key"
+#endif
+#ifdef DUALBANK_SWAP
+#error "KEY_REVOCATION and SECURITY_VERSION are not supported with DUALBANK_SWAP"
+#endif
+#define WOLFBOOT_CONFIRMED_IMAGE_POLICY
+#endif
+
+/* Same list as the options.mk production guard, for any -D spelling */
+#if defined(WOLFBOOT_PRODUCTION) && (defined(WOLFBOOT_NO_SIGN) || \
+    defined(WOLFBOOT_SKIP_BOOT_VERIFY) || defined(ALLOW_DOWNGRADE) || \
+    defined(WOLFBOOT_DUALBOOT_ROLLBACK_UNCONFIRMED) || \
+    defined(WOLFBOOT_UDS_UID_FALLBACK_FORTEST))
+#error "WOLFBOOT_PRODUCTION forbids options that disable or weaken verification"
+#endif
+
+#ifdef WOLFBOOT_CONFIRMED_IMAGE_POLICY
+/* Apply the key revocation and security version of a verified image, only if
+ * it is confirmed. Non-zero means a production build failed to store the
+ * policy and the caller must halt. */
+int wolfBoot_apply_confirmed_image(struct wolfBoot_image *img, int confirmed);
+/* Verify a confirmed image that a trial update is about to replace or bypass
+ * and apply its policy first, so the update is checked against it. */
+int wolfBoot_commit_confirmed_image(struct wolfBoot_image *img);
+#endif
+
 #ifdef EXT_FLASH
 # ifdef PART_BOOT_EXT
 #  define BOOT_EXT 1

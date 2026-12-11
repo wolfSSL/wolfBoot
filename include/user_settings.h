@@ -72,8 +72,12 @@
     #define HAVE_AESCCM
     #define HAVE_AES_ECB          /* AES CAST uses wc_AesEcbEncrypt */
     #define HAVE_AES_CBC          /* AES-CBC CAST */
-    #define WOLFSSL_AES_COUNTER
-    #define WOLFSSL_AES_DIRECT
+    #ifndef WOLFSSL_AES_COUNTER
+        #define WOLFSSL_AES_COUNTER
+    #endif
+    #ifndef WOLFSSL_AES_DIRECT
+        #define WOLFSSL_AES_DIRECT
+    #endif
     #define WOLFSSL_AES_CFB
     #define WOLFSSL_AES_OFB
     #define WOLFSSL_AES_XTS
@@ -86,12 +90,13 @@
     #define WOLFSSL_KEY_GEN
     #define WOLFSSL_PUBLIC_MP
     #define WOLFSSL_SP_MATH_ALL
-    /* Use native 64-bit SP digits on 64-bit targets (portable C via __uint128_t;
-     * NOT the ARM64 SP asm, which sits outside the validated FIPS boundary and
-     * is disabled by NO_ARM_ASM). Without this, WOLFSSL_SP_MATH_ALL leaves the
-     * word-size gate further below - which keys off WOLFSSL_HAVE_SP_ECC/RSA,
-     * neither set in the FIPS build - unselected, so ECDSA verify would regress
-     * to 32-bit limbs (~4x the multiply work) on the boot-critical path. */
+    /* With ARMv8 asm in the module (options.mk), use the ARM64 SP ECC code. */
+    #if defined(__aarch64__) && defined(WOLFSSL_ARMASM)
+        #define WOLFSSL_HAVE_SP_ECC
+    #endif
+    /* 64-bit SP digits: the word-size gate below keys off
+     * WOLFSSL_HAVE_SP_ECC/RSA, which the FIPS build does not set, so ECDSA
+     * verify would otherwise use 32-bit limbs. */
     /* Key the 64-bit limb selection off the compiler macro __x86_64__ as well
      * as ARCH_x86_64: ARCH=sim emits only ARCH_SIM, so sim-fips on an x86_64
      * host would otherwise fall back to 32-bit SP limbs. */
@@ -377,9 +382,10 @@ extern int tolower(int c);
 
 #define WOLFSSL_PUBLIC_MP
 
-    /* Curve */
+    /* Curve. FIPS keeps P-256: the module's ECDHE self-test is fixed to it. */
 #   if defined(WOLFBOOT_ENABLE_PK_ECC256) || defined(WOLFCRYPT_SECURE_MODE) || \
-        defined(WOLFCRYPT_TEST) || defined(WOLFCRYPT_BENCHMARK)
+        defined(WOLFCRYPT_TEST) || defined(WOLFCRYPT_BENCHMARK) || \
+        defined(HAVE_FIPS)
 #       define HAVE_ECC256
 #   endif
 #   if defined(WOLFBOOT_ENABLE_PK_ECC384) || \
