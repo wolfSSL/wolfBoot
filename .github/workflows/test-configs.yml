@@ -1140,6 +1140,13 @@ jobs:
       config-file: ./config/examples/cm5_emmc_linux.config
       make-args: wolfboot.bin
 
+  cm5_el1_test:
+    uses: ./.github/workflows/test-build-aarch64.yml
+    with:
+      arch: aarch64
+      config-file: ./config/examples/cm5_emmc_linux.config
+      make-args: CM5_EL1=1 wolfboot.bin
+
   cm5_emmc_rauc_test:
     uses: ./.github/workflows/test-build-aarch64.yml
     with:

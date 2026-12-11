@@ -3811,9 +3811,18 @@ Build `config/examples/cm5.config` with `FIPS=1` as described in [FIPS.md](FIPS.
 
 `config/examples/cm5_emmc_rauc.config` works as on the CM4, with the shared option names: `RPI_RAUC_AB=1` (make variable), `RPI_UBOOT_ENV_PART`, `RPI_ROOT_A`, `RPI_ROOT_B` and optionally `RPI_SLOT_A_NAME` / `RPI_SLOT_B_NAME`. The example expects `p2` to be the raw U-Boot environment and `p3` the shared signed FIT.
 
+### Optional: start at EL1 under a hypervisor
+
+`CM5_EL1=1` builds wolfBoot as the EL1 payload of a monitor at EL2, such as the one in wolftpm-examples (`RaspberryPi/fwtpm-el2`), in place of the Linux kernel. wolfBoot then links at `0x600000` (`CM5_LOAD_ADDRESS`), above the 4 MB at `0x200000` the monitor keeps for itself, puts its stack behind the BSS, and starts Linux at EL1.
+
+```
+cp config/examples/cm5_emmc_linux.config .config
+make CROSS_COMPILE=aarch64-none-elf- CM5_EL1=1 wolfboot.bin
+```
+
 ### Validation status
 
-Validated on a CM5 (4 GB, eMMC, WiFi) on the CM5 IO board: signed RAM boot and refusal of a corrupted image, eMMC A/B version selection, rollback refusal and failover, Linux 6.18 FIT boot with four cores at EL2, RAUC slot order, try-counter writeback and exhausted-slot failover, and a sealed FIPS 140-3 boot. Not validated: CM5 Lite (microSD). The configs use PIO; SDMA was measured at the same image load time, so the HAL carries no DMA cache-maintenance hooks.
+Validated on a CM5 (4 GB, eMMC, WiFi) on the CM5 IO board: signed RAM boot and refusal of a corrupted image, eMMC A/B version selection, rollback refusal and failover, Linux 6.18 FIT boot with four cores at EL2, RAUC slot order, try-counter writeback and exhausted-slot failover, a sealed FIPS 140-3 boot, and a Linux FIT boot at EL1 under an EL2 monitor. Not validated: CM5 Lite (microSD). The configs use PIO; SDMA was measured at the same image load time, so the HAL carries no DMA cache-maintenance hooks.
 
 ### Footprint
 
