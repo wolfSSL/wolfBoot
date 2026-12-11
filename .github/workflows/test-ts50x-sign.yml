@@ -1,0 +1,26 @@
+name: TS50x signing tool
+
+on:
+  push:
+    branches: [ 'master', 'main', 'release/**' ]
+  pull_request:
+    branches: [ '*' ]
+
+jobs:
+  ts50x_sign:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Build and test
+        run: make -C tools/ts50x test
+
+      - name: Build and test under ASan/UBSan
+        run: |
+          make -C tools/ts50x clean
+          make -C tools/ts50x test \
+            CC="gcc -g -fsanitize=address,undefined -fno-sanitize-recover=all"

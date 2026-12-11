@@ -91,6 +91,7 @@ tools/keytools/otp/otp-keystore-primer
 # delta binaries
 tools/delta/bmdiff
 tools/delta/bmpatch
+tools/ts50x/ts50x_sign
 
 # otp-keystore-gen binary
 tools/keytools/otp/otp-keystore-gen
