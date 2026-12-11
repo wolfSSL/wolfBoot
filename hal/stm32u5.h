@@ -164,6 +164,14 @@
 #define PWR_UCPDR_DBDIS       (1 << 0)
 
 /*** FLASH ***/
+/* Total flash size: 2 for U575/U585, 4 for U59x/U5Ax/U5Fx/U5Gx. The two
+ * banks are each half of it. */
+#ifndef STM32U5_FLASH_SIZE_MB
+#define STM32U5_FLASH_SIZE_MB     2
+#endif
+#if (STM32U5_FLASH_SIZE_MB != 2) && (STM32U5_FLASH_SIZE_MB != 4)
+#error "STM32U5_FLASH_SIZE_MB must be 2 (U575/U585) or 4 (U59x/U5Ax/U5Fx/U5Gx)"
+#endif
 #define SYSCFG_APB2_CLOCK_ER_VAL    (1 << 0) /* <<RM0438>> - RCC_APB2ENR - SYSCFGEN */
 
 
@@ -177,7 +185,7 @@
 
 #define FLASH_SECBB1       ((volatile uint32_t *)(FLASH_BASE + 0x80)) /* Array */
 #define FLASH_SECBB2       ((volatile uint32_t *)(FLASH_BASE + 0xA0)) /* Array */
-#define FLASH_SECBB_NREGS  4    /* Array length for the two above */
+#define FLASH_SECBB_NREGS  (STM32U5_FLASH_SIZE_MB * 2) /* 32 pages per register */
 
 #define FLASH_NS_BASE          (0x40022000)   /* RM0456 - Table 4 */
 #define FLASH_NS_KEYR        (*(volatile uint32_t *)(FLASH_NS_BASE + 0x08))
@@ -240,9 +248,15 @@
 
 #define FLASHMEM_ADDRESS_SPACE    (0x08000000)
 #define FLASH_PAGE_SIZE           (0x2000)      /* 8KB */
-#define FLASH_BANK2_BASE          (0x08100000) /*!< Base address of Flash Bank2 */
-#define BOOTLOADER_SIZE           (0x8000)
-#define FLASH_TOP                 (0x081FFFFF) /*!< FLASH end address  */
+#define FLASH_BANK2_BASE          (FLASHMEM_ADDRESS_SPACE + \
+                                   (STM32U5_FLASH_SIZE_MB * 0x80000)) /*!< Base address of Flash Bank2 */
+/* Everything below the BOOT partition: wolfBoot, and with TrustZone also the
+ * keyvault and NSC area */
+#define BOOTLOADER_SIZE           (WOLFBOOT_PARTITION_BOOT_ADDRESS - \
+                                   FLASHMEM_ADDRESS_SPACE)
+#define BOOTLOADER_COPY_MEM_SIZE  FLASH_PAGE_SIZE
+#define FLASH_TOP                 (FLASHMEM_ADDRESS_SPACE + \
+                                   (STM32U5_FLASH_SIZE_MB * 0x100000) - 1) /*!< FLASH end address  */
 
 #define FLASH_KEY1                            (0x45670123)
 #define FLASH_KEY2                            (0xCDEF89AB)

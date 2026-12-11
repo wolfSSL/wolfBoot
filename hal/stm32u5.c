@@ -71,6 +71,39 @@ static uint32_t RAMFUNCTION flash_addr_unalias(uint32_t address)
         address = (address & ~FLASH_SECURE_MMAP_BASE) | FLASHMEM_ADDRESS_SPACE;
     return address;
 }
+
+#ifdef DUALBANK_SWAP
+/* Both banks have the same layout: secure (FLASH_CR) below the offset of the
+ * BOOT partition, non-secure (FLASH_NS_CR) above it. */
+static int RAMFUNCTION flash_addr_is_secure(uint32_t address)
+{
+    if (address >= FLASH_BANK2_BASE)
+        address -= (FLASH_BANK2_BASE - FLASHMEM_ADDRESS_SPACE);
+    return (address < WOLFBOOT_PARTITION_BOOT_ADDRESS);
+}
+
+#ifdef WOLFCRYPT_SECURE_MODE
+/* The keyvault in the secure area is only mirrored to bank 2 while the banks
+ * are not swapped, so run-time keyvault writes would be lost on a swap. */
+#error "DUALBANK_SWAP with TrustZone does not support WOLFCRYPT_TZ"
+#endif
+#endif
+#endif
+
+#if defined(DUALBANK_SWAP) && !defined(PULL_LINKER_DEFINES)
+#if (WOLFBOOT_PARTITION_BOOT_ADDRESS + WOLFBOOT_PARTITION_SIZE) > FLASH_BANK2_BASE
+#error "DUALBANK_SWAP: the BOOT partition must end in bank 1"
+#endif
+#if (WOLFBOOT_PARTITION_UPDATE_ADDRESS - FLASH_BANK2_BASE) != \
+    (WOLFBOOT_PARTITION_BOOT_ADDRESS - FLASHMEM_ADDRESS_SPACE)
+#error "DUALBANK_SWAP: UPDATE must be at the same offset in bank 2 as BOOT in bank 1"
+#endif
+#if (WOLFBOOT_PARTITION_UPDATE_ADDRESS + WOLFBOOT_PARTITION_SIZE - 1) > FLASH_TOP
+#error "DUALBANK_SWAP: the UPDATE partition must end in bank 2"
+#endif
+#if ((WOLFBOOT_PARTITION_BOOT_ADDRESS - FLASHMEM_ADDRESS_SPACE) % FLASH_PAGE_SIZE) != 0
+#error "DUALBANK_SWAP: the BOOT partition must start on a flash page boundary"
+#endif
 #endif
 
 int RAMFUNCTION hal_flash_write(uint32_t address, const uint8_t *data, int len)
@@ -87,7 +120,15 @@ int RAMFUNCTION hal_flash_write(uint32_t address, const uint8_t *data, int len)
 #endif
     dst = (uint32_t*)address;
 
-#if (TZ_SECURE())
+#if (TZ_SECURE()) && defined(DUALBANK_SWAP)
+    if ((address > FLASH_TOP) || (len < 0) ||
+            ((uint32_t)len > (FLASH_TOP - address + 1))) {
+        return -1; /* Address out of range */
+    }
+    /* Interface and alias are chosen per 128-bit unit below */
+    cr = &FLASH_NS_CR;
+    sr = &FLASH_NS_SR;
+#elif (TZ_SECURE())
     if ((((FLASH_OPTR & FLASH_OPTR_DBANK) == 0) && (address <= FLASH_TOP)) || (address < FLASH_BANK2_BASE)) {
         cr = &FLASH_CR;
         sr = &FLASH_SR;
@@ -112,6 +153,20 @@ int RAMFUNCTION hal_flash_write(uint32_t address, const uint8_t *data, int len)
         uint32_t *unit = (uint32_t *)(cur_addr & (~0x0FUL));
         int off = (int)(cur_addr & 0x0FUL);
         int i_aligned = i - off;
+
+#if (TZ_SECURE()) && defined(DUALBANK_SWAP)
+        /* A write can cross the BOOT or UPDATE offset */
+        if (flash_addr_is_secure(cur_addr)) {
+            cr = &FLASH_CR;
+            sr = &FLASH_SR;
+            unit = (uint32_t *)(((cur_addr & (~0x0FUL)) &
+                (~FLASHMEM_ADDRESS_SPACE)) | FLASH_SECURE_MMAP_BASE);
+        }
+        else {
+            cr = &FLASH_NS_CR;
+            sr = &FLASH_NS_SR;
+        }
+#endif
 
         /* Read-modify-write the whole 128-bit unit (as stm32h5.c):
          * the program only starts on the 4th word, and a partial
@@ -250,6 +305,9 @@ int RAMFUNCTION hal_flash_erase(uint32_t address, int len)
             *cr &= ~FLASH_CR_PER ;
             return 0; /* Address out of range */
         }
+#if (TZ_SECURE()) && defined(DUALBANK_SWAP)
+        cr = flash_addr_is_secure(p) ? &FLASH_CR : &FLASH_NS_CR;
+#endif
         /* BKER refers to the physical bank, whatever the SWAP_BANK setting
          * (RM0456 7.5.8): invert it when the banks are swapped, so that the
          * erased bank is the one currently mapped at the target address. */
@@ -263,6 +321,10 @@ int RAMFUNCTION hal_flash_erase(uint32_t address, int len)
         DMB();
         *cr |= FLASH_CR_STRT;
         hal_flash_wait_complete(0);
+#if (TZ_SECURE()) && defined(DUALBANK_SWAP)
+        /* The next page may use the other controller */
+        *cr &= ~FLASH_CR_PER;
+#endif
     }
     /* If the erase operation is completed, disable the associated bits */
     *cr &= ~FLASH_CR_PER ;
@@ -589,24 +651,25 @@ static void periph_unsecure(void)
 #endif
 
 #if defined(DUALBANK_SWAP) && defined(__WOLFBOOT)
-static uint8_t bootloader_copy_mem[BOOTLOADER_SIZE];
+static uint8_t bootloader_copy_mem[BOOTLOADER_COPY_MEM_SIZE];
 static void RAMFUNCTION fork_bootloader(void)
 {
     uint8_t *data = (uint8_t *) FLASHMEM_ADDRESS_SPACE;
     uint32_t dst  = FLASH_BANK2_BASE;
+    uint32_t i;
 
-    /* Return if content already matches */
-    if (memcmp(data, (void *)FLASH_BANK2_BASE, BOOTLOADER_SIZE) == 0)
-        return;
+    for (i = 0; i < BOOTLOADER_SIZE; i += BOOTLOADER_COPY_MEM_SIZE) {
+        /* Skip pages that already match */
+        if (memcmp(data + i, (void *)(dst + i), BOOTLOADER_COPY_MEM_SIZE) == 0)
+            continue;
+        /* Read the wolfBoot image in RAM */
+        memcpy(bootloader_copy_mem, data + i, BOOTLOADER_COPY_MEM_SIZE);
 
-    /* Read the wolfBoot image in RAM */
-    memcpy(bootloader_copy_mem, data, BOOTLOADER_SIZE);
-
-    /* Mass-erase */
-    hal_flash_unlock();
-    hal_flash_erase(dst, BOOTLOADER_SIZE);
-    hal_flash_write(dst, bootloader_copy_mem, BOOTLOADER_SIZE);
-    hal_flash_lock();
+        hal_flash_unlock();
+        hal_flash_erase(dst + i, BOOTLOADER_COPY_MEM_SIZE);
+        hal_flash_write(dst + i, bootloader_copy_mem, BOOTLOADER_COPY_MEM_SIZE);
+        hal_flash_lock();
+    }
 }
 #endif
 
