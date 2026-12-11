@@ -69,7 +69,12 @@ the size of the area to be erased. Most requests are aligned to `WOLFBOOT_SECTOR
 a length that is a multiple of it. Encrypted-key maintenance may issue smaller requests aligned
 to `WOLFBOOT_FLASH_ERASE_UNIT`, configured with `FLASH_ERASE_UNIT` (which defaults to
 `WOLFBOOT_SECTOR_SIZE`). The HAL must support both request sizes and take the flash geometry into
-account when erasing.
+account when erasing. `hal_flash_erase` should return 0 upon success, or a negative value in case
+of failure.
+
+The secure PKCS#11 keyvault (`WOLFCRYPT_TZ_PKCS11=1`) reports a failed erase or write to wolfPKCS11,
+which then writes all of its records again. Both functions should therefore check the flash
+controller's error flags after each operation, and fail for an address outside the flash.
 
 `void hal_prepare_boot(void)`
 
