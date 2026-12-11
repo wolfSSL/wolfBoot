@@ -221,6 +221,9 @@ int RAMFUNCTION hal_flash_erase(uint32_t address, int len)
         } else {
             base = FLASHMEM_ADDRESS_SPACE;
         }
+        /* BKSEL selects the physical bank, whatever the SWAP_BANK setting */
+        if ((FLASH_OPTCR & FLASH_OPTCR_SWAP_BANK) != 0)
+            bksel ^= FLASH_CR_BKSEL;
 
         reg = FLASH_CR & ~((uint32_t)(FLASH_CR_PNB_MASK << FLASH_CR_PNB_SHIFT) |
                            FLASH_CR_BKSEL);
@@ -491,6 +494,39 @@ static void clock_psi_off(void)
      */
 }
 #endif /* WOLFBOOT_RESTORE_CLOCK */
+
+#if defined(BOOT_BENCHMARK) && defined(__WOLFBOOT)
+#define DEMCR         (*(volatile uint32_t *)(0xE000EDFCUL))
+#define DEMCR_TRCENA  (1UL << 24)
+#define DWT_CTRL      (*(volatile uint32_t *)(0xE0001000UL))
+#define DWT_CYCCNTENA (1UL << 0)
+#define DWT_CYCCNT    (*(volatile uint32_t *)(0xE0001004UL))
+#define SYSCLK_MHZ    (144U)
+
+/* DWT cycle counter scaled by SYSCLK. CYCCNT wraps every ~29 s at 144 MHz;
+ * the elapsed cycles are accumulated here, so callers must read more often
+ * than that. */
+uint64_t hal_get_timer_us(void)
+{
+    static uint32_t last;
+    static uint64_t cycles;
+    static int started;
+    uint32_t now;
+
+    /* DWT_CTRL survives a system reset but DEMCR.TRCENA does not, so
+     * CYCCNTENA alone does not mean the counter runs */
+    if (!started) {
+        DEMCR |= DEMCR_TRCENA;
+        DWT_CTRL |= DWT_CYCCNTENA;
+        last = DWT_CYCCNT;
+        started = 1;
+    }
+    now = DWT_CYCCNT;
+    cycles += (uint32_t)(now - last);
+    last = now;
+    return cycles / SYSCLK_MHZ;
+}
+#endif
 
 void hal_init(void)
 {
