@@ -39,6 +39,7 @@ See also: [wolfBoot Product Overview](https://www.wolfssl.com/products/wolfboot/
 - [**STM32-TZ.md**](./STM32-TZ.md) - STM32 TrustZone (Armv8-M) setup and usage with wolfBoot.
 - [**Targets.md**](./Targets.md) - Supported targets and platform-specific configuration.
 - [**TPM.md**](./TPM.md) - TPM integration, measured boot, and attestation flows.
+- [**TS500.md**](./TS500.md) - Booting wolfBoot under a Microchip TS500 platform root of trust: chain of trust, signing both layers, flash layout and rollback.
 - [**Windows.md**](./Windows.md) - Barebones Windows setup without Visual Studio: LLVM/clang host compiler for VS Code or command-prompt builds.
 - [**wolfHAL.md**](./wolfHAL.md) - Using wolfHAL as an alternative portable HAL backend for clock, flash, GPIO, UART, and SPI.
 - [**wolfHSM.md**](./wolfHSM.md) - Integrating wolfHSM with wolfBoot for secure key operations.
