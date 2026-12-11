@@ -2693,6 +2693,15 @@ endif
 
 ifeq ($(TZEN),1)
   CFLAGS+=-DTZEN
+  # non-secure application data outside the partitions (STM32L5/U5/H5):
+  # a SAU window the non-secure image may read and program
+  ifneq ($(WOLFBOOT_NS_DATA_ADDRESS),)
+    ifeq ($(WOLFBOOT_NS_DATA_SIZE),)
+      $(error WOLFBOOT_NS_DATA_ADDRESS requires WOLFBOOT_NS_DATA_SIZE)
+    endif
+    CFLAGS+=-DWOLFBOOT_NS_DATA_ADDRESS=$(WOLFBOOT_NS_DATA_ADDRESS)
+    CFLAGS+=-DWOLFBOOT_NS_DATA_SIZE=$(WOLFBOOT_NS_DATA_SIZE)
+  endif
 endif
 
 ifeq ($(WOLFBOOT_SECURE_APP),1)

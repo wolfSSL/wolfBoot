@@ -238,6 +238,8 @@ TESTS+=unit-stm32l5-write
 TESTS+=unit-stm32u5-write
 TESTS+=unit-stm32c0-write
 TESTS+=unit-stm32h7s-write
+TESTS+=unit-stm32-tz-nsdata unit-stm32-tz-nsdata-salias
+TESTS+=unit-stm32-tz-nsdata-none unit-stm32-tz-nsdata-sapp
 TESTS+=unit-nvm-cache-scrub
 TESTS+=unit-nvm-journal unit-nvm-journal-ecc
 TESTS+=unit-nvm-journal-dual unit-nvm-journal-dual-ecc
@@ -383,6 +385,8 @@ run: $(TESTS)
 		WOLFBOOT_SECTOR_SIZE=0x400 ./$$unit || exit 1; \
 	done
 	./test-secure-handoff-config.sh
+	./test-stm32-tz-nsdata-config.sh
+	../scripts/test-set-stm32-tz-option-bytes.sh
 	python3 unit-sign-delta-tlv.py || exit 1
 	python3 unit-sign-delta-cert-inv-off.py || exit 1
 	python3 unit-sign-delta-basehash-cleanup.py || exit 1
@@ -2813,6 +2817,26 @@ stm32u5_write_extract.h: ../../hal/stm32u5.c
 
 unit-stm32u5-write: unit-stm32u5-write.c stm32u5_write_extract.h
 	gcc -o $@ unit-stm32u5-write.c $(CFLAGS) $(LDFLAGS)
+
+# The STM32 TrustZone non-secure data window (SAU region 5), on the
+# stm32h5-tz layout: the address in either alias, no window, and a secure
+# application, which gets none. test-stm32-tz-nsdata-config.sh checks the
+# placements the build refuses.
+STM32_TZ_NSDATA=-DWOLFBOOT_NS_DATA_SIZE=0x6000
+unit-stm32-tz-nsdata: unit-stm32-tz-nsdata.c ../../hal/stm32_tz.c
+	gcc -o $@ unit-stm32-tz-nsdata.c -I../.. $(CFLAGS) $(STM32_TZ_NSDATA) \
+		-DWOLFBOOT_NS_DATA_ADDRESS=0x081A2000 $(LDFLAGS)
+
+unit-stm32-tz-nsdata-salias: unit-stm32-tz-nsdata.c ../../hal/stm32_tz.c
+	gcc -o $@ unit-stm32-tz-nsdata.c -I../.. $(CFLAGS) $(STM32_TZ_NSDATA) \
+		-DWOLFBOOT_NS_DATA_ADDRESS=0x0C1A2000 $(LDFLAGS)
+
+unit-stm32-tz-nsdata-none: unit-stm32-tz-nsdata.c ../../hal/stm32_tz.c
+	gcc -o $@ unit-stm32-tz-nsdata.c -I../.. $(CFLAGS) $(LDFLAGS)
+
+unit-stm32-tz-nsdata-sapp: unit-stm32-tz-nsdata.c ../../hal/stm32_tz.c
+	gcc -o $@ unit-stm32-tz-nsdata.c -I../.. $(CFLAGS) $(STM32_TZ_NSDATA) \
+		-DWOLFBOOT_NS_DATA_ADDRESS=0x081A2000 -DWOLFBOOT_SECURE_APP $(LDFLAGS)
 
 # unit-nvm-cache-scrub runs the real trailer_write() and
 # partition_magic_write() from src/libwolfboot.c (under

@@ -1411,6 +1411,11 @@ The example configuration for this scenario is available in [/config/examples/st
 
 For a full list of all the option bytes tested with this configuration, refer to [STM32-TZ.md](/docs/STM32-TZ.md).
 
+A non-secure application that keeps data in flash above the partitions (for
+example device credentials) names the area with `WOLFBOOT_NS_DATA_ADDRESS` and
+`WOLFBOOT_NS_DATA_SIZE` in `.config`; see
+[Non-secure data outside the partitions](/docs/STM32-TZ.md#non-secure-data-outside-the-partitions).
+
 You can use the "update" command and XMODEM to send a newly signed update (see docs/flash-OTP.md) or use the steps below using the STM32_Programmer:
 
 ```sh

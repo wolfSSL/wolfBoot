@@ -100,6 +100,37 @@ wolfBoot provides a few Non-Secure Callable functions to allow a non-secure
 application to perform certain operations that must be run from the secure
 domain. For more information, see [API](API.md#nsc-api).
 
+### Non-secure data outside the partitions
+
+The SAU windows wolfBoot opens for the non-secure application cover the boot
+partition, the non-secure RAM, the peripherals and the NSC area. An
+application that keeps data in flash outside the partitions (device
+credentials, settings, a key blob) names that area in `.config` and wolfBoot
+adds a SAU region for it on STM32L5, STM32U5 and STM32H5:
+
+```
+WOLFBOOT_NS_DATA_ADDRESS?=0x081A2000
+WOLFBOOT_NS_DATA_SIZE?=0x6000
+```
+
+Both must be multiples of 32 bytes (the SAU granularity), and the area must
+lie above wolfBoot, inside internal flash and clear of the boot, update and
+swap partitions; the build stops otherwise. Flash is erased a whole page at a
+time (8 KB on STM32H5 and STM32U5, 2 KB on STM32L5 in the dual-bank mode
+wolfBoot uses), so an area the application rewrites should start and end on
+page boundaries and have its pages to itself, the last one included when the
+data ends partway through it. The same pages must be non-secure in the flash
+watermark option bytes (`SECWM`), which wolfBoot does not change at run
+time. On STM32H5 the area starts on a sector boundary above the swap
+partition in bank 2, so `SECWM2_END` stops at the sector before it (`0x50`
+for the example above with `stm32h5.config`); on STM32L5 and STM32U5 bank 2
+is already non-secure. `tools/scripts/set-stm32-tz-option-bytes.sh` takes
+the two variables into account and refuses an STM32H5 area that would leave
+part of the update or swap partition non-secure. The application then reads the area
+through its non-secure alias and programs it through the non-secure flash
+registers. A `WOLFBOOT_SECURE_APP` build has no non-secure application and
+opens no window.
+
 ### Example using STM32L552
 
   - Copy the example configuration for STM32-L5 with support for wolfCrypt in
