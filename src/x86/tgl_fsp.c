@@ -99,7 +99,7 @@
 #define GPIO_MODE_SHIFT 10
 #define GPIO_MODE_MASK (0x7) << GPIO_MODE_SHIFT
 #define GPIO_RESET_SHIFT 30
-#define GPIO_RESET_MASK (0x3) << GPIO_RESET_SHIFT
+#define GPIO_RESET_MASK ((0x3U) << GPIO_RESET_SHIFT)
 #define GPIO_DIR_SHIFT (0x8)
 #define GPIO_DIR_MASK (0x3) << GPIO_DIR_SHIFT
 #define GPIO_RXINV_SHIFT (23)
@@ -1039,11 +1039,30 @@ int fsp_machine_update_s_parameters(uint8_t *default_s_params)
     memset(upd->PcieRpHotPlug, 0, sizeof(upd->PcieRpHotPlug));
     memset(upd->CpuPcieRpHotPlug, 0, sizeof(upd->CpuPcieRpHotPlug));
 #ifdef TARGET_nai_68int6
+#ifdef WOLFBOOT_NAI_68INT6H
+    /* As the stock BIOS: hot-plug on PCH root ports 1-9 and 16 and on CPU
+     * PEG10, so FSP-S keeps the empty backplane ports enabled. Port 16 is
+     * in use, so it gets the same power settings as ports 1-12. */
+    for (i = 0; i < 9; i++)
+        upd->PcieRpHotPlug[i] = 1;
+    upd->PcieRpHotPlug[15] = 1;
+    upd->CpuPcieRpHotPlug[1] = 1;
+    upd->PcieRpClkReqDetect[15] = upd->PcieRpClkReqDetect[0];
+    upd->PcieRpAdvancedErrorReporting[15] =
+        upd->PcieRpAdvancedErrorReporting[0];
+    upd->PcieRpMaxPayload[15] = upd->PcieRpMaxPayload[0];
+    upd->PcieRpAspm[15] = upd->PcieRpAspm[0];
+    upd->PcieRpL1Substates[15] = upd->PcieRpL1Substates[0];
+    upd->PcieRpLtrEnable[15] = upd->PcieRpLtrEnable[0];
+    upd->PcieRpLtrMaxSnoopLatency[15] = upd->PcieRpLtrMaxSnoopLatency[0];
+    upd->PcieRpLtrMaxNoSnoopLatency[15] = upd->PcieRpLtrMaxNoSnoopLatency[0];
+#else
     /* As the stock BIOS: hot-plug on PCH root ports 5, 9 and 10, so FSP-S
      * keeps a port without a link (10 on a bare board) enabled */
     upd->PcieRpHotPlug[4] = 1;
     upd->PcieRpHotPlug[8] = 1;
     upd->PcieRpHotPlug[9] = 1;
+#endif
     upd->Eist = FSP_INTEL_SPEED_STEP;
     upd->Hwp = FSP_INTEL_SPEED_SHIFT;
     upd->Cx = FSP_C_STATES;
@@ -1051,6 +1070,16 @@ int fsp_machine_update_s_parameters(uint8_t *default_s_params)
     upd->ThermalMonitor = FSP_THERMAL_THROTTLING;
     /* I2C0 (PCI mode) carries the board EEPROMs and the watchdog RTC */
     upd->SerialIoI2cMode[0] = 1;
+#ifdef WOLFBOOT_NAI_68INT6H
+    upd->SerialIoI2cMode[1] = 1;
+    upd->SerialIoI2cMode[2] = 1;
+    upd->SerialIoI2cMode[4] = 1;
+    /* The UART0 pin-mux values above encode PCH-LP pads */
+    upd->SerialIoUartRtsPinMuxPolicy[0] = 0;
+    upd->SerialIoUartCtsPinMuxPolicy[0] = 0;
+    upd->SerialIoUartRxPinMuxPolicy[0] = 0;
+    upd->SerialIoUartTxPinMuxPolicy[0] = 0;
+#endif
 #endif
     return 0;
 }
@@ -1577,7 +1606,7 @@ static void tgl_gpio_configure(const struct tgl_gpio_conf *gpio)
     }
     if (gpio->flags & GPIO_SET_RESET) {
         dw0 &= ~(GPIO_RESET_MASK);
-        dw0 |= gpio->gpio_reset << GPIO_RESET_SHIFT;
+        dw0 |= (uint32_t)gpio->gpio_reset << GPIO_RESET_SHIFT;
     }
     if (gpio->flags & GPIO_SET_DIRECTION) {
         dw0 &= ~(GPIO_DIR_MASK);
@@ -1594,6 +1623,10 @@ static void tgl_gpio_configure(const struct tgl_gpio_conf *gpio)
     if (gpio->flags & GPIO_SET_RXEVCONF) {
         dw0 &= ~(GPIO_RXEVCONF_MASK);
         dw0 |= gpio->gpio_rxevconf << GPIO_RXEVCONF_SHIFT;
+    }
+    if (gpio->flags & GPIO_SET_RXINV) {
+        dw0 &= ~(GPIO_RXINV_MASK);
+        dw0 |= (uint32_t)gpio->gpio_rxinv << GPIO_RXINV_SHIFT;
     }
     if (gpio->flags & GPIO_SET_TX) {
         dw0 &= ~GPIO_TX_STATE;
@@ -1827,6 +1860,13 @@ int fsp_machine_update_m_parameters(uint8_t *default_m_params,
     new_udp->FspmConfig.HyperThreading = FSP_HYPERTHREADING;
     new_udp->FspmConfig.BootFrequency = FSP_BOOT_PERFORMANCE_MODE;
     new_udp->FspmConfig.Ibecc = FSP_IN_BAND_ECC;
+#ifdef WOLFBOOT_NAI_68INT6H
+    /* As the stock 68INT6H BIOS: PCH root ports 1-10 and 16; no ISH */
+    new_udp->FspmConfig.PcieRpEnableMask = 0x000083FF;
+    new_udp->FspmConfig.PchIshEnable = 0;
+    /* Board DQ routing; FspMemInit fails 0x80000007 without it */
+    new_udp->FspmConfig.DqPinsInterleaved = 1;
+#endif
 #endif
 
     return 0;
@@ -1866,7 +1906,7 @@ int fsp_pre_silicon_init_cb(void)
     return 0;
 }
 
-#ifdef TARGET_nai_68int6
+#ifdef WOLFBOOT_NAI_68INT6
 #define NAI_PCIE_RDY_POLL_MS 50
 #define NAI_PCIE_RDY_TIMEOUT_MS (5000 + NAI_68INT6_FPGA_READY_DELAY_S * 1000)
 
@@ -1904,11 +1944,11 @@ static void nai_pcie_ready(void)
     wolfBoot_printf("PCIe 00:06.0: %s (0x%x)\r\n",
                     (id & 0xffff) == 0xffff ? "absent" : "present", id);
 }
-#endif /* TARGET_nai_68int6 */
+#endif /* WOLFBOOT_NAI_68INT6 */
 
 int fsp_pre_pci_enum_cb(void)
 {
-#ifdef TARGET_nai_68int6
+#ifdef WOLFBOOT_NAI_68INT6
     nai_pcie_ready();
 #endif
     return 0;

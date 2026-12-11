@@ -88,3 +88,4 @@ Bring the module up on the simulator (`config/examples/sim-fips.config`) first -
 
 - [Targets.md](Targets.md) - Raspberry Pi Compute Module 4 (BCM2711) target. FIPS 140-3 authenticated boot (module operational -> SHA-384 integrity -> ECDSA-P384 verify seeded by the BCM2711 hardware TRNG -> handoff) is validated on CM4 hardware.
 - [Targets.md](Targets.md) - Raspberry Pi Compute Module 5 (BCM2712) target. The same FIPS 140-3 authenticated boot is validated on CM5 hardware, seeded by the BCM2712 RNG200.
+- [Targets.md](Targets.md) - NAI 68INT6 / 68INT6H (Intel Tiger Lake, x86 FSP) targets. Stage 2 runs the module, seeded by `RDSEED`; validated on 68INT6H hardware.

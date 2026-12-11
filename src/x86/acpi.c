@@ -40,7 +40,11 @@
 #define ACPI_LAPIC_ADDR   0xFEE00000UL
 #define ACPI_IOAPIC_ADDR  0xFEC00000UL
 #define ACPI_IOAPIC_ID    0x02
+#ifdef MP_CPU_NUM_ENTRY
+#define ACPI_CPU_MAX      MP_CPU_NUM_ENTRY
+#else
 #define ACPI_CPU_MAX      8
+#endif
 
 /* MADT subtable types. */
 #define MADT_TYPE_LAPIC     0

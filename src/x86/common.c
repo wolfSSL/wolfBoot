@@ -610,4 +610,84 @@ int x86_run_fsp_32bit(void* api, void* arg)
    return 0;
 }
 #endif /* !STAGE1 */
+
+#if defined(HAVE_FIPS) && !defined(BUILD_LOADER_STAGE1)
+#include <stdarg.h>
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfssl/wolfcrypt/memory.h>
+
+#if !defined(__x86_64__)
+#error FIPS=1 on x86 needs a 64-bit stage 2 (64BIT=1)
+#endif
+
+#define CPUID_EXT_FEATURES 0x7
+#define CPUID_EBX_RDSEED (1 << 18)
+/* Intel SDM: RDSEED may underflow under load, retry with PAUSE in between */
+#define RDSEED_RETRIES 100000
+
+/**
+ * @brief Entropy seed for the wolfCrypt FIPS DRBG, from the RDSEED
+ * instruction (the CPU's SP 800-90B conditioned entropy source).
+ *
+ * @param output Buffer to fill.
+ * @param sz Number of bytes to write.
+ * @return 0 on success, -1 if RDSEED is missing or returns no data.
+ */
+int wolfBoot_fips_seed(unsigned char* output, unsigned int sz)
+{
+    uint32_t eax = 0, ebx = 0;
+    uint64_t val = 0;
+    unsigned char ok;
+    unsigned int pos = 0;
+    unsigned int i, n, tries;
+    int ret = 0;
+
+    cpuid(0, &eax, NULL, NULL, NULL);
+    if (eax < CPUID_EXT_FEATURES)
+        return -1;
+    cpuid_subleaf(CPUID_EXT_FEATURES, 0, &eax, &ebx);
+    if ((ebx & CPUID_EBX_RDSEED) == 0)
+        return -1;
+    while (pos < sz && ret == 0) {
+        ok = 0;
+        for (tries = 0; tries < RDSEED_RETRIES && !ok; tries++) {
+            __asm__ __volatile__ ("rdseed %0\n"
+                                  "setc %1\n"
+                                  : "=r"(val), "=qm"(ok) : : "cc");
+            if (!ok)
+                __asm__ __volatile__ ("pause");
+        }
+        if (!ok) {
+            ret = -1;
+            break;
+        }
+        n = (sz - pos) < sizeof(val) ? (sz - pos) : (unsigned int)sizeof(val);
+        for (i = 0; i < n; i++)
+            output[pos++] = (unsigned char)(val >> (i * 8));
+    }
+    wc_ForceZero(&val, sizeof(val));
+    return ret;
+}
+
+/* The FIPS module calls printf(); wolfBoot links no libc. snprintf() is in
+ * src/string.c (WOLFBOOT_SNPRINTF). */
+#if defined(PRINTF_ENABLED) && (defined(DEBUG_UART) || defined(DEBUG_RTT))
+void log_vprintf(const char* fmt, va_list argp);
+#define X86_FIPS_HAVE_LOG
+#endif
+
+int printf(const char* fmt, ...)
+{
+#ifdef X86_FIPS_HAVE_LOG
+    va_list argp;
+
+    va_start(argp, fmt);
+    log_vprintf(fmt, argp);
+    va_end(argp);
+#else
+    (void)fmt;
+#endif
+    return 0;
+}
+#endif /* HAVE_FIPS && !BUILD_LOADER_STAGE1 */
 #endif /* COMMON_H_ */
