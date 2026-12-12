@@ -255,6 +255,55 @@ START_TEST(test_ps_set_get_info_remove_success_path)
 }
 END_TEST
 
+/* The requests exactly as the non-secure client (zephyr/src/arm_tee_ps_api.c)
+ * builds them: 32-bit offset and storage info, whatever the host's size_t. */
+START_TEST(test_ps_client_wire_format)
+{
+    struct {
+        uint32_t capacity;
+        uint32_t size;
+        uint32_t flags;
+    } client_info;
+    psa_storage_uid_t uid = 0x5A5A5A5AU;
+    uint32_t offset = 2;
+    uint8_t read_buf[4] = {0};
+    psa_invec get_in[2];
+    psa_invec info_in[1];
+    psa_outvec get_out[1];
+    psa_outvec info_out[1];
+
+    reset_ps_state();
+    g_ps_entries[0].uid = uid;
+    g_ps_entries[0].size = 4;
+    g_ps_entries[0].in_use = 1;
+    memcpy(g_ps_entries[0].data, "\x01\x02\x03\x04", 4);
+
+    get_in[0].base = &uid;
+    get_in[0].len = sizeof(uid);
+    get_in[1].base = &offset;
+    get_in[1].len = sizeof(offset);
+    get_out[0].base = read_buf;
+    get_out[0].len = sizeof(read_buf);
+    ck_assert_int_eq(
+        arm_tee_psa_test_ps_dispatch(ARM_TEE_PS_GET, get_in, 2, get_out, 1),
+        PSA_SUCCESS);
+    ck_assert_uint_eq(get_out[0].len, 2);
+    ck_assert_mem_eq(read_buf, "\x03\x04", 2);
+
+    memset(&client_info, 0, sizeof(client_info));
+    info_in[0].base = &uid;
+    info_in[0].len = sizeof(uid);
+    info_out[0].base = &client_info;
+    info_out[0].len = sizeof(client_info);
+    ck_assert_int_eq(
+        arm_tee_psa_test_ps_dispatch(ARM_TEE_PS_GET_INFO, info_in, 1, info_out, 1),
+        PSA_SUCCESS);
+    ck_assert_uint_eq(info_out[0].len, sizeof(client_info));
+    ck_assert_uint_eq(client_info.capacity, WOLFBOOT_PS_MAX_DATA);
+    ck_assert_uint_eq(client_info.size, 4);
+}
+END_TEST
+
 START_TEST(test_psa_call_rejects_secure_zero_len_outvec)
 {
     psa_outvec out_vec[1];
@@ -327,6 +376,7 @@ Suite *arm_tee_psa_ipc_suite(void)
     tcase_add_test(tc, test_ps_get_info_rejects_short_uid_vector);
     tcase_add_test(tc, test_ps_remove_rejects_short_uid_vector);
     tcase_add_test(tc, test_ps_set_get_info_remove_success_path);
+    tcase_add_test(tc, test_ps_client_wire_format);
     tcase_add_test(tc, test_psa_call_rejects_secure_zero_len_outvec);
     tcase_add_test(tc, test_ps_get_support_rejects_short_outvec);
     tcase_add_test(tc, test_ps_get_support_success_path);
