@@ -51,8 +51,12 @@ uint32_t mock_uart_put(CySCB_Type *base, uint32_t data);
 #define MOCK_TX_MAX    64
 #define ROW            PSOC6_FLASH_ROW_SIZE
 #define SUBSECTOR      (ROW * 8U)
-#define SECTOR         (ROW * 512U)
+#define SECTOR         (ROW * CPUSS_FLASHC_SONOS_MAIN_ROWS)
+#ifdef CY8C6244LQI_S4D92
+#define TEST_ROW       0x10020000U
+#else
 #define TEST_ROW       0x10040000U
+#endif
 
 enum { OP_WRITE, OP_PROGRAM, OP_ERASE_ROW, OP_ERASE_SUBSECTOR,
     OP_ERASE_SECTOR };
@@ -65,7 +69,7 @@ SCB_Type mock_scb;
 SysTick_Type mock_systick;
 
 static uint8_t mock_main[PSOC6_FLASH_SIZE];
-static uint8_t mock_wflash[PSOC6_WFLASH_SIZE];
+static uint8_t mock_wflash[PSOC6_WFLASH_SIZE + 1U];
 static struct {
     int op;
     uint32_t addr;
@@ -219,7 +223,7 @@ START_TEST(test_range_ok)
     ck_assert_int_eq(psoc6_flash_range_ok(PSOC6_FLASH_BASE + ROW,
         0xFFFFFFFFU), 0);
     ck_assert_int_eq(psoc6_flash_range_ok(PSOC6_WFLASH_BASE,
-        PSOC6_WFLASH_SIZE), 1);
+        PSOC6_WFLASH_SIZE), PSOC6_WFLASH_SIZE > 0U);
     ck_assert_int_eq(psoc6_flash_range_ok(PSOC6_WFLASH_BASE,
         PSOC6_WFLASH_SIZE + 1U), 0);
     /* The second-bank alias is only valid with DUALBANK_SWAP */
@@ -361,25 +365,39 @@ START_TEST(test_write_work_flash)
 {
     uint8_t data[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
 
+#ifdef CY8C6244LQI_S4D92
+    /* No work flash on this device */
+    ck_assert_int_eq(hal_flash_write(PSOC6_WFLASH_BASE + 4U, data,
+        sizeof(data)), -1);
+    ck_assert_int_eq(n_ops, 0);
+#else
     ck_assert_int_eq(hal_flash_write(PSOC6_WFLASH_BASE + 4U, data,
         sizeof(data)), 0);
     ck_assert_int_eq(n_ops, 1);
     ck_assert_uint_eq(ops[0].addr, PSOC6_WFLASH_BASE);
     ck_assert_mem_eq(mock_phys(PSOC6_WFLASH_BASE + 4U), data, sizeof(data));
+#endif
 }
 END_TEST
 
 START_TEST(test_erase_picks_largest_unit)
 {
-    fill(TEST_ROW, 1, SECTOR + SUBSECTOR + ROW);
-    ck_assert_int_eq(hal_flash_erase(TEST_ROW, SECTOR + SUBSECTOR + ROW), 0);
+#ifdef CY8C6244LQI_S4D92
+    /* Only the first sector leaves room for the trailing subsector and row */
+    const uint32_t base = PSOC6_FLASH_BASE;
+#else
+    const uint32_t base = TEST_ROW;
+#endif
+
+    fill(base, 1, SECTOR + SUBSECTOR + ROW);
+    ck_assert_int_eq(hal_flash_erase(base, SECTOR + SUBSECTOR + ROW), 0);
     ck_assert_int_eq(n_ops, 3);
     ck_assert_int_eq(ops[0].op, OP_ERASE_SECTOR);
-    ck_assert_uint_eq(ops[0].addr, TEST_ROW);
+    ck_assert_uint_eq(ops[0].addr, base);
     ck_assert_int_eq(ops[1].op, OP_ERASE_SUBSECTOR);
-    ck_assert_uint_eq(ops[1].addr, TEST_ROW + SECTOR);
+    ck_assert_uint_eq(ops[1].addr, base + SECTOR);
     ck_assert_int_eq(ops[2].op, OP_ERASE_ROW);
-    ck_assert_uint_eq(ops[2].addr, TEST_ROW + SECTOR + SUBSECTOR);
+    ck_assert_uint_eq(ops[2].addr, base + SECTOR + SUBSECTOR);
     ck_assert_int_eq(cache_clears, 1);
 }
 END_TEST

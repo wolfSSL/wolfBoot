@@ -333,6 +333,7 @@ endif
 PSOC6_LIBS?=
 ifneq ($(wildcard $(PSOC6_LIBS)/mtb-pdl-cat1/drivers/include/cy_flash.h),)
 TESTS+=unit-psoc6-flash
+TESTS+=unit-psoc6-flash-s4
 TESTS+=unit-psoc6-qspi
 TESTS+=unit-psoc6-boot
 else
@@ -3047,8 +3048,9 @@ unit-rw612-uart: unit-rw612-uart.c ../../hal/rw612.c
 		-isystem $(MCUXSDK)/drivers/flexcomm/usart $(CFLAGS) $(LDFLAGS)
 
 PSOC6_PDL=$(PSOC6_LIBS)/mtb-pdl-cat1
+PSOC6_TEST_DEVICE=-DCY8C624ABZI_S2D44 -DPSOC6_BOARD_CY8CEVAL_062S2
 PSOC6_TEST_INC=-U__ARM_ARCH -D__ARM_ARCH=6 -D__ARM_ARCH_6M__=1 \
-	-DCY8C624ABZI_S2D44 -DPSOC6_BOARD_CY8CEVAL_062S2 \
+	$(PSOC6_TEST_DEVICE) \
 	-DCY_CUSTOM_ASSERT_HANDLER -Icmsis_stub -I../.. \
 	-isystem $(PSOC6_PDL)/drivers/include \
 	-isystem $(PSOC6_PDL)/devices/COMPONENT_CAT1A/include \
@@ -3058,6 +3060,11 @@ PSOC6_TEST_INC=-U__ARM_ARCH -D__ARM_ARCH=6 -D__ARM_ARCH_6M__=1 \
 PSOC6_TEST_DEPS=../../hal/psoc6.c ../../hal/psoc6.h cmsis_stub/core_cm0plus.h
 
 unit-psoc6-flash: unit-psoc6-flash.c $(PSOC6_TEST_DEPS)
+	gcc -o $@ unit-psoc6-flash.c -DDEBUG_UART -DRAM_CODE $(PSOC6_TEST_INC) \
+		$(CFLAGS) $(LDFLAGS)
+
+unit-psoc6-flash-s4: PSOC6_TEST_DEVICE=-DCY8C6244LQI_S4D92 -DPSOC6_BOARD_CY8CKIT_062S4
+unit-psoc6-flash-s4: unit-psoc6-flash.c $(PSOC6_TEST_DEPS)
 	gcc -o $@ unit-psoc6-flash.c -DDEBUG_UART -DRAM_CODE $(PSOC6_TEST_INC) \
 		$(CFLAGS) $(LDFLAGS)
 
@@ -3200,7 +3207,7 @@ CONDITIONAL_TESTS:=unit-efi-x86-open-image unit-linux-loader-e820 \
 	unit-linux-loader-syssize unit-flash-write-mcxa unit-rw612-flash \
 	unit-rw612-tz unit-rw612-uart unit-mcxw-flash unit-mcxw-tz \
 	unit-lpc55s69-flash unit-lpc55s69-tz unit-lpc55s69-uart unit-lpc55s69-puf \
-	unit-psoc6-flash unit-psoc6-qspi unit-psoc6-boot
+	unit-psoc6-flash unit-psoc6-flash-s4 unit-psoc6-qspi unit-psoc6-boot
 
 clean: covclean
 	rm -f $(TESTS) $(CONDITIONAL_TESTS) $(GENERATED_SRC) *.o *.gcno *.gcda \

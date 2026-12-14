@@ -33,6 +33,17 @@
 #include "printf.h"
 #include "hal/psoc6.h"
 
+#ifdef WOLFCRYPT_TEST
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfcrypt/test/test.h>
+int wolfcrypt_test(void *args);
+#endif
+#ifdef WOLFCRYPT_BENCHMARK
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfcrypt/benchmark/benchmark.h>
+int benchmark_test(void *args);
+#endif
+
 #ifdef PSOC6_CM4_APP
 #define APP_CORE "CM4"
 #else
@@ -65,6 +76,19 @@ void main(void)
             boot_ver);
         Cy_GPIO_Write(PSOC6_LED_PORT, PSOC6_LED_PIN, PSOC6_LED_ON);
     }
+
+#ifdef WOLFCRYPT_TEST
+    wolfBoot_printf("Running wolfCrypt tests...\n");
+    wolfCrypt_Init();
+    wolfcrypt_test(NULL);
+    wolfCrypt_Cleanup();
+#endif
+#ifdef WOLFCRYPT_BENCHMARK
+    wolfBoot_printf("Running wolfCrypt benchmarks...\n");
+    wolfCrypt_Init();
+    benchmark_test(NULL);
+    wolfCrypt_Cleanup();
+#endif
 
     while (1) {
         __WFI();

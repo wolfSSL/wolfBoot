@@ -2752,6 +2752,28 @@ ifeq ($(TARGET),psoc6)
     ifneq ($(NVM_FLASH_WRITEONCE),1)
         $(error TARGET=psoc6 requires NVM_FLASH_WRITEONCE=1)
     endif
+    # The last 2 KB of SRAM are reserved for the boot ROM's system calls
+    ifeq ($(PSOC6_BOARD),CY8CKIT_062S4)
+        PSOC6_DEVICE:=CY8C6244LQI_S4D92
+        PSOC6_RAM_SIZE:=0x1F800
+        PSOC6_CM4_RAM_ADDRESS:=0x08010000
+        PSOC6_CM4_RAM_SIZE:=0xF800
+        ifeq ($(PSOC6_CM4_APP),1)
+            PSOC6_RAM_SIZE:=0x10000
+        endif
+        ifeq ($(DUALBANK_SWAP),1)
+            $(error PSOC6_BOARD=CY8CKIT_062S4 does not support DUALBANK_SWAP=1: \
+                the CY8C6244 has no work flash for the bank record)
+        endif
+        ifeq ($(EXT_FLASH),1)
+            $(error PSOC6_BOARD=CY8CKIT_062S4 does not support EXT_FLASH=1)
+        endif
+    else
+        PSOC6_DEVICE:=CY8C624ABZI_S2D44
+        PSOC6_RAM_SIZE:=0x60000
+        PSOC6_CM4_RAM_ADDRESS:=0x08060000
+        PSOC6_CM4_RAM_SIZE:=0x9F800
+    endif
     CYPRESS_PDL_DEV:=$(CYPRESS_PDL)/devices/COMPONENT_CAT1A
     CYPRESS_PDL_TEMPLATE:=$(CYPRESS_TEMPLATE_LIB)/files/templates/cat1a/COMPONENT_MTB
     PSOC6_LIB_FILES:=$(CYPRESS_PDL_DEV)/include/cy_device_headers.h \
@@ -2817,7 +2839,7 @@ ifeq ($(TARGET),psoc6)
         -I$(CYPRESS_PDL_TEMPLATE) \
         -I$(CYPRESS_CMSIS)/Core/Include \
         -I$(CYPRESS_CORE_LIB)/include \
-        -DCY8C624ABZI_S2D44 \
+        -D$(PSOC6_DEVICE) \
         -DPSOC6_BOARD_$(PSOC6_BOARD)
     ARCH_FLASH_OFFSET=0x10000000
     # Copies then program whole erased rows instead of rewriting half rows

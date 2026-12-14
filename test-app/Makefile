@@ -380,10 +380,15 @@ ifeq ($(WOLFCRYPT_SUPPORT),1)
     # SP Cortex M
     ifneq ($(filter ARM ARM_BE,$(ARCH)),)
       ifeq ($(SPMATH),1)
-        APP_OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sp_cortexm.o
+        ifeq ($(CORTEX_M0),1)
+          APP_OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sp_armthumb.o
+        else
+          APP_OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sp_cortexm.o
+        endif
       endif
 
-      ifneq ($(NO_ARM_ASM),1)
+      # The wolfCrypt assembly is Thumb-2, which ARMv6-M does not have
+      ifeq ($(filter 1,$(NO_ARM_ASM) $(CORTEX_M0)),)
         APP_OBJS+= \
               $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/port/arm/thumb2-aes-asm_c.o \
               $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/port/arm/thumb2-sha256-asm_c.o \
@@ -1645,6 +1650,14 @@ ifeq ($(TARGET),psoc6)
   ifeq ($(EXT_FLASH),1)
     PSOC6_APP_SRCS+=$(PSOC6_SMIF_OBJS:.o=.c)
   endif
+  ifeq ($(WOLFCRYPT_SUPPORT),1)
+    PSOC6_APP_SRCS+=$(CYPRESS_PDL)/drivers/source/cy_tcpwm_counter.c
+    LDFLAGS+=-Wl,--defsym=_Min_Heap_Size=0x8000
+    ifneq ($(PSOC6_CRYPTO),0)
+      APP_OBJS+=$(PSOC6_CRYPTO_OBJS)
+      APP_OBJS+=$(CYPRESS_PDL)/drivers/source/cy_crypto_core_aes_v2.o
+    endif
+  endif
   ifeq ($(PSOC6_CM4_APP),1)
     LSCRIPT_TEMPLATE:=ARM-psoc6-cm4.ld
     CFLAGS+=-mcpu=cortex-m4
@@ -2189,6 +2202,9 @@ endif
 		sed -e "s/@WOLFBOOT_PARTITION_SIZE@/$(WOLFBOOT_PARTITION_SIZE)/g" | \
 		sed -e "s/@WOLFBOOT_PARTITION_UPDATE_ADDRESS@/$(WOLFBOOT_PARTITION_UPDATE_ADDRESS)/g" | \
 		sed -e "s/@WOLFBOOT_PARTITION_SWAP_ADDRESS@/$(WOLFBOOT_PARTITION_SWAP_ADDRESS)/g" | \
+		sed -e "s/@PSOC6_RAM_SIZE@/$(PSOC6_RAM_SIZE)/g" | \
+		sed -e "s/@PSOC6_CM4_RAM_ADDRESS@/$(PSOC6_CM4_RAM_ADDRESS)/g" | \
+		sed -e "s/@PSOC6_CM4_RAM_SIZE@/$(PSOC6_CM4_RAM_SIZE)/g" | \
 		sed -e "s/@TEST_APP_STACK_SIZE@/$(TEST_APP_STACK_SIZE)/g" | \
 		sed -e "s/@TEST_APP_HEAP_SIZE@/$(TEST_APP_HEAP_SIZE)/g" \
 		> $(@)

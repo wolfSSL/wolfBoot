@@ -85,6 +85,40 @@ jobs:
       config-file: ./config/examples/cypsoc6-qspi.config
       make-args: PSOC6_BOARD=CY8CEVAL_062S2 PSOC6_CM4_APP=1 IMAGE_HEADER_SIZE=1024
 
+  cy8ckit_062s4_test:
+    uses: ./.github/workflows/test-build-psoc6.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/cy8ckit-062s4.config
+
+  cy8ckit_062s4_ramcode_test:
+    uses: ./.github/workflows/test-build-psoc6.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/cy8ckit-062s4.config
+      make-args: RAM_CODE=1 PSOC6_CRYPTO=1
+      ramcode-check: true
+
+  cy8ckit_062s4_cm4_test:
+    uses: ./.github/workflows/test-build-psoc6.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/cy8ckit-062s4.config
+      make-args: PSOC6_CM4_APP=1 IMAGE_HEADER_SIZE=1024
+
+  cy8ckit_062s4_wolfcrypt_test:
+    uses: ./.github/workflows/test-build-psoc6.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/cy8ckit-062s4-wolfcrypt.config
+
+  cy8ckit_062s4_wolfcrypt_hw_test:
+    uses: ./.github/workflows/test-build-psoc6.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/cy8ckit-062s4-wolfcrypt.config
+      make-args: PSOC6_CRYPTO=1
+
   hifive1_test:
     uses: ./.github/workflows/test-build-riscv.yml
     with:
