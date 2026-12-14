@@ -81,6 +81,13 @@ IMAGE_SIGNATURE_SIZE=2420
 IMAGE_HEADER_SIZE?=4840
 ```
 
+`make` passes these values to the sign tool for the test application. The sign tool does not read `.config`, so set `IMAGE_HEADER_SIZE` and `ML_DSA_LEVEL` in the environment when running it directly. `IMAGE_HEADER_SIZE` must match the wolfBoot build, otherwise the integrity check fails at boot. Here is an example for level 5, with wolfBoot built using `ML_DSA_LEVEL=5`, `IMAGE_SIGNATURE_SIZE=4627` and `IMAGE_HEADER_SIZE=12288`:
+
+```
+IMAGE_HEADER_SIZE=12288 ML_DSA_LEVEL=5 ./tools/keytools/sign --ml_dsa --sha3 \
+    image.bin wolfboot_signing_private_key.der 1
+```
+
 Note: The wolfcrypt implementation of ML-DSA builds to the FIPS 204 final
 standard by default. If you wish to conform to the older FIPS 204 draft
 standard, then build with `WOLFSSL_MLDSA_FIPS204_DRAFT`

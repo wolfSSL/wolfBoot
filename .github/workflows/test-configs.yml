@@ -1880,6 +1880,14 @@ jobs:
       config-file: ./config/examples/zynqmp.config
       make-args: GZIP_SMALL=1
 
+  # ML-DSA takes SHAKE from wolfCrypt while the CSU provides SHA3-384.
+  zynqmp_hw_sha3_mldsa_test:
+    uses: ./.github/workflows/test-build-aarch64.yml
+    with:
+      arch: aarch64
+      config-file: ./config/examples/zynqmp.config
+      make-args: SIGN=ML_DSA ML_DSA_LEVEL=5 HASH=SHA3 IMAGE_SIGNATURE_SIZE=4627 IMAGE_HEADER_SIZE=12288 HW_SHA3=1 NO_ARM_ASM=1
+
   # Builds that compile the read-only filesystem layer (src/disk_fs.c,
   # src/fat32.c, src/ext4.c) and the DISK_FS branches of src/update_disk.c.
   zynqmp_sdcard_fs_test:
