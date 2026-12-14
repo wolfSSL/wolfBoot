@@ -17,6 +17,10 @@ on:
         required: false
         type: boolean
         default: false
+      ram-end:
+        required: false
+        type: string
+        default: '0x08060000'
 
 jobs:
 
@@ -58,4 +62,4 @@ jobs:
         if: ${{ inputs.ramcode-check }}
         run: |
           python3 tools/scripts/check-ramcode.py --selftest
-          python3 tools/scripts/check-ramcode.py wolfboot.elf wolfBoot_self_update 0x08000000 0x08060000
+          python3 tools/scripts/check-ramcode.py wolfboot.elf wolfBoot_self_update 0x08000000 ${{ inputs.ram-end }}

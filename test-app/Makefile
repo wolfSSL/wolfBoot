@@ -1676,6 +1676,22 @@ ifeq ($(TARGET),psoc6)
   vpath %.S $(CYPRESS_PDL)/drivers/source/TOOLCHAIN_GCC_ARM
 endif
 
+ifeq ($(TARGET),xmc5200)
+  LSCRIPT_TEMPLATE:=ARM-xmc5200.ld
+  APP_OBJS+=$(XMC5200_PDL_OBJS)
+  ifeq ($(DEBUG_UART),1)
+    APP_OBJS+=$(XMC5200_UART_OBJS)
+  endif
+  ifeq ($(WOLFCRYPT_SUPPORT),1)
+    APP_OBJS+=$(CYPRESS_PDL)/drivers/source/cy_tcpwm_counter.o
+    LDFLAGS+=-Wl,--defsym=_Min_Heap_Size=0x8000
+    ifneq ($(PSOC6_CRYPTO),0)
+      APP_OBJS+=$(PSOC6_CRYPTO_OBJS)
+      APP_OBJS+=$(CYPRESS_PDL)/drivers/source/cy_crypto_core_aes_v2.o
+    endif
+  endif
+endif
+
 ifeq ($(TARGET),x86_fsp_qemu)
   APP_OBJS:=app_$(TARGET).o ../hal/x86_uart.o ../src/x86/common.o ../src/string.o
   LSCRIPT_TEMPLATE:=x86_fsp.ld

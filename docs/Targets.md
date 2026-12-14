@@ -13,6 +13,7 @@ This README describes configuration of supported targets.
 * [Infineon PSoC 6](#infineon-psoc-6)
 * [Infineon PSOC Control C3](#infineon-psoc-control-c3)
 * [Infineon PSOC Edge E8](#infineon-psoc-edge-e8)
+* [Infineon XMC5200](#infineon-xmc5200)
 * [Infineon AURIX TC3xx](#infineon-aurix-tc3xx)
 * [Infineon AURIX TC4xx](#infineon-aurix-tc4xx)
 * [Infineon XMC4700](#infineon-xmc4700)
@@ -10860,6 +10861,112 @@ tools/scripts/psoc_e8/psoc_e8_flash.sh --erase-keyvault
 ### Booting from RRAM
 
 `PSOC_E8_BOOT_RRAM=1` links wolfBoot at `0x12011400` in the RRAM user area, keeping the partitions in QSPI. Extended boot only launches it once the boot policy is reprovisioned with Infineon's Edge Protect Tools, which this port does not automate. RRAM is written in 16-byte blocks through the RRAMC indirect-write action, under the IPC and PC_LOCK locks. It has no erase, so `hal_flash_erase()` fills the range with 0xFF to read like erased NOR.
+
+## Infineon XMC5200
+
+The XMC5200 has a Cortex-M0+, a Cortex-M4F, 1088 KB of code flash and 128 KB of
+SRAM. wolfBoot and the test application run on the Cortex-M0+ at 80 MHz. The port
+was tested on the KIT_XMC52_EVK. The console is the KitProg3 USB-UART (SCB0, P0.0
+and P0.1) at 115200 8N1.
+
+The port uses the same Infineon libraries as [PSoC 6](#infineon-psoc-6). Fetch
+them once, then build:
+
+```
+tools/ci/fetch-psoc6-pdl.sh lib
+cp config/examples/xmc5200.config .config
+make
+```
+
+The build fails without these two settings:
+
+- `NO_MPU=1`: the boot ROM's flash routines run on the Cortex-M0+, and the wolfBoot
+  MPU map marks the ROM as not executable.
+- `NVM_FLASH_WRITEONCE=1`: the flash ECC allows one program per 8 bytes between
+  erases.
+
+`DUALBANK_SWAP=1` and `EXT_FLASH=1` are not supported, and wolfBoot does not start
+the Cortex-M4F.
+
+Optional make arguments:
+
+- `PSOC6_CRYPTO=1`: use the crypto block for SHA-256 and ECDSA verification. The
+  block and its wolfCrypt port are the same as on PSoC 6.
+- `RAM_CODE=1 WOLFBOOT_VERSION=<n>`: allow wolfBoot to update itself.
+- `BOOT_BENCHMARK=1`: print the time of the integrity and signature checks.
+
+### XMC5200: Flash layout
+
+The flash has 32 KB sectors up to `0x100F0000` and 8 KB sectors above it. The
+layout of `xmc5200.config` leaves 96 KB free at the end:
+
+| Region   | Address      | Size              |
+| -------- | ------------ | ----------------- |
+| wolfBoot | `0x10000000` | 64 KB             |
+| BOOT     | `0x10010000` | 448 KB            |
+| UPDATE   | `0x10080000` | 448 KB            |
+| SWAP     | `0x100F0000` | 32 KB             |
+
+### XMC5200: Loading the firmware
+
+Use the OpenOCD from the ModusToolbox Programming Tools:
+
+```
+openocd -f interface/kitprog3.cfg -f target/infineon/xmc5200.cfg \
+    -c "init; reset init; flash write_image erase factory.bin 0x10000000 bin; reset run; shutdown"
+```
+
+### XMC5200: Testing firmware update
+
+Sign version 2, write it to the UPDATE partition, and write the update trigger to
+the end of that partition:
+
+```
+tools/keytools/sign --ecc256 --sha256 test-app/image.bin wolfboot_signing_private_key.der 2
+python3 -c "open('trigger.bin','wb').write(b'\xff'*27 + b'\x70BOOT')"
+openocd -f interface/kitprog3.cfg -f target/infineon/xmc5200.cfg \
+    -c "init; reset init; flash write_image erase test-app/image_v2_signed.bin 0x10080000 bin; flash write_image erase trigger.bin 0x100EFFE0 bin; reset run; shutdown"
+```
+
+The test application confirms the update and turns on the user LED. It leaves
+versions 100 and higher unconfirmed, so the next reset rolls back to the previous
+version.
+
+### XMC5200: Debugging
+
+By default OpenOCD resets the device into the boot ROM's test mode when it
+connects. To connect to running firmware, add `-c "set ENABLE_ACQUIRE 0"` before
+the target file.
+
+### XMC5200: Boot time and wolfCrypt benchmarks
+
+`BOOT_BENCHMARK=1` measures these times for the 7 KB test application. wolfBoot is
+28 KB, or 31 KB with `PSOC6_CRYPTO=1`:
+
+| Step                | Software | `PSOC6_CRYPTO=1` |
+| ------------------- | -------- | ---------------- |
+| SHA-256 of image    | 12 ms    | under 1 ms       |
+| ECDSA P-256 verify  | 258 ms   | 232 ms           |
+
+`xmc5200-wolfcrypt.config` runs the wolfCrypt test and benchmark in the test
+application. The results on the Cortex-M0+ at 80 MHz:
+
+| Algorithm             | Software     | `PSOC6_CRYPTO=1` |
+| --------------------- | ------------ | ---------------- |
+| AES-128-CBC encrypt   | 448 KiB/s    | 16.4 MiB/s       |
+| AES-256-CBC encrypt   | 367 KiB/s    | 12.9 MiB/s       |
+| AES-128-GCM encrypt   | 174 KiB/s    | 795 KiB/s        |
+| AES-256-GCM encrypt   | 160 KiB/s    | 767 KiB/s        |
+| SHA-256               | 605 KiB/s    | 37.0 MiB/s       |
+| SHA3-256              | 347 KiB/s    | 36.7 MiB/s       |
+| HMAC-SHA256           | 600 KiB/s    | 33.1 MiB/s       |
+| ECC P-256 key gen     | 12.2 ops/sec | 12.2 ops/sec     |
+| ECDHE P-256 agree     | 5.4 ops/sec  | 5.4 ops/sec      |
+| ECDSA P-256 sign      | 9.0 ops/sec  | 9.0 ops/sec      |
+| ECDSA P-256 verify    | 3.9 ops/sec  | 4.3 ops/sec      |
+
+With `PSOC6_CRYPTO=1` the wolfCrypt test needs a wolfSSL version that has the fix
+for SHA-3 messages hashed in several parts.
 
 ## Infineon AURIX TC3xx
 

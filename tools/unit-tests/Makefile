@@ -336,6 +336,7 @@ TESTS+=unit-psoc6-flash
 TESTS+=unit-psoc6-flash-s4
 TESTS+=unit-psoc6-qspi
 TESTS+=unit-psoc6-boot
+TESTS+=unit-xmc5200-flash
 else
 $(info Skipping PSoC 6 unit tests: set PSOC6_LIBS (see tools/ci/fetch-psoc6-pdl.sh))
 endif
@@ -3080,6 +3081,13 @@ unit-psoc6-boot: unit-psoc6-boot.c $(PSOC6_TEST_DEPS)
 		-DBOOTLOADER_PARTITION_SIZE=0x20000 -DARCH_FLASH_OFFSET=0x10000000 \
 		$(PSOC6_TEST_INC) $(CFLAGS) $(LDFLAGS)
 
+unit-xmc5200-flash: PSOC6_TEST_DEVICE=-DXMC5200_F100K1088AA \
+	-I$(PSOC6_LIBS)/mtb-template-cat1/files/templates/cat1a/COMPONENT_MTB/HEADER_FILES
+unit-xmc5200-flash: unit-xmc5200-flash.c ../../hal/xmc5200.c \
+		../../hal/xmc5200.h cmsis_stub/core_cm0plus.h
+	gcc -o $@ unit-xmc5200-flash.c -DRAM_CODE $(PSOC6_TEST_INC) \
+		$(CFLAGS) $(LDFLAGS)
+
 MCXW_SSS=$(MCUXSDK)/middleware/secure-subsystem
 MCXW_TEST_INC=-DCPU_MCXW716CMFTA $(MCUXSDK_TEST_INC) -isystem $(MCXW_SDK) \
 	-isystem $(MCXW_SDK)/../periph2 -isystem $(MCXW_SDK)/drivers \
@@ -3207,7 +3215,8 @@ CONDITIONAL_TESTS:=unit-efi-x86-open-image unit-linux-loader-e820 \
 	unit-linux-loader-syssize unit-flash-write-mcxa unit-rw612-flash \
 	unit-rw612-tz unit-rw612-uart unit-mcxw-flash unit-mcxw-tz \
 	unit-lpc55s69-flash unit-lpc55s69-tz unit-lpc55s69-uart unit-lpc55s69-puf \
-	unit-psoc6-flash unit-psoc6-flash-s4 unit-psoc6-qspi unit-psoc6-boot
+	unit-psoc6-flash unit-psoc6-flash-s4 unit-psoc6-qspi unit-psoc6-boot \
+	unit-xmc5200-flash
 
 clean: covclean
 	rm -f $(TESTS) $(CONDITIONAL_TESTS) $(GENERATED_SRC) *.o *.gcno *.gcda \
