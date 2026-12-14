@@ -40,6 +40,17 @@
 #ifdef ENABLE_WOLFIP
 #include "wolfip_tftp_test.h"
 #endif
+#if defined(WOLFCRYPT_TEST) || defined(WOLFCRYPT_BENCHMARK)
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfssl/wolfcrypt/types.h>
+#include <wolfssl/wolfcrypt/wc_port.h>
+#ifdef WOLFSSL_NXP_CSEC
+#include <wolfssl/wolfcrypt/port/nxp/csec_port.h>
+#include "s32k1xx_csec_test.h"
+/* SIM_FCFG1 DEPART reads 0xF until the FlexNVM is partitioned */
+#define SIM_FCFG1 (*(volatile uint32_t*)0x4004804CU)
+#endif
+#endif
 
 #ifdef TARGET_s32k1xx
 
@@ -69,10 +80,13 @@ void isr_systick(void)
 #endif
 }
 
-static uint32_t get_time_ms(void)
+#if defined(WOLFCRYPT_TEST) || defined(WOLFCRYPT_BENCHMARK)
+/* Millisecond timebase for wolfcrypt_support.c */
+uint32_t s32k1xx_time_ms(void)
 {
     return jiffies;
 }
+#endif
 
 #ifdef ENABLE_WOLFIP
 /* Millisecond timebase for wolfip_tftp_test.c. 64 bits, so it is monotonic
@@ -562,6 +576,12 @@ static int cmd_status(const char *args);
 #ifdef ENABLE_WOLFIP
 static int cmd_network(const char *args);
 #endif
+#ifdef WOLFCRYPT_TEST
+static int cmd_wolfcrypt(const char *args);
+#endif
+#ifdef WOLFCRYPT_BENCHMARK
+static int cmd_benchmark(const char *args);
+#endif
 
 typedef struct {
     int (*fn)(const char *args);
@@ -579,6 +599,19 @@ static const console_cmd_t commands[] = {
     {cmd_timestamp, "timestamp", "Show current system time"},
 #ifdef ENABLE_WOLFIP
     {cmd_network,   "network",  "Run the wolfIP network test"},
+#endif
+#ifdef WOLFCRYPT_TEST
+    {cmd_wolfcrypt, "wolfcrypt", "Run the wolfCrypt test"},
+#endif
+#ifdef WOLFCRYPT_BENCHMARK
+    {cmd_benchmark, "benchmark", "Run the wolfCrypt benchmark"},
+#endif
+#if defined(WOLFSSL_NXP_CSEC_HAVE_AES) && defined(WOLFSSL_NXP_CSEC_HAVE_CMAC)
+    {cmd_csec,      "csec",     "Test and time AES/CMAC on CSEc"},
+#ifdef WOLFSSL_SHE
+    {cmd_she,       "she",      "Test SHE on CSEc ('she update' writes KEY_3)"},
+#endif
+    {cmd_csecflash, "csecflash", "Test and time CSEc CMAC over flash"},
 #endif
     {cmd_reboot,    "reboot",   "Reboot the system"},
     {NULL, NULL, NULL}
@@ -776,12 +809,138 @@ int wolfip_test_abort(void)
 }
 #endif
 
-static int parse_command(const char* cmd)
+#if defined(WOLFCRYPT_TEST) || defined(WOLFCRYPT_BENCHMARK)
+#ifdef WOLFCRYPT_TEST
+int wolfcrypt_test(void *args);
+#endif
+#ifdef WOLFCRYPT_BENCHMARK
+int benchmark_test(void *args);
+#endif
+
+/* 1 once wolfCrypt and, with CSEc, the device are ready */
+static int wolfcrypt_ready = 0;
+
+/* Holds a wolfCrypt reference for the life of the app, so the init and
+ * cleanup pairs inside the test and the benchmark keep the CSEc device
+ * registered. */
+static void wolfcrypt_backend_init(void)
+{
+    int ret;
+#ifdef WOLFSSL_NXP_CSEC
+    byte status = 0;
+    uint32_t start;
+#endif
+
+    ret = wolfCrypt_Init();
+    if (ret != 0) {
+        printf("wolfCrypt_Init failed: %d\r\n", ret);
+        return;
+    }
+#ifdef WOLFSSL_NXP_CSEC
+    ret = wc_Csec_RegisterDevice(WOLFSSL_NXP_CSEC_DEVID);
+    if (ret == 0)
+        ret = wc_Csec_GetStatus(&status);
+    if (ret != 0) {
+        /* WC_USE_DEVID names the device: without it wolfCrypt would run in
+         * software and the results would be mislabeled */
+        printf("wolfCrypt backend: CSEc registration failed: %d\r\n", ret);
+        return;
+    }
+    printf("wolfCrypt backend: CSEc offload (FCSESTAT 0x%02x)\r\n",
+        (unsigned int)status);
+    /* The first seed runs CMD_INIT_RNG, which can take hundreds of ms, so
+     * do it here instead of inside the first test */
+    start = jiffies;
+    ret = wc_Csec_GenerateSeed(NULL, 0);
+    if (ret == 0)
+        ret = wc_Csec_GetStatus(&status);
+    if (ret != 0) {
+        printf("CSEc RNG init failed: %d\r\n", ret);
+        if (((SIM_FCFG1 >> 12) & 0xFU) == 0xFU)
+            printf("FlexNVM is not partitioned for CSEc: run "
+                "csec_pyocd.py pgmpart\r\n");
+        return;
+    }
+    printf("CSEc RNG ready in %u ms (FCSESTAT 0x%02x)\r\n",
+        (unsigned int)(jiffies - start), (unsigned int)status);
+#else
+    printf("wolfCrypt backend: software only\r\n");
+#endif
+    wolfcrypt_ready = 1;
+}
+
+#ifdef WOLFSSL_NXP_CSEC
+uint32_t s32k1xx_core_hz(void)
+{
+    return run_clock_hz;
+}
+#endif
+
+int wolfcrypt_check_ready(void)
+{
+    if (!wolfcrypt_ready) {
+        printf("wolfCrypt backend not available\r\n");
+        return -1;
+    }
+    /* CSEc commands are rejected in HSRUN; the app stays in RUN otherwise */
+    printf("Core clock: %lu Hz\r\n", (unsigned long)run_clock_hz);
+    return 0;
+}
+#endif
+
+#ifdef WOLFCRYPT_TEST
+static int cmd_wolfcrypt(const char *args)
+{
+    /* test.c sets up its static memory pool once; a second run would
+     * partition it again over the live heap */
+    static int ran = 0;
+    int ret;
+
+    (void)args;
+    if (ran) {
+        printf("The wolfCrypt test runs once per boot; reboot to run it "
+            "again\r\n");
+        return -1;
+    }
+    if (wolfcrypt_check_ready() != 0)
+        return -1;
+    ran = 1;
+    ret = wolfcrypt_test(NULL);
+    printf("wolfCrypt test: %s (%d)\r\n", (ret == 0) ? "passed" : "FAILED",
+        ret);
+    return ret;
+}
+#endif
+
+#ifdef WOLFCRYPT_BENCHMARK
+static int cmd_benchmark(const char *args)
+{
+    int ret;
+
+    (void)args;
+    if (wolfcrypt_check_ready() != 0)
+        return -1;
+    ret = benchmark_test(NULL);
+    printf("wolfCrypt benchmark: %s (%d)\r\n",
+        (ret == 0) ? "done" : "FAILED", ret);
+    return ret;
+}
+#endif
+
+static int parse_command(char* cmd)
 {
     int i;
+    char* args = strchr(cmd, ' ');
+
+    /* Anything after the first space is passed as the command's args */
+    if (args != NULL) {
+        *args++ = '\0';
+        while (*args == ' ')
+            args++;
+    }
     for (i = 0; commands[i].name != NULL; i++) {
         if (strcmp(cmd, commands[i].name) == 0) {
-            return commands[i].fn(NULL);
+            return commands[i].fn(args);
         }
     }
     printf("Unknown command: %s\r\n", cmd);
@@ -951,6 +1110,10 @@ void main(void)
 
     /* Show initial info */
     print_partition_info();
+
+#if defined(WOLFCRYPT_TEST) || defined(WOLFCRYPT_BENCHMARK)
+    wolfcrypt_backend_init();
+#endif
 
     printf("\r\nType 'help' for available commands.\r\n");
 
