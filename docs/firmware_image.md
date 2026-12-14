@@ -73,6 +73,8 @@ The custom fields are identified by a 16-bit tag, and their size is indicated by
 
 At runtime, the values stored in the manifest header can be accessed using the `wolfBoot_find_header` function.
 
+`wolfBoot_find_header` searches the whole header, including the part after the image digest that the signature does not cover. In the bootloader, use `wolfBoot_get_signed_header` for a value that must be authenticated: it returns only fields placed before the image digest.
+
 The syntax for `--custom-tlv` option is also documented in [docs/Signing.md](/docs/Signing.md#adding-custom-fields-to-the-manifest-header).
 
 ### Image header: Example

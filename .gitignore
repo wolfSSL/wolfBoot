@@ -307,6 +307,7 @@ tools/unit-tests/unit-stm32h7s-write
 tools/unit-tests/unit-update-disk-fit-ramdisk
 tools/unit-tests/unit-update-disk-golden
 tools/unit-tests/unit-update-ram-fit
+tools/unit-tests/unit-update-ram-fit-signed-dtb
 tools/unit-tests/__pycache__/*
 
 

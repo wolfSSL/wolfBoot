@@ -1119,6 +1119,31 @@ uint16_t wolfBoot_get_header(struct wolfBoot_image *img, uint16_t type,
         return wolfBoot_find_header(img->hdr + IMAGE_HEADER_OFFSET, type, ptr);
 }
 
+/**
+ * @brief Same as wolfBoot_get_header(), but only for a TLV that the image
+ * signature covers: one that ends before the image digest TLV.
+ *
+ * @param img The image to retrieve the data from.
+ * @param type The type of header to retrieve.
+ * @param ptr A pointer to store the position of the header.
+ * @return The size of the data if found in the signed header, otherwise 0.
+ */
+uint16_t wolfBoot_get_signed_header(struct wolfBoot_image *img, uint16_t type,
+        uint8_t **ptr)
+{
+    uint8_t *digest = NULL;
+    uint16_t len = wolfBoot_get_header(img, type, ptr);
+
+    if (len == 0 || *ptr == NULL)
+        return 0;
+    if (wolfBoot_get_header(img, WOLFBOOT_SHA_HDR, &digest) == 0 ||
+            *ptr + len > digest - 2 * WOLFBOOT_HDR_U16_SZ) {
+        *ptr = NULL;
+        return 0;
+    }
+    return len;
+}
+
 #ifdef EXT_FLASH
 static uint8_t ext_hash_block[WOLFBOOT_SHA_BLOCK_SIZE] XALIGNED(4);
 #endif

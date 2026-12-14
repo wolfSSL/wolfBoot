@@ -392,7 +392,8 @@ Provides a value to be set with a custom tag
    carries the digest is always verified, but a raw DTB with no `HDR_DEVICE_TREE_DIGEST` only
    warns and boots unless wolfBoot is built with `WOLFBOOT_REQUIRE_SIGNED_DTB=1` (see
    `options.mk`), which makes the missing digest a hard failure. Adopt `--dts` on every raw-DTB
-   payload first, then set `WOLFBOOT_REQUIRE_SIGNED_DTB=1` to fail closed.
+   payload first, then set `WOLFBOOT_REQUIRE_SIGNED_DTB=1` to fail closed. A digest found outside
+   the signed part of the header (after the image digest TLV) counts as missing.
 
    The 65524-byte maximum is the largest TLV value the wolfBoot header parser can walk
    past when locating the fields that follow it, such as the signature.
