@@ -863,8 +863,31 @@ extern void ARM_MPU_Disable(void);
 extern int wc_dcp_init(void);
 static int hal_flash_init(void);
 
+#ifdef __WOLFBOOT
+static void hal_cache_disable(void)
+{
+    /* Cleaning a D-cache that was never enabled would write back lines that
+     * are undefined after reset. */
+    if (SCB->CCR & SCB_CCR_DC_Msk)
+        SCB_DisableDCache();
+    SCB_DisableICache();
+}
+
+static void hal_cache_enable(void)
+{
+    SCB_EnableICache();
+#ifndef WOLFSSL_IMXRT_DCP /* dcp_port.c does no D-cache maintenance */
+    SCB_EnableDCache();
+#endif
+}
+#endif
+
 void hal_init(void)
 {
+#ifdef __WOLFBOOT
+    /* The boot ROM or a debugger may have left the caches on */
+    hal_cache_disable();
+#endif
 #if defined(__WOLFBOOT) && defined(WOLFSSL_IMXRT_DCP)
     wc_dcp_init();
 #endif
@@ -875,10 +898,17 @@ void hal_init(void)
     uart_write("wolfBoot HAL Init\n", 18);
 #endif
     hal_flash_init();
+#ifdef __WOLFBOOT
+    /* After hal_flash_init(), which reconfigures the FlexSPI */
+    hal_cache_enable();
+#endif
 }
 
 void hal_prepare_boot(void)
 {
+#ifdef __WOLFBOOT
+    hal_cache_disable();
+#endif
 }
 
 static int RAMFUNCTION hal_flash_init(void)
@@ -920,11 +950,42 @@ static int RAMFUNCTION hal_flash_init(void)
     return (ret == kStatus_Success) ? 0 : -1;
 }
 
+/* Drop the cache lines made stale by a program or erase */
+static void RAMFUNCTION hal_flash_cache_invalidate(uint32_t address, uint32_t len)
+{
+#ifdef __WOLFBOOT
+    (void)address;
+    (void)len;
+    /**
+     * The core may have fetched speculatively from any flash address while the
+     * flash was busy, filling lines with invalid data in either cache. Drop
+     * them all. The CMSIS functions are inlined, so this stays in RAM and no
+     * code is fetched from flash through a stale line.
+     */
+    SCB_InvalidateICache();
+    if (SCB->CCR & SCB_CCR_DC_Msk)
+        SCB_CleanInvalidateDCache();
+#else
+    /**
+     * Flash is memory mapped, so the address range must be invalidated in data cache
+     * to ensure coherency between flash and cache.
+     *
+     * Also, both the address and size must be 32-byte aligned as cache-lines are 32 bytes
+     * (see definition of DCACHE_InvalidateByRange).
+     * To ensure all data is included we align the address downwards, and the length upwards.
+     */
+    uint32_t aligned_address, aligned_len;
+    hal_flash_cache_align_range(address, (uint32_t)len, &aligned_address, &aligned_len);
+    DCACHE_InvalidateByRange(aligned_address, aligned_len);
+#endif
+}
+
 int RAMFUNCTION hal_flash_write(uint32_t address, const uint8_t *data, int len)
 {
     status_t status;
     uint32_t wbuf[CONFIG_FLASH_PAGE_SIZE / sizeof(uint32_t)];
     int i;
+    uint32_t w;
     hal_flash_init(); /* make sure g_bootloaderTree is set */
 #ifdef DEBUG_EXT_FLASH
     wolfBoot_printf("flash write: addr 0x%x, len %d\n",
@@ -945,31 +1006,25 @@ int RAMFUNCTION hal_flash_write(uint32_t address, const uint8_t *data, int len)
         int chunk = len - i;
         if (chunk > (int)CONFIG_FLASH_PAGE_SIZE)
             chunk = (int)CONFIG_FLASH_PAGE_SIZE;
-        memset(wbuf, 0xFF, sizeof(wbuf));
+        /* memset() is in flash, which a self-update has erased by now. The
+         * volatile access keeps the compiler from calling it here. */
+        for (w = 0; w < CONFIG_FLASH_PAGE_SIZE / sizeof(uint32_t); w++)
+            ((volatile uint32_t*)wbuf)[w] = 0xFFFFFFFFUL;
         memcpy(wbuf, data + i, chunk);
         status = g_bootloaderTree->flexSpiNorDriver->program(
             CONFIG_FLASH_FLEXSPI_INSTANCE,
             FLEXSPI_CONFIG,
             (address + i) - FLASH_BASE, wbuf);
+        /* Ensure no speculative prefetching happens before flash program is finished */
+        asm volatile("dsb");
+        /* Per page, as the next one may be copied from flash */
+        hal_flash_cache_invalidate(address + i, CONFIG_FLASH_PAGE_SIZE);
         if (status != kStatus_Success)
         {
             write_success = -1;
             break;
         }
     }
-    /* Ensure no speculative prefetching happens before flash program is finished */
-    asm volatile("dsb");
-    /**
-     * Flash is memory mapped, so the address range must be invalidated in data cache
-     * to ensure coherency between flash and cache.
-     *
-     * Also, both the address and size must be 32-byte aligned as cache-lines are 32 bytes
-     * (see definition of DCACHE_InvalidateByRange).
-     * To ensure all data is included we align the address downwards, and the length upwards.
-     */
-    uint32_t aligned_address, aligned_len;
-    hal_flash_cache_align_range(address, (uint32_t)len, &aligned_address, &aligned_len);
-    DCACHE_InvalidateByRange(aligned_address, aligned_len);
     /* Re-enable interrupts */
     asm volatile("cpsie i");
     return write_success;
@@ -1003,17 +1058,7 @@ int RAMFUNCTION hal_flash_erase(uint32_t address, int len)
         len);
     /* Ensure no speculative prefetching happens before flash erase is finished */
     asm volatile("dsb");
-    /**
-     * Flash is memory mapped, so the address range must be invalidated in data cache
-     * to ensure coherency between flash and cache.
-     *
-     * Also, both the address and size must be 32-byte aligned as cache-lines are 32 bytes
-     * (see definition of DCACHE_InvalidateByRange).
-     * To ensure all data is included we align the address downwards, and the length upwards.
-     */
-    uint32_t aligned_address, aligned_len;
-    hal_flash_cache_align_range(address, (uint32_t)len, &aligned_address, &aligned_len);
-    DCACHE_InvalidateByRange(aligned_address, aligned_len);
+    hal_flash_cache_invalidate(address, (uint32_t)len);
     /* Re-enable interrupts */
     asm volatile("cpsie i");
     if (status != kStatus_Success)
