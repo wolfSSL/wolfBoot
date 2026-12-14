@@ -589,6 +589,10 @@ ifeq ($(TARGET),zynq7000)
     MAIN_TARGET:=wolfboot.bin test-app/image_v1_signed.bin
 endif
 
+ifeq ($(TARGET),imx6sl)
+    MAIN_TARGET:=wolfboot.bin test-app/image_v1_signed.bin
+endif
+
 ifeq ($(TARGET),stm32n6)
     # wolfBoot runs from SRAM, app from XIP on external NOR - no contiguous factory.bin
     MAIN_TARGET:=wolfboot.bin test-app/image_v1_signed.bin
