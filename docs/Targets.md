@@ -6063,6 +6063,20 @@ be added to the configuration.
 
 By default the read LUT sequence for all i.MX RT targets uses a quad read. If your flash chip does not support this feature by default, e.g. the QE-bit is disabled from the factory, it is necessary to use a single read instead. This can be accomplished by defining `CONFIG_IMX_FCB_LUT_SINGLE_READ_DATA` when compiling wolfBoot, e.g. by adding it to the `CFLAGS_EXTRA` variable in the configuration file.
 
+### Flash erase size
+
+On the RT1040, RT1060 and RT1064 `hal_flash_erase()` sends the block erase command when the address and length of the request are multiples of 64 KB, and the sector erase command otherwise. wolfBoot erases one `WOLFBOOT_SECTOR_SIZE` at a time during an update, so block erases need 64 KB sectors and partitions aligned to 64 KB, as in the layout below. The command is the block erase sequence (LUT sequence 8) of the configuration that the boot ROM reads from the flash. Sector erases are used if that sequence is empty or not of the same form as the sector erase sequence, or if the configured block size is not 64 KB. On the RT1060 EVKB a 64 KB erase measured 115 ms by block and 793 ms by sector. The RT1050 always erases by the sector size of its flash configuration.
+
+```
+WOLFBOOT_SECTOR_SIZE?=0x10000
+WOLFBOOT_PARTITION_SIZE?=0x40000
+WOLFBOOT_PARTITION_BOOT_ADDRESS?=0x60010000
+WOLFBOOT_PARTITION_UPDATE_ADDRESS?=0x60050000
+WOLFBOOT_PARTITION_SWAP_ADDRESS?=0x60090000
+```
+
+The example configurations set `NVM_FLASH_WRITEONCE=1`, which requires at least three sectors per partition. The addresses are for the RT1040 and RT1060; the flash of the RT1064 starts at `0x70000000`. wolfBoot keeps one sector in RAM, so 64 KB sectors add 60 KB of RAM to wolfBoot and to an application that links `libwolfboot`. With this layout an update on the RT1060 EVKB, from the trigger to the start of the new version, measured 4 s with a 7 KB application, and 19 s with sector erases.
+
 ### Building wolfBoot for HAB (High Assurance Boot)
 
 The `imx_rt` target supports building without a flash configuration, IVT, Boot Data and DCD. This is needed when wanting to use HAB through NXP's *Secure Provisioning Tool* to sign wolfBoot to enable secure boot. To build wolfBoot this way `TARGET_IMX_HAB` needs to be set to 1 in the configuration file (see `config/examples/imx-rt1060 _hab.config` for an example). When built with `TARGET_IMX_HAB=1` wolfBoot must be written to flash using NXP's *Secure Provisioning Tool*.

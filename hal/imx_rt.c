@@ -920,8 +920,8 @@ static int RAMFUNCTION hal_flash_init(void)
     if (g_bootloaderTree == NULL) {
         g_bootloaderTree = (bootloader_api_entry_t *)*(uint32_t *)0x0020001c;
     #ifdef USE_GET_CONFIG
-        memset(&flexspi_cfg_option, 0, sizeof(flexspi_cfg_option));
         flexspi_cfg_option.option0.U = 0xC0000000 | CONFIG_SERIAL_CLK_FREQ; /* QuadSPI-NOR */
+        flexspi_cfg_option.option1.U = 0;
         /**
          * Disable interrupts before accessing flash when using XIP
          * (note 4 p.279 in i.MX RT1060 Processor Reference Manual, Rev. 3, 07/2021)
@@ -945,6 +945,8 @@ static int RAMFUNCTION hal_flash_init(void)
         asm volatile("dsb");
         /* Re-enable interrupts */
         asm volatile("cpsie i");
+        if (ret != kStatus_Success)
+            g_bootloaderTree = NULL; /* try again on the next call */
 #endif
     }
     return (ret == kStatus_Success) ? 0 : -1;
@@ -987,6 +989,8 @@ int RAMFUNCTION hal_flash_write(uint32_t address, const uint8_t *data, int len)
     int i;
     uint32_t w;
     hal_flash_init(); /* make sure g_bootloaderTree is set */
+    if (g_bootloaderTree == NULL)
+        return -1;
 #ifdef DEBUG_EXT_FLASH
     wolfBoot_printf("flash write: addr 0x%x, len %d\n",
         address - FLASH_BASE, len);
@@ -1038,10 +1042,61 @@ void RAMFUNCTION hal_flash_lock(void)
 {
 }
 
+#ifdef USE_GET_CONFIG
+/* The ROM erase function sends LUT sequence 5 once per sectorSize. To erase by
+ * block, both are changed for the duration of the call. The sequence is changed
+ * in the FlexSPI as well as in the configuration: stepping by block with the
+ * sector command would leave most of each block unerased. */
+static status_t RAMFUNCTION hal_flash_rom_erase(uint32_t start, uint32_t len)
+{
+    const flexspi_nor_driver_interface_t *rom = g_bootloaderTree->flexSpiNorDriver;
+    uint32_t *erase_seq =
+        &flexspi_config.memConfig.lookupTable[4 * NOR_CMD_LUT_SEQ_IDX_ERASESECTOR];
+    const uint32_t *block_seq =
+        &flexspi_config.memConfig.lookupTable[4 * NOR_CMD_LUT_SEQ_IDX_ERASEBLOCK];
+    uint32_t sector_seq[4];
+    uint32_t sector_size = flexspi_config.sectorSize;
+    status_t lut_status, status = kStatus_Fail;
+    int i;
+
+    /* With custom sequences, sequence 5 may not be the one in use */
+    if (flexspi_config.memConfig.lutCustomSeqEnable == 0 &&
+            hal_flash_use_block_erase(erase_seq, block_seq, sector_size,
+                flexspi_config.blockSize, start, len)) {
+        for (i = 0; i < 4; i++) {
+            sector_seq[i] = erase_seq[i];
+            erase_seq[i] = block_seq[i];
+        }
+        flexspi_config.sectorSize = flexspi_config.blockSize;
+        lut_status = rom->update_lut(CONFIG_FLASH_FLEXSPI_INSTANCE,
+            NOR_CMD_LUT_SEQ_IDX_ERASESECTOR, erase_seq, 1);
+        if (lut_status == kStatus_Success) {
+            status = rom->erase(CONFIG_FLASH_FLEXSPI_INSTANCE, FLEXSPI_CONFIG,
+                start, len);
+        }
+        for (i = 0; i < 4; i++)
+            erase_seq[i] = sector_seq[i];
+        flexspi_config.sectorSize = sector_size;
+        if (rom->update_lut(CONFIG_FLASH_FLEXSPI_INSTANCE,
+                NOR_CMD_LUT_SEQ_IDX_ERASESECTOR, erase_seq, 1) != kStatus_Success) {
+            /* A later sector erase would erase a block: have hal_flash_init()
+             * load the LUT again first */
+            g_bootloaderTree = NULL;
+            return kStatus_Fail;
+        }
+        if (lut_status == kStatus_Success)
+            return status;
+    }
+    return rom->erase(CONFIG_FLASH_FLEXSPI_INSTANCE, FLEXSPI_CONFIG, start, len);
+}
+#endif
+
 int RAMFUNCTION hal_flash_erase(uint32_t address, int len)
 {
     status_t status;
     hal_flash_init(); /* make sure g_bootloaderTree is set */
+    if (g_bootloaderTree == NULL)
+        return -1;
 #ifdef DEBUG_EXT_FLASH
     wolfBoot_printf("flash erase: addr 0x%x, len %d\n",
         address - FLASH_BASE, len);
@@ -1051,11 +1106,15 @@ int RAMFUNCTION hal_flash_erase(uint32_t address, int len)
      * (note 4 p.279 in i.MX RT1060 Processor Reference Manual, Rev. 3, 07/2021)
      */
     asm volatile("cpsid i");
+#ifdef USE_GET_CONFIG
+    status = hal_flash_rom_erase(address - FLASH_BASE, len);
+#else
     status = g_bootloaderTree->flexSpiNorDriver->erase(
         CONFIG_FLASH_FLEXSPI_INSTANCE,
         FLEXSPI_CONFIG,
         address - FLASH_BASE,
         len);
+#endif
     /* Ensure no speculative prefetching happens before flash erase is finished */
     asm volatile("dsb");
     hal_flash_cache_invalidate(address, (uint32_t)len);

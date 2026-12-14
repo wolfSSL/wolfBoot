@@ -35,6 +35,8 @@
 #define CONFIG_FLASH_FLEXSPI_INSTANCE   0
 #define CONFIG_FLASH_PAGE_SIZE          256UL
 #define CONFIG_SERIAL_CLK_FREQ          7
+#define NOR_CMD_LUT_SEQ_IDX_ERASESECTOR 5
+#define NOR_CMD_LUT_SEQ_IDX_ERASEBLOCK  8
 #define FLEXSPI_CONFIG                  &flexspi_config
 
 #define SCB_CCR_DC_Msk                  (1UL << 16)
@@ -44,7 +46,12 @@ typedef int32_t status_t;
 enum { kStatus_Success = 0, kStatus_Fail = 1 };
 
 typedef struct {
+    struct {
+        uint8_t lutCustomSeqEnable;
+        uint32_t lookupTable[64];
+    } memConfig;
     uint32_t sectorSize;
+    uint32_t blockSize;
 } flexspi_nor_config_t;
 
 typedef struct {
@@ -60,6 +67,8 @@ typedef struct {
     status_t (*erase)(uint32_t instance, flexspi_nor_config_t *config,
         uint32_t start, uint32_t lengthInBytes);
     void (*clear_cache)(uint32_t instance);
+    status_t (*update_lut)(uint32_t instance, uint32_t seqIndex,
+        const uint32_t *lutBase, uint32_t seqNumber);
     status_t (*get_config)(uint32_t instance, flexspi_nor_config_t *config,
         serial_nor_config_option_t *option);
 } flexspi_nor_driver_interface_t;

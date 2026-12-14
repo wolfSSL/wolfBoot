@@ -283,6 +283,7 @@ tools/unit-tests/unit-flash-write-same51
 tools/unit-tests/unit-flash-write-samr21
 tools/unit-tests/unit-image-elf-scatter
 tools/unit-tests/unit-image-hybrid
+tools/unit-tests/unit-imx-rt-block-erase
 tools/unit-tests/unit-imx-rt-cache
 tools/unit-tests/unit-imx-rt-cache-align
 tools/unit-tests/unit-imx-rt-cache-dcp
@@ -654,6 +655,7 @@ tools/unit-tests/aarch64_arch_host.h
 tools/unit-tests/imx8qm_usdhc_extract.h
 tools/unit-tests/imx8qm_flexspi_extract.h
 tools/unit-tests/imx_rt_cache_extract.h
+tools/unit-tests/imx_rt_erase_extract.h
 # unit-test binaries added since the last gitignore pass
 tools/unit-tests/unit-ct-compare
 tools/unit-tests/unit-zynqmp-bbram-crc

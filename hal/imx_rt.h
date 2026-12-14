@@ -43,4 +43,22 @@ static inline void hal_flash_cache_align_range(uint32_t address, uint32_t len,
     *aligned_len = unaligned_len + ((32 - (unaligned_len % 32)) % 32);
 }
 
+#define IMX_RT_ERASE_BLOCK_SIZE 0x10000UL
+
+/* Returns 1 if [start, start + len) can be erased in 64 KB blocks with the
+ * FlexSPI LUT sequence "block_seq" in place of "sector_seq": the range is made
+ * of whole blocks, and the first word of the sequences, a command and the
+ * address, differs in the opcode only. This excludes an empty sequence. */
+static inline __attribute__((always_inline)) int hal_flash_use_block_erase(
+        const uint32_t *sector_seq, const uint32_t *block_seq,
+        uint32_t sector_size, uint32_t block_size, uint32_t start, uint32_t len)
+{
+    if (block_size != IMX_RT_ERASE_BLOCK_SIZE || sector_size >= block_size)
+        return 0;
+    if (len == 0 || ((start | len) % IMX_RT_ERASE_BLOCK_SIZE) != 0)
+        return 0;
+    return block_seq[0] != sector_seq[0] &&
+        ((block_seq[0] ^ sector_seq[0]) & ~0xFFUL) == 0;
+}
+
 #endif /* IMX_RT_H */

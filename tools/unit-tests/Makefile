@@ -345,6 +345,7 @@ TESTS+=unit-flash-write-same51
 TESTS+=unit-imx-rt-cache-align
 TESTS+=unit-imx-rt-cache
 TESTS+=unit-imx-rt-cache-dcp
+TESTS+=unit-imx-rt-block-erase
 TESTS+=unit-xspi-tfd-index
 TESTS+=unit-pic32-pfswap
 TESTS+=unit-secure-handoff
@@ -3148,6 +3149,17 @@ unit-imx-rt-cache-dcp: unit-imx-rt-cache.c imx_rt_cache_extract.h ../../hal/imx_
 	gcc -o $@ unit-imx-rt-cache.c -D__WOLFBOOT -DWOLFSSL_IMXRT_DCP \
 		$(CFLAGS) $(LDFLAGS)
 
+# unit-imx-rt-block-erase runs hal_flash_erase() from hal/imx_rt.c against a
+# model of the boot ROM flash API. The flash functions are extracted, without
+# the Arm instructions, because the file itself needs the MCUXpresso SDK. The
+# model takes the place of the fixed address of the ROM API.
+imx_rt_erase_extract.h: ../../hal/imx_rt.c
+	sed -n -e 's/\*(uint32_t \*)0x0020001c/\&rom_tree/' -e '/^ *asm volatile(/d' \
+		-e '/^[a-z].* RAMFUNCTION hal_flash_/,/^}/p' $< > $@
+
+unit-imx-rt-block-erase: unit-imx-rt-block-erase.c imx_rt_erase_extract.h ../../hal/imx_rt.h
+	gcc -o $@ unit-imx-rt-block-erase.c $(CFLAGS) $(LDFLAGS)
+
 unit-elf-bss-guard: unit-elf-bss-guard.c
 	gcc -o $@ $< -I../../include -DWOLFBOOT_ELF -DARCH_FLASH_OFFSET=0 \
 		-DWOLFBOOT_NO_PRINTF -g $(LDFLAGS)
@@ -3185,6 +3197,7 @@ covclean:
 GENERATED_SRC:=aurix_erased_extract.h elf_store_extract.h \
 	imx8qm_usdhc_extract.h imx8qm_flexspi_extract.h \
 	imx_rt_cache_extract.h \
+	imx_rt_erase_extract.h \
 	imx95_ele_extract.h imx95_disk_extract.h \
 	hifive1_flash_write_extract.h nvm_cache_scrub_extract.h \
 	mpfs250_wdt_extract.h \
