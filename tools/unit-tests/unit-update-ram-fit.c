@@ -63,6 +63,11 @@ static uint8_t dts_stage[WOLFBOOT_DTS_MAX_SIZE];
  * but unusable" branch can be reached without failing the size check too. */
 static void *mock_hal_dts;
 static const void *mock_fdt_open_fail_blob;
+static int mock_dtb_authenticated;
+/* HDR_DEVICE_TREE_DIGEST values add_payload() places before and after the
+ * image digest TLV; NULL = none. Only the first is covered by the digest. */
+static const uint8_t *mock_signed_dts_digest;
+static const uint8_t *mock_unsigned_dts_digest;
 
 void* hal_get_dts_address(void)
 {
@@ -105,7 +110,7 @@ int fdt_peek_size(const void* hdr, uint32_t hdr_len, uint32_t* totalsize)
 
 void fdt_set_dtb_authenticated(int authenticated)
 {
-    (void)authenticated;
+    mock_dtb_authenticated = authenticated;
 }
 
 const char* fit_find_images(fdt_ctx* ctx, const char** pkernel,
@@ -246,6 +251,14 @@ static void cleanup_flash(void)
 
 
 #define DIGEST_TLV_OFF_IN_HDR 28
+static void add_dts_digest(uint8_t *dst, const uint8_t *dts_digest)
+{
+    uint32_t word = SHA256_DIGEST_SIZE << 16 | HDR_DEVICE_TREE_DIGEST;
+
+    ext_flash_write((uintptr_t)dst, (void *)&word, 4);
+    ext_flash_write((uintptr_t)dst + 4, dts_digest, SHA256_DIGEST_SIZE);
+}
+
 static int add_payload(uint8_t part, uint32_t version, uint32_t size)
 {
     uint32_t word;
@@ -253,6 +266,7 @@ static int add_payload(uint8_t part, uint32_t version, uint32_t size)
     int i;
     uint8_t *base = (uint8_t *)WOLFBOOT_PARTITION_BOOT_ADDRESS;
     int ret;
+    uint32_t digest_off = DIGEST_TLV_OFF_IN_HDR;
     wc_Sha256 sha;
     uint8_t digest[SHA256_DIGEST_SIZE];
 
@@ -285,8 +299,13 @@ static int add_payload(uint8_t part, uint32_t version, uint32_t size)
     ext_flash_write((uintptr_t)base + 20, (void *)&word16, 2);
     printf("Written img_type: %04X\n", word16);
 
-    /* Add 28B header to sha calculation */
-    ret = wc_Sha256Update(&sha, base, DIGEST_TLV_OFF_IN_HDR);
+    if (mock_signed_dts_digest != NULL) {
+        add_dts_digest(base + digest_off, mock_signed_dts_digest);
+        digest_off += 4 + SHA256_DIGEST_SIZE;
+    }
+
+    /* Add the header up to the digest TLV to sha calculation */
+    ret = wc_Sha256Update(&sha, base, digest_off);
     if (ret != 0)
         return ret;
 
@@ -312,9 +331,13 @@ static int add_payload(uint8_t part, uint32_t version, uint32_t size)
     wc_Sha256Free(&sha);
 
     word = SHA256_DIGEST_SIZE << 16 | HDR_SHA256;
-    ext_flash_write((uintptr_t)base + DIGEST_TLV_OFF_IN_HDR, (void *)&word, 4);
-    ext_flash_write((uintptr_t)base + DIGEST_TLV_OFF_IN_HDR + 4, digest,
+    ext_flash_write((uintptr_t)base + digest_off, (void *)&word, 4);
+    ext_flash_write((uintptr_t)base + digest_off + 4, digest,
             SHA256_DIGEST_SIZE);
+    if (mock_unsigned_dts_digest != NULL) {
+        add_dts_digest(base + digest_off + 4 + SHA256_DIGEST_SIZE,
+            mock_unsigned_dts_digest);
+    }
     printf("SHA digest written\n");
     for (i = 0; i < 32; i++) {
         printf("%02x ", digest[i]);
@@ -338,6 +361,9 @@ static void reset_fit_mocks(void)
     mock_ramdisk_dts = NULL;
     mock_hal_dts = firmware_dtb;
     mock_fdt_open_fail_blob = NULL;
+    mock_dtb_authenticated = 0;
+    mock_signed_dts_digest = NULL;
+    mock_unsigned_dts_digest = NULL;
     memset(firmware_dtb, 0, sizeof(firmware_dtb));
     memset(dts_stage, 0, sizeof(dts_stage));
 }
@@ -441,16 +467,103 @@ START_TEST (test_ram_fit_hal_returns_the_staging_address)
 }
 END_TEST
 
+/* Fills the firmware DTB and returns the digest "sign --dts" would bind */
+static void make_firmware_dtb(uint8_t *dts_digest)
+{
+    wc_Sha256 sha;
+
+    memset(firmware_dtb, 0x5A, sizeof(firmware_dtb));
+    ck_assert_int_eq(wc_InitSha256_ex(&sha, NULL, INVALID_DEVID), 0);
+    /* 64 is the size the fdt_open() stub reports */
+    ck_assert_int_eq(wc_Sha256Update(&sha, firmware_dtb, 64), 0);
+    ck_assert_int_eq(wc_Sha256Final(&sha, dts_digest), 0);
+    wc_Sha256Free(&sha);
+}
+
+START_TEST (test_ram_fit_signed_dts_digest_authenticates)
+{
+    uint8_t dts_digest[SHA256_DIGEST_SIZE];
+
+    reset_fit_mocks();
+    make_firmware_dtb(dts_digest);
+    mock_signed_dts_digest = dts_digest;
+    prepare_flash();
+    ck_assert_int_eq(add_payload(PART_BOOT, 1, TEST_SIZE_SMALL), 0);
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(wolfBoot_panicked, 0);
+    ck_assert_int_eq(wolfBoot_staged_ok, 1);
+    ck_assert_int_eq(mock_dtb_authenticated, 1);
+    cleanup_flash();
+}
+END_TEST
+
+/* The image digest covers the header only up to its own TLV, so a device tree
+ * digest after it counts as missing even though the image verifies. */
+START_TEST (test_ram_fit_unsigned_dts_digest_is_ignored)
+{
+    uint8_t dts_digest[SHA256_DIGEST_SIZE];
+
+    reset_fit_mocks();
+    make_firmware_dtb(dts_digest);
+    mock_unsigned_dts_digest = dts_digest;
+    prepare_flash();
+    ck_assert_int_eq(add_payload(PART_BOOT, 1, TEST_SIZE_SMALL), 0);
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(mock_dtb_authenticated, 0);
+#ifdef WOLFBOOT_REQUIRE_SIGNED_DTB
+    ck_assert_int_eq(wolfBoot_panicked, 1);
+    ck_assert_int_eq(wolfBoot_staged_ok, 0);
+#else
+    ck_assert_int_eq(wolfBoot_panicked, 0);
+    ck_assert_int_eq(wolfBoot_staged_ok, 1);
+#endif
+    cleanup_flash();
+}
+END_TEST
+
+/* An unsigned digest that matches does not override a signed one that does
+ * not. */
+START_TEST (test_ram_fit_signed_dts_digest_mismatch_panics)
+{
+    uint8_t dts_digest[SHA256_DIGEST_SIZE];
+    uint8_t other_digest[SHA256_DIGEST_SIZE];
+
+    reset_fit_mocks();
+    make_firmware_dtb(dts_digest);
+    memset(other_digest, 0xA5, sizeof(other_digest));
+    mock_signed_dts_digest = other_digest;
+    mock_unsigned_dts_digest = dts_digest;
+    prepare_flash();
+    ck_assert_int_eq(add_payload(PART_BOOT, 1, TEST_SIZE_SMALL), 0);
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(wolfBoot_panicked, 1);
+    ck_assert_int_eq(wolfBoot_staged_ok, 0);
+    cleanup_flash();
+}
+END_TEST
+
 Suite *wolfboot_suite(void)
 {
     Suite *s = suite_create("wolfBoot");
     TCase *tc = tcase_create("update-ram-fit");
     tcase_set_timeout(tc, 20);
+#ifndef WOLFBOOT_REQUIRE_SIGNED_DTB
+    /* These boot a firmware DTB that has no digest */
     tcase_add_test(tc, test_ram_fit_kernel_only_uses_firmware_dtb_for_initrd);
     tcase_add_test(tc, test_ram_fit_own_dtb_skips_firmware_fallback);
     tcase_add_test(tc, test_ram_fit_ramdisk_failure_still_boots);
     tcase_add_test(tc, test_ram_fit_firmware_dtb_that_does_not_open);
     tcase_add_test(tc, test_ram_fit_hal_returns_the_staging_address);
+#endif
+    tcase_add_test(tc, test_ram_fit_signed_dts_digest_authenticates);
+    tcase_add_test(tc, test_ram_fit_unsigned_dts_digest_is_ignored);
+    tcase_add_test(tc, test_ram_fit_signed_dts_digest_mismatch_panics);
     suite_add_tcase(s, tc);
     return s;
 }

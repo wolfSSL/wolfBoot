@@ -1762,6 +1762,9 @@ uint8_t* wolfBoot_peek_image(struct wolfBoot_image *img, uint32_t offset,
 
 /* get header type for image */
 uint16_t wolfBoot_get_header(struct wolfBoot_image *img, uint16_t type, uint8_t **ptr);
+/* same, but only for a TLV covered by the image signature */
+uint16_t wolfBoot_get_signed_header(struct wolfBoot_image *img, uint16_t type,
+        uint8_t **ptr);
 
 #ifdef EXT_FLASH
 /* Drop the cached external image header so the next open reloads it. */

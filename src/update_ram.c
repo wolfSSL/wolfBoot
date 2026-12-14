@@ -631,7 +631,7 @@ backup_on_failure:
 #if defined(MMU) || defined(WOLFBOOT_FDT)
     /* Snapshot the digest from the verified header before os_image can be
      * reused for the DTS partition below. (FIT DTBs are covered by the FIT.) */
-    dts_tlv_len = wolfBoot_get_header(&os_image, HDR_DEVICE_TREE_DIGEST,
+    dts_tlv_len = wolfBoot_get_signed_header(&os_image, HDR_DEVICE_TREE_DIGEST,
         &dts_tlv);
     if (dts_tlv_len != 0 && dts_tlv != NULL) {
         if (dts_tlv_len == WOLFBOOT_SHA_DIGEST_SIZE) {
