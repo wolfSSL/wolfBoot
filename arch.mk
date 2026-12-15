@@ -1711,6 +1711,15 @@ ifeq ($(ARCH),RISCV64)
     ifeq ($(MPFS_ENVM_MANIFEST),1)
       CFLAGS+=-DMPFS_ENVM_MANIFEST
     endif
+    # Boot mode 2 with .text/.data encrypted in eNVM: the startup copies them
+    # from the image the UBL decrypted (hal/mpfs250_ubl.h);
+    # `make wolfboot_envm_encrypted.elf` builds the eNVM image.
+    ifeq ($(MPFS_ENVM_ENCRYPT),1)
+      ifneq ($(MPFS_ENVM_MANIFEST),1)
+        $(error MPFS_ENVM_ENCRYPT=1 requires MPFS_ENVM_MANIFEST=1)
+      endif
+      CFLAGS+=-DMPFS_ENVM_ENCRYPT
+    endif
     # LIBERO_FPGA_CONFIG_DIR supplies fpga_design_config.h and enables DDR init.
     # An S-mode OS runs from DDR, so an empty value would silently build a
     # bootloader with no DDR init at all -- fail instead.
@@ -1773,6 +1782,22 @@ ifeq ($(ARCH),RISCV64)
     UPDATE_OBJS:=
     # mcycle rate for hal_get_timer_us(): the stub runs at the reset clock
     CFLAGS+=-DRISCV_SMODE_TIMER_FREQ=80000000UL
+    # Decrypt an encrypted eNVM wolfBoot (MPFS_ENVM_ENCRYPT=1) into LIM.
+    # MPFS_UBL_AES_KEY is the 32-byte AES-256 key file.
+    # The stub runs alone (U54s parked), so the RISC-V default of scanning
+    # every AES table line per lookup buys nothing and costs ~10 s of boot.
+    ifeq ($(MPFS_UBL_DECRYPT),1)
+      ifeq ($(wildcard $(MPFS_UBL_AES_KEY)),)
+        ifeq ($(filter clean keysclean distclean,$(MAKECMDGOALS)),)
+          $(error MPFS_UBL_DECRYPT=1 requires MPFS_UBL_AES_KEY=<32-byte key file>)
+        endif
+      endif
+      CFLAGS+=-DMPFS_UBL_DECRYPT -DWOLFSSL_AES_COUNTER -DWOLFSSL_AES_DIRECT \
+        -DWOLFSSL_AES_256 -DNO_AES_192 -DWOLFSSL_AES_NO_TOUCH_LINES
+      CFLAGS+=-DMPFS_UBL_AES_KEY_FILE=\"$(abspath $(MPFS_UBL_AES_KEY))\"
+      OBJS+=hal/mpfs250_ubl_key.o
+      WOLFCRYPT_OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/aes.o
+    endif
   endif
 
   # GCC 12+ extension detection (see RISCV 32-bit section above).
