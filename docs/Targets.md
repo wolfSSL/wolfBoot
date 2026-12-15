@@ -5517,6 +5517,9 @@ with `PSOC6_CM4_APP=1`. Tested on the CY8CEVAL-062S2 evaluation kit with its
 on-board KitProg3. The CY8CKIT-062S2-43012 has the same MCU and uses the same
 configurations, but is build-tested only.
 
+The smaller PSoC 62S4 (CY8C6244LQI-S4D92) on the CY8CKIT-062S4 is supported too.
+See [PSoC 6: CY8CKIT-062S4](#psoc-6-cy8ckit-062s4) for its differences.
+
 The port builds against the Infineon mtb-pdl-cat1 driver library, the
 mtb-template-cat1 system files, core-lib and cmsis. Fetch the pinned releases
 into `lib/`, where the configs expect them:
@@ -5532,13 +5535,17 @@ cp config/examples/cypsoc6.config .config
 make PSOC6_BOARD=CY8CEVAL_062S2
 ```
 
-`PSOC6_BOARD` selects the kit's console and LED pins: `CY8CKIT_062S2_43012`
-(the default) or `CY8CEVAL_062S2`. Pass it to `make` or set it in `.config`.
+`PSOC6_BOARD` selects the MCU and the kit's console and LED pins:
+`CY8CKIT_062S2_43012` (the default), `CY8CEVAL_062S2` or `CY8CKIT_062S4`. Pass it
+to `make` or set it in `.config`.
 
 The configuration files are:
 - `cypsoc6.config`: all partitions in internal flash, ECC256 and SHA256, console
   on the KitProg3 USB-UART.
 - `cypsoc6-qspi.config`: UPDATE partition in the kits' 512 Mb QSPI NOR flash.
+- `cy8ckit-062s4.config`: CY8CKIT-062S4, all partitions in internal flash.
+- `cy8ckit-062s4-wolfcrypt.config`: CY8CKIT-062S4 with a test application that
+  runs the wolfCrypt test and benchmark.
 
 Every PSoC 6 build needs three settings, and the build fails without them:
 - `NO_MPU=1`: the boot ROM performs flash operations in a CM0+ NMI handler that
@@ -5695,6 +5702,71 @@ tools/keytools/sign --ecc256 --sha256 --wolfboot-update wolfboot.bin wolfboot_si
 pyocd flash -t cy8c6xxa -a 0x10100000 -e sector wolfboot_v2_signed.bin
 pyocd flash -t cy8c6xxa -a 0x101DF000 -e sector trigger.bin
 ```
+
+### PSoC 6: CY8CKIT-062S4
+
+The CY8C6244LQI-S4D92 has 256 KB of flash, 128 KB of SRAM and no work flash. The
+boot ROM uses the last 2 KB of SRAM. The console is the KitProg3 USB-UART (SCB2,
+P3.0 and P3.1) at 115200 8N1. `DUALBANK_SWAP=1` (which records the active bank in
+work flash) and `EXT_FLASH=1` are not supported on this device. The other make
+arguments above work the same way.
+
+Flash layout of `cy8ckit-062s4.config`:
+
+| Region   | Address      | Size              |
+| -------- | ------------ | ----------------- |
+| wolfBoot | `0x10000000` | 48 KB             |
+| BOOT     | `0x1000C000` | 100 KB            |
+| UPDATE   | `0x10025000` | 100 KB            |
+| SWAP     | `0x1003E000` | 4 KB              |
+
+Build and load it with the ModusToolbox OpenOCD:
+
+```
+cp config/examples/cy8ckit-062s4.config .config
+make
+openocd -f interface/kitprog3.cfg -f target/infineon/cy8cxx4.cfg \
+    -c "init; reset init; flash write_image erase factory.bin 0x10000000 bin; reset run; shutdown"
+```
+
+To test an update, write the signed image to `0x10025000` and the same
+`trigger.bin` as above to `0x1003D000`:
+
+```
+tools/keytools/sign --ecc256 --sha256 test-app/image.bin wolfboot_signing_private_key.der 2
+openocd -f interface/kitprog3.cfg -f target/infineon/cy8cxx4.cfg \
+    -c "init; reset init; flash write_image erase test-app/image_v2_signed.bin 0x10025000 bin; flash write_image erase trigger.bin 0x1003D000 bin; reset run; shutdown"
+```
+
+With `PSOC6_CM4_APP=1` the CM4 application uses SRAM from `0x08010000`, and
+wolfBoot keeps the first 64 KB.
+
+`BOOT_BENCHMARK=1` measures these times for the 8 KB test application. wolfBoot
+is 28 KB, or 32 KB with `PSOC6_CRYPTO=1`:
+
+| Step                | Software | `PSOC6_CRYPTO=1` |
+| ------------------- | -------- | ---------------- |
+| SHA-256 of image    | 10 ms    | under 1 ms       |
+| ECDSA P-256 verify  | 206 ms   | 177 to 186 ms    |
+
+`cy8ckit-062s4-wolfcrypt.config` gives BOOT 192 KB, because the wolfCrypt test
+does not fit in half the flash. UPDATE is too small for that application, so this
+configuration does not support updates. The benchmark of the software build on
+the CM0+ at 100 MHz:
+
+| Algorithm             | Result       |
+| --------------------- | ------------ |
+| AES-128-CBC encrypt   | 552 KiB/s    |
+| AES-256-CBC encrypt   | 450 KiB/s    |
+| AES-128-GCM encrypt   | 220 KiB/s    |
+| AES-256-GCM encrypt   | 203 KiB/s    |
+| SHA-256               | 756 KiB/s    |
+| SHA3-256              | 434 KiB/s    |
+| HMAC-SHA256           | 750 KiB/s    |
+| ECC P-256 key gen     | 15.3 ops/sec |
+| ECDHE P-256 agree     | 6.8 ops/sec  |
+| ECDSA P-256 sign      | 11.2 ops/sec |
+| ECDSA P-256 verify    | 4.9 ops/sec  |
 
 ### PSoC 6: Moving from the earlier port
 

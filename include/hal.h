@@ -72,7 +72,8 @@ void hal_filesystem_set_target(const char *path);
 #endif
 
 /* Timer functions (platform-specific, used for benchmarking) */
-#if defined(WOLFBOOT_UPDATE_DISK) || defined(BOOT_BENCHMARK)
+#if defined(WOLFBOOT_UPDATE_DISK) || defined(BOOT_BENCHMARK) || \
+    defined(WOLFCRYPT_TEST) || defined(WOLFCRYPT_BENCHMARK)
 uint64_t hal_get_timer_us(void);
 #endif
 

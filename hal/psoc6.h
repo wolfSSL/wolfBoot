@@ -28,9 +28,9 @@
 #define PSOC6_CLK_PERI_HZ       PSOC6_CPU_FREQ
 
 #define PSOC6_FLASH_BASE        0x10000000UL
-#define PSOC6_FLASH_SIZE        0x00200000UL
+#define PSOC6_FLASH_SIZE        CY_FLASH_SIZE
 #define PSOC6_WFLASH_BASE       0x14000000UL
-#define PSOC6_WFLASH_SIZE       0x00008000UL
+#define PSOC6_WFLASH_SIZE       CY_EM_EEPROM_SIZE
 #define PSOC6_FLASH_ROW_SIZE    512U
 #define PSOC6_FLASH_BANK2_BASE  0x12000000UL
 #define PSOC6_FLASH_BANK_SIZE   (PSOC6_FLASH_SIZE / 2U)
@@ -53,6 +53,15 @@
 #define PSOC6_UART_DIV_INT      ((PSOC6_UART_DIV_X32 / 32UL) - 1UL)
 #define PSOC6_UART_DIV_FRAC     (PSOC6_UART_DIV_X32 % 32UL)
 #define PSOC6_UART_DIV_NUM      0U
+
+/* wolfBoot times its boot steps; the test app times wolfCrypt */
+#ifdef __WOLFBOOT
+    #ifdef BOOT_BENCHMARK
+        #define PSOC6_TIMER
+    #endif
+#elif defined(WOLFCRYPT_TEST) || defined(WOLFCRYPT_BENCHMARK)
+    #define PSOC6_TIMER
+#endif
 
 #define PSOC6_TIMER_HZ          1000000UL
 #define PSOC6_TIMER_DIV         ((PSOC6_CLK_PERI_HZ / PSOC6_TIMER_HZ) - 1UL)
@@ -81,11 +90,21 @@
     #define PSOC6_UART_TX_MUX   P5_1_SCB5_UART_TX
     #define PSOC6_LED_PORT      GPIO_PRT1
     #define PSOC6_LED_PIN       5U
+#elif defined(PSOC6_BOARD_CY8CKIT_062S4)
+    #define PSOC6_UART_SCB      SCB2
+    #define PSOC6_UART_PCLK     PCLK_SCB2_CLOCK
+    #define PSOC6_UART_PORT     GPIO_PRT3
+    #define PSOC6_UART_RX_PIN   0U
+    #define PSOC6_UART_TX_PIN   1U
+    #define PSOC6_UART_RX_MUX   P3_0_SCB2_UART_RX
+    #define PSOC6_UART_TX_MUX   P3_1_SCB2_UART_TX
+    #define PSOC6_LED_PORT      GPIO_PRT2
+    #define PSOC6_LED_PIN       5U
 #else
-    #error "Set PSOC6_BOARD to CY8CEVAL_062S2 or CY8CKIT_062S2_43012"
+    #error "Set PSOC6_BOARD to CY8CEVAL_062S2, CY8CKIT_062S2_43012 or CY8CKIT_062S4"
 #endif
 
-/* Both kits drive the user LEDs active low */
+/* The kits drive the user LEDs active low */
 #define PSOC6_LED_ON            0U
 #define PSOC6_LED_OFF           1U
 

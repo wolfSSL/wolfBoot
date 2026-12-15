@@ -42,7 +42,7 @@
 #ifdef DEBUG_UART
 #include "cy_scb_uart.h"
 #endif
-#ifdef BOOT_BENCHMARK
+#ifdef PSOC6_TIMER
 #include "cy_tcpwm_counter.h"
 #endif
 #include "cy_sysint.h"
@@ -583,7 +583,7 @@ void uart_write(const char* buf, unsigned int sz)
 }
 #endif /* DEBUG_UART */
 
-#if defined(BOOT_BENCHMARK) && defined(__WOLFBOOT)
+#ifdef PSOC6_TIMER
 static const cy_stc_tcpwm_counter_config_t psoc6_timer_cfg = {
     .period             = 0xFFFFFFFFUL,
     .clockPrescaler     = CY_TCPWM_COUNTER_PRESCALER_DIVBY_1,
@@ -638,7 +638,7 @@ uint64_t hal_get_timer_us(void)
     last = now;
     return ((uint64_t)high << 32) | now;
 }
-#endif /* BOOT_BENCHMARK && __WOLFBOOT */
+#endif /* PSOC6_TIMER */
 
 #ifdef __WOLFBOOT
 static const cy_stc_pll_manual_config_t srss_0_clock_0_pll_0_pllConfig = {
