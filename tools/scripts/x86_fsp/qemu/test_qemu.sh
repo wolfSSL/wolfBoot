@@ -4,7 +4,7 @@ set -e
 
 WOLFBOOT_DIR=$(pwd)
 # Parse command line options
-while getopts "bfr" opt; do
+while getopts "bfru" opt; do
     case "$opt" in
         b)
             REBUILD_ONLY=true
@@ -15,15 +15,28 @@ while getopts "bfr" opt; do
         r)
             ANTI_ROLLBACK=true
             ;;
+        u)
+            UNWRAP=true
+            ;;
         *)
-            echo "Usage: $0 [-b] [-f] [-r]"
+            echo "Usage: $0 [-b] [-f] [-r] [-u]"
             echo "-b : rebuild only (skip FSP build, key gen, ecc)"
             echo "-f : boot from a file on a read-only filesystem (DISK_FS)"
             echo "-r : TPM-NV anti-rollback across three boots"
+            echo "-u : boot an ELF wrapped in the example payload container"
             exit 1
             ;;
     esac
 done
+
+MODES=0
+for m in "$FS_BOOT" "$ANTI_ROLLBACK" "$UNWRAP"; do
+  [ "$m" = true ] && MODES=$((MODES + 1))
+done
+if [ "$MODES" -gt 1 ]; then
+  echo "-f, -r and -u are mutually exclusive"
+  exit 1
+fi
 
 
 if [ "$REBUILD_ONLY" != true ]; then
@@ -31,6 +44,8 @@ if [ "$REBUILD_ONLY" != true ]; then
     CONFIG=x86_fsp_qemu_fs.config
   elif [ "$ANTI_ROLLBACK" = true ]; then
     CONFIG=x86_fsp_qemu_antirollback.config
+  elif [ "$UNWRAP" = true ]; then
+    CONFIG=x86_fsp_qemu_unwrap.config
   else
     CONFIG=x86_fsp_qemu_seal.config
   fi
@@ -39,7 +54,8 @@ if [ "$REBUILD_ONLY" != true ]; then
   cp "config/examples/${CONFIG}" .config
   ./tools/scripts/x86_fsp/qemu/qemu_build_fsp.sh
   make keytools
-  if [ "$FS_BOOT" = true ] || [ "$ANTI_ROLLBACK" = true ]; then
+  if [ "$FS_BOOT" = true ] || [ "$ANTI_ROLLBACK" = true ] || \
+     [ "$UNWRAP" = true ]; then
     # The filesystem config does not use the TPM, so only the image key is
     # needed here. It must match SIGN= in x86_fsp_qemu_fs.config (ECC256),
     # or the generated src/keystore.c raises a key-algorithm mismatch.
@@ -52,7 +68,8 @@ if [ "$REBUILD_ONLY" != true ]; then
   fi
 fi
 
-if [ "$FS_BOOT" = true ] || [ "$ANTI_ROLLBACK" = true ]; then
+if [ "$FS_BOOT" = true ] || [ "$ANTI_ROLLBACK" = true ] || \
+   [ "$UNWRAP" = true ]; then
   make
 else
   # manual add ECC256 for TPM
@@ -62,7 +79,8 @@ fi
 # test-app
 make test-app/image.elf
 
-if [ "$FS_BOOT" != true ] && [ "$ANTI_ROLLBACK" != true ]; then
+if [ "$FS_BOOT" != true ] && [ "$ANTI_ROLLBACK" != true ] && \
+   [ "$UNWRAP" != true ]; then
   # compute pcr0 value
   PCR0=$(python ./tools/scripts/x86_fsp/compute_pcr.py --target qemu wolfboot_stage1.bin | tail -n 1)
   echo $PCR0
@@ -75,6 +93,12 @@ if [ "$FS_BOOT" = true ]; then
       ./tools/scripts/x86_fsp/qemu/make_hd.sh
 elif [ "$ANTI_ROLLBACK" = true ]; then
   IMAGE=test-app/image.elf SIGN=--ecc256 \
+      ./tools/scripts/x86_fsp/qemu/make_hd.sh
+elif [ "$UNWRAP" = true ]; then
+  # an odd header size and a trailer, so the inner image is really moved
+  python3 ./tools/x86_fsp/payload_container/wrap_payload.py \
+      --header-size 50 --trailer-size 32 test-app/image.elf image_wrapped.bin
+  IMAGE=image_wrapped.bin SIGN=--ecc256 \
       ./tools/scripts/x86_fsp/qemu/make_hd.sh
 else
   IMAGE=test-app/image.elf SIGN=--ecc384 \
@@ -91,6 +115,20 @@ run_qemu_tpm() {
     grep -q "PANIC" /tmp/qemu_output && break
   done
   timeout 5 echo 'quit' > /tmp/qemu_mon.in || true
+  wait
+  cat /tmp/qemu_output
+}
+
+# Same without a TPM.
+run_qemu() {
+  ./tools/scripts/x86_fsp/qemu/qemu.sh -p > /tmp/qemu_output 2>&1 &
+  for i in $(seq 1 30); do
+    sleep 1
+    grep -q "wolfBoot QEMU x86 FSP test app" /tmp/qemu_output && break
+    grep -q "PANIC\|valid partition" /tmp/qemu_output && break
+  done
+  # the FIFO is opened inside timeout, so an exited QEMU cannot block it
+  timeout 5 sh -c "echo quit > /tmp/qemu_mon.in" || true
   wait
   cat /tmp/qemu_output
 }
@@ -129,6 +167,39 @@ if [ "$ANTI_ROLLBACK" = true ]; then
   expect_log "wolfBoot QEMU x86 FSP test app"
   reject_log "WARNING: could not"
   reject_log "PANIC"
+  echo -e "\e[32mTEST OK\e[0m"
+  exit 0
+fi
+
+if [ "$UNWRAP" = true ]; then
+  # Boot 1: slot B (version 2) holds the signed container, the hook finds
+  # the ELF in it.
+  run_qemu
+  expect_log "Payload container: type 1"
+  expect_log "wolfBoot QEMU x86 FSP test app"
+
+  # Boot 2: both slots version 1, so A is tried first. A holds a validly
+  # signed container with the wrong magic: the hook refuses it after
+  # verification and B boots instead.
+  python3 ./tools/x86_fsp/payload_container/wrap_payload.py --magic XPCT \
+      test-app/image.elf image_badmagic.bin
+  ./tools/keytools/sign --ecc256 --sha256 image_badmagic.bin \
+      wolfboot_signing_private_key.der 1
+  dd if=image_badmagic_v1_signed.bin of=app.bin bs=512 seek=2048 \
+      conv=notrunc
+  dd if=image_v1_signed.bin of=app.bin bs=512 seek=34816 conv=notrunc
+  run_qemu
+  expect_log "Payload container: bad magic"
+  expect_log "Payload unwrap failed for P:A"
+  expect_log "wolfBoot QEMU x86 FSP test app"
+
+  # Boot 3: both slots refused, nothing boots.
+  dd if=image_badmagic_v1_signed.bin of=app.bin bs=512 seek=34816 \
+      conv=notrunc
+  run_qemu
+  expect_log "Payload unwrap failed for P:B"
+  expect_log "Unable to find a valid partition"
+  reject_log "wolfBoot QEMU x86 FSP test app"
   echo -e "\e[32mTEST OK\e[0m"
   exit 0
 fi

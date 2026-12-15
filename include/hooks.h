@@ -28,6 +28,8 @@
 #ifndef WOLFBOOT_HOOKS_H
 #define WOLFBOOT_HOOKS_H
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -52,6 +54,15 @@ void wolfBoot_hook_boot(struct wolfBoot_image *boot_img);
 
 #ifdef WOLFBOOT_HOOK_PANIC
 void wolfBoot_hook_panic(void);
+#endif
+
+#ifdef WOLFBOOT_HOOK_PAYLOAD_UNWRAP
+/* Locate the bootable image inside a verified payload container. Return 0
+ * and set *off and *sz to a non-empty range within img_sz, or non-zero to
+ * reject this slot: wolfBoot may then try the other slot and call the hook
+ * again. */
+int wolfBoot_hook_payload_unwrap(const uint8_t *img, uint32_t img_sz,
+    uint32_t *off, uint32_t *sz);
 #endif
 
 #if defined(MMU) || defined(WOLFBOOT_FDT)

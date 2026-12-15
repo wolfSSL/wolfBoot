@@ -69,6 +69,12 @@ include ../arch.mk
 # Parse config options
 include ../options.mk
 
+# Hooks run in the main wolfBoot image; no stage 1 source calls one.
+ifneq ($(WOLFBOOT_HOOKS_FILE),)
+  OBJS:=$(filter-out $(patsubst %.c,%.o,$(WOLFBOOT_HOOKS_FILE)),$(OBJS))
+endif
+CFLAGS:=$(filter-out -DWOLFBOOT_HOOK_%,$(CFLAGS))
+
 # NXP i.MX95: stage 1 replaces U-Boot SPL in AHAB container 0. It is a
 # standalone image with its own entry, so the object list is stated outright
 # rather than inherited from the BL33 build.
