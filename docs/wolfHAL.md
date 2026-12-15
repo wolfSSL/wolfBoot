@@ -92,7 +92,8 @@ WOLFHAL=1
 - `BOARD_DIR` (optional) overrides the board directory, so board files can live
   outside the wolfBoot tree. See [External Boards](#external-boards).
 
-See `config/examples/stm32wba.config` and
+See `config/examples/stm32wba.config`,
+`config/examples/xmc4700-relax.config` and
 `config/examples/versal2_vek385.config` for complete examples.
 
 ### External Boards
@@ -434,3 +435,9 @@ then exercises the wolfBoot update mechanism.
 The test-app Makefile compiles its own copy of the board file (`board_<board>.o`)
 with `DEBUG_UART=1` always defined, since the app needs UART and GPIO regardless of
 the bootloader's `DEBUG_UART` setting.
+
+With `WOLFCRYPT_TEST=1` or `WOLFCRYPT_BENCHMARK=1` the application also runs the
+wolfCrypt test and benchmark after printing its version. A board that defines
+`BOARD_CPU_HZ` in `wolfHAL_board.h` on an ARMv7-M or ARMv8-M Mainline core gets
+benchmark timing from the DWT cycle counter; other boards fall back to a
+counter that does not measure time.

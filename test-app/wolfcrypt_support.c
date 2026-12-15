@@ -27,6 +27,15 @@
 
 #if defined(WOLFCRYPT_TEST) || defined(WOLFCRYPT_BENCHMARK)
 
+#ifdef WOLFHAL
+    /* A wolfHAL board that defines BOARD_CPU_HZ gets the DWT time base */
+    #include "wolfHAL_board.h"
+    #if defined(BOARD_CPU_HZ) && (defined(__ARM_ARCH_7M__) || \
+        defined(__ARM_ARCH_7EM__) || defined(__ARM_ARCH_8M_MAIN__))
+        #define WOLFHAL_DWT_TIME
+    #endif
+#endif
+
 /* ========== TIME FUNCTIONS ========== */
 
 /*
@@ -254,6 +263,34 @@
         }
         return h7_time_ms;
     }
+#elif defined(WOLFHAL_DWT_TIME)
+    #define WH_DEMCR      (*(volatile uint32_t *)0xE000EDFCUL)
+    #define WH_DWT_CTRL   (*(volatile uint32_t *)0xE0001000UL)
+    #define WH_DWT_CYCCNT (*(volatile uint32_t *)0xE0001004UL)
+
+    static uint64_t wh_cyc_hi = 0;
+    static uint32_t wh_cyc_last = 0;
+    static int wh_cyc_inited = 0;
+    static uint64_t wh_start_ticks = 0;
+
+    /* CYCCNT wraps every 2^32 cycles (29.8 s at 144 MHz); the benchmark
+     * reads it far more often than that, so one wrap per read suffices. */
+    static uint64_t wh_get_ticks(void)
+    {
+        uint32_t now;
+
+        if (!wh_cyc_inited) {
+            WH_DEMCR |= (1UL << 24);    /* TRCENA */
+            WH_DWT_CYCCNT = 0;
+            WH_DWT_CTRL |= 1UL;         /* CYCCNTENA */
+            wh_cyc_inited = 1;
+        }
+        now = WH_DWT_CYCCNT;
+        if (now < wh_cyc_last)
+            wh_cyc_hi += 0x100000000ULL;
+        wh_cyc_last = now;
+        return wh_cyc_hi + now;
+    }
 #else
     /* Simple tick counter fallback */
     static volatile unsigned int tick_counter = 0;
@@ -316,6 +353,10 @@ unsigned long my_time(unsigned long* timer)
     unsigned long t = (unsigned long)(h7_get_ms() / 1000);
     if (timer) *timer = t;
     return t;
+#elif defined(WOLFHAL_DWT_TIME)
+    unsigned long t = (unsigned long)(wh_get_ticks() / BOARD_CPU_HZ);
+    if (timer) *timer = t;
+    return t;
 #else
     /* Simple incrementing counter */
     tick_counter++;
@@ -376,6 +417,10 @@ double current_time(int reset)
     if (reset)
         h7_start_ms = ms;
     return (double)(ms - h7_start_ms) / 1000.0;
+#elif defined(WOLFHAL_DWT_TIME)
+    if (reset)
+        wh_start_ticks = wh_get_ticks();
+    return (double)(wh_get_ticks() - wh_start_ticks) / (double)BOARD_CPU_HZ;
 #else
     /* Simple counter-based timing */
     if (reset)
