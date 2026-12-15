@@ -88,3 +88,23 @@ jobs:
       - name: run test
         run: |
           ./tools/scripts/x86_fsp/qemu/test_qemu.sh -r
+
+  # A test-app ELF wrapped in the example payload container boots through
+  # WOLFBOOT_HOOK_PAYLOAD_UNWRAP, and a signed container the hook rejects
+  # does not boot.
+  fsp_qemu_unwrap_test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: install req
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install --no-install-recommends -y -q -o Acquire::Retries=3 nasm gcc-multilib qemu-system-x86 uuid-dev python3-setuptools
+      - name: run test
+        run: |
+          ./tools/scripts/x86_fsp/qemu/test_qemu.sh -u

@@ -2,7 +2,9 @@
  *
  * Unit tests for the WOLFBOOT_FSP (x86 FSP) boot path of update_disk.c:
  * the low-memory (tolum) size check must reject a slot and try the other
- * one, like every other per-slot rejection in the retry loop.
+ * one, like every other per-slot rejection in the retry loop. Built a second
+ * time with WOLFBOOT_HOOK_PAYLOAD_UNWRAP for the payload unwrap hook, and a
+ * third time with that and WOLFBOOT_ANTI_ROLLBACK.
  */
 
 #define WOLFBOOT_UPDATE_DISK
@@ -41,6 +43,9 @@ static uint8_t load_buffer[TEST_PAYLOAD_SIZE];
 static uint8_t part_a_image[IMAGE_HEADER_SIZE + TEST_PAYLOAD_SIZE];
 static uint8_t part_b_image[IMAGE_HEADER_SIZE + TEST_PAYLOAD_SIZE];
 static int mock_do_boot_called;
+/* Fail the check for the staged image whose byte 16 holds this value */
+static int mock_bad_integrity = -1;
+static int mock_bad_signature = -1;
 static const uint32_t *mock_boot_address;
 static struct stage2_parameter mock_stage2_params;
 
@@ -79,6 +84,8 @@ static void reset_mocks(void)
     build_image(part_a_image, 7, TEST_PAYLOAD_SIZE, 0xA1);
     build_image(part_b_image, 7, TEST_PAYLOAD_SIZE, 0xB2);
     mock_do_boot_called = 0;
+    mock_bad_integrity = -1;
+    mock_bad_signature = -1;
     mock_boot_address = NULL;
     mock_stage2_params.cmdline = 0xffffffffU;
     /* The image must fit between load_address and tolum: exactly one
@@ -161,12 +168,16 @@ int wolfBoot_open_image_address(struct wolfBoot_image* img, uint8_t* image)
 
 int wolfBoot_verify_integrity(struct wolfBoot_image* img)
 {
+    if (img->fw_size > 16 && img->fw_base[16] == mock_bad_integrity)
+        return -1;
     img->sha_ok = 1;
     return 0;
 }
 
 int wolfBoot_verify_authenticity(struct wolfBoot_image* img)
 {
+    if (img->fw_size > 16 && img->fw_base[16] == mock_bad_signature)
+        return -1;
     img->signature_ok = 1;
     return 0;
 }
@@ -263,6 +274,92 @@ void do_boot(const uint32_t *address)
 }
 
 #include "update_disk.c"
+
+#ifdef WOLFBOOT_ANTI_ROLLBACK
+static int mock_on_boot_calls;
+static uint32_t mock_on_boot_version;
+
+void boot_state_on_boot(uint32_t booted_version)
+{
+    mock_on_boot_calls++;
+    mock_on_boot_version = booted_version;
+}
+
+void boot_state_lock(void)
+{
+}
+
+void boot_state_on_failure(uint32_t fail_code)
+{
+    (void)fail_code;
+}
+#endif
+
+#ifdef WOLFBOOT_HOOK_PAYLOAD_UNWRAP
+int example_payload_unwrap(const uint8_t *img, uint32_t img_sz,
+    uint32_t *off, uint32_t *sz);
+#define wolfBoot_hook_payload_unwrap example_payload_unwrap
+#include "../x86_fsp/payload_container/payload_unwrap_hook.c"
+#undef wolfBoot_hook_payload_unwrap
+
+/* Without a test mode set the hook passes the payload through whole, so
+ * the tests above run unchanged in this build. */
+enum { HOOK_PASSTHROUGH, HOOK_EXAMPLE, HOOK_FIXED };
+static int hook_mode;
+static int hook_ret;
+static uint32_t hook_off;
+static uint32_t hook_sz;
+static int hook_calls;
+static uint8_t hook_last_fill;
+
+int wolfBoot_hook_payload_unwrap(const uint8_t *img, uint32_t img_sz,
+    uint32_t *off, uint32_t *sz)
+{
+    hook_calls++;
+    if (img_sz > 16)
+        hook_last_fill = img[16];
+    if (hook_mode == HOOK_EXAMPLE)
+        return example_payload_unwrap(img, img_sz, off, sz);
+    if (hook_mode == HOOK_FIXED) {
+        *off = hook_off;
+        *sz = hook_sz;
+        return hook_ret;
+    }
+    *off = 0;
+    *sz = img_sz;
+    return 0;
+}
+
+static void reset_hook(int mode)
+{
+    hook_mode = mode;
+    hook_ret = 0;
+    hook_off = 0;
+    hook_sz = 0;
+    hook_calls = 0;
+    hook_last_fill = 0;
+}
+
+/* Example container (see wrap_payload.py) holding `len` bytes of `fill` */
+static void build_container(uint8_t *image, uint32_t version,
+    const char *magic, uint16_t hdr_size, uint32_t len, uint8_t fill)
+{
+    uint8_t *c;
+
+    build_image(image, version, TEST_PAYLOAD_SIZE, 0xEE);
+    c = image + IMAGE_HEADER_SIZE;
+    memset(c, 0, hdr_size);
+    memcpy(c, magic, 4);
+    set_u16_le(c + 4, 1);
+    set_u16_le(c + 6, hdr_size);
+    set_u32_le(c + 8, len);
+    set_u32_le(c + 12, 1);
+    /* a length past the slot is only declared, never written */
+    if (len > TEST_PAYLOAD_SIZE - hdr_size)
+        len = TEST_PAYLOAD_SIZE - hdr_size;
+    memset(c + hdr_size, fill, len);
+}
+#endif /* WOLFBOOT_HOOK_PAYLOAD_UNWRAP */
 
 /* --- tests ---------------------------------------------------------- */
 
@@ -383,6 +480,195 @@ START_TEST(test_fsp_cmdline_after_the_digest_is_ignored)
 }
 END_TEST
 
+#ifdef WOLFBOOT_HOOK_PAYLOAD_UNWRAP
+START_TEST(test_unwrap_container_boots_inner_image)
+{
+    uint8_t expect[40];
+
+    reset_mocks();
+    reset_hook(HOOK_EXAMPLE);
+    build_container(part_a_image, 7, "WPCT", 22, sizeof(expect), 0x3C);
+    build_container(part_b_image, 7, "WPCT", 22, sizeof(expect), 0x4D);
+    memset(expect, 0x3C, sizeof(expect));
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(wolfBoot_panicked, 0);
+    ck_assert_int_eq(mock_do_boot_called, 1);
+    ck_assert_ptr_eq(mock_boot_address, (const uint32_t *)WOLFBOOT_LOAD_ADDRESS);
+    ck_assert_int_eq(memcmp(load_buffer, expect, sizeof(expect)), 0);
+    ck_assert_uint_eq(mock_stage2_params.payload_size, sizeof(expect));
+}
+END_TEST
+
+START_TEST(test_unwrap_rejected_slot_falls_back_to_other_slot)
+{
+    uint8_t expect[32];
+
+    /* The slot tried first holds a signed container the hook refuses:
+     * the other one boots instead of the boot stopping. As for a bad
+     * signature, the fallback is never to a lower version. */
+    reset_mocks();
+    reset_hook(HOOK_EXAMPLE);
+    build_container(part_a_image, 7, "XPCT", 16, sizeof(expect), 0x3C);
+    build_container(part_b_image, 7, "WPCT", 16, sizeof(expect), 0x4D);
+    memset(expect, 0x4D, sizeof(expect));
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(wolfBoot_panicked, 0);
+    ck_assert_int_eq(mock_do_boot_called, 1);
+    ck_assert_int_ge(hook_calls, 2);
+    ck_assert_int_eq(memcmp(load_buffer, expect, sizeof(expect)), 0);
+    ck_assert_uint_eq(mock_stage2_params.payload_size, sizeof(expect));
+}
+END_TEST
+
+/* Containers in both slots are valid; slot A, tried first, fails the given
+ * check. The hook must only ever see slot B. */
+static void unwrap_unverified_slot_never_reaches_hook(int *bad)
+{
+    reset_mocks();
+    reset_hook(HOOK_EXAMPLE);
+    build_container(part_a_image, 7, "WPCT", 16, 32, 0x3C);
+    build_container(part_b_image, 7, "WPCT", 16, 32, 0x4D);
+    *bad = 0x3C;
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(wolfBoot_panicked, 0);
+    ck_assert_int_eq(mock_do_boot_called, 1);
+    ck_assert_int_eq(hook_calls, 1);
+    ck_assert_uint_eq(hook_last_fill, 0x4D);
+    ck_assert_uint_eq(load_buffer[0], 0x4D);
+}
+
+START_TEST(test_unwrap_hook_skips_slot_failing_integrity)
+{
+    unwrap_unverified_slot_never_reaches_hook(&mock_bad_integrity);
+}
+END_TEST
+
+START_TEST(test_unwrap_hook_skips_slot_failing_signature)
+{
+    unwrap_unverified_slot_never_reaches_hook(&mock_bad_signature);
+}
+END_TEST
+
+#ifdef WOLFBOOT_ANTI_ROLLBACK
+START_TEST(test_unwrap_rejected_container_not_recorded)
+{
+    /* The newer slot's signed container is refused; the older one boots
+     * (ALLOW_DOWNGRADE) and only its version reaches the anti-rollback
+     * state. */
+    reset_mocks();
+    reset_hook(HOOK_EXAMPLE);
+    mock_on_boot_calls = 0;
+    mock_on_boot_version = 0;
+    build_container(part_a_image, 8, "XPCT", 16, 32, 0x3C);
+    build_container(part_b_image, 7, "WPCT", 16, 32, 0x4D);
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(wolfBoot_panicked, 0);
+    ck_assert_int_eq(mock_do_boot_called, 1);
+    ck_assert_uint_eq(load_buffer[0], 0x4D);
+    ck_assert_int_eq(mock_on_boot_calls, 1);
+    ck_assert_uint_eq(mock_on_boot_version, 7);
+}
+END_TEST
+#endif
+
+START_TEST(test_unwrap_both_slots_rejected_panics)
+{
+    reset_mocks();
+    reset_hook(HOOK_EXAMPLE);
+    build_container(part_a_image, 7, "XPCT", 16, 32, 0x3C);
+    build_container(part_b_image, 7, "WPCT", 16, TEST_PAYLOAD_SIZE, 0x4D);
+
+    wolfBoot_start();
+
+    ck_assert_int_gt(wolfBoot_panicked, 0);
+    ck_assert_int_eq(mock_do_boot_called, 0);
+}
+END_TEST
+
+START_TEST(test_unwrap_out_of_range_is_rejected)
+{
+    static const uint32_t cases[][2] = {
+        { 0, 0 },                               /* empty */
+        { 16, 0 },                              /* empty at an offset */
+        { 0, TEST_PAYLOAD_SIZE + 1 },           /* past the end */
+        { TEST_PAYLOAD_SIZE - 15, 16 },         /* past the end, offset */
+        { TEST_PAYLOAD_SIZE + 1, 1 },           /* offset past the end */
+        { 0xFFFFFFF0U, 0x20 },                  /* off + sz wraps */
+        { 16, 0xFFFFFFFFU },                    /* sz wraps */
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        reset_mocks();
+        reset_hook(HOOK_FIXED);
+        hook_off = cases[i][0];
+        hook_sz = cases[i][1];
+        wolfBoot_start();
+        ck_assert_msg(wolfBoot_panicked > 0, "case %u booted", (unsigned)i);
+        ck_assert_int_eq(mock_do_boot_called, 0);
+    }
+
+    reset_mocks();
+    reset_hook(HOOK_FIXED);
+    hook_ret = -1;
+    hook_sz = TEST_PAYLOAD_SIZE;
+    wolfBoot_start();
+    ck_assert_int_gt(wolfBoot_panicked, 0);
+    ck_assert_int_eq(mock_do_boot_called, 0);
+
+    /* the whole payload, exactly */
+    reset_mocks();
+    reset_hook(HOOK_FIXED);
+    hook_sz = TEST_PAYLOAD_SIZE;
+    wolfBoot_start();
+    ck_assert_int_eq(wolfBoot_panicked, 0);
+    ck_assert_int_eq(mock_do_boot_called, 1);
+    ck_assert_uint_eq(mock_stage2_params.payload_size, TEST_PAYLOAD_SIZE);
+}
+END_TEST
+
+START_TEST(test_unwrap_example_parser_rejects_bad_headers)
+{
+    uint8_t img[TEST_PAYLOAD_SIZE];
+    uint32_t off;
+    uint32_t sz;
+
+    memset(img, 0, sizeof(img));
+    memcpy(img, "WPCT", 4);
+    set_u16_le(img + 4, 1);
+    set_u16_le(img + 6, 16);
+    set_u32_le(img + 8, sizeof(img) - 16);
+    ck_assert_int_eq(example_payload_unwrap(img, sizeof(img), &off, &sz), 0);
+    ck_assert_uint_eq(off, 16);
+    ck_assert_uint_eq(sz, sizeof(img) - 16);
+
+    set_u32_le(img + 8, sizeof(img) - 15);
+    ck_assert_int_ne(example_payload_unwrap(img, sizeof(img), &off, &sz), 0);
+    set_u32_le(img + 8, 0xFFFFFFFFU);
+    ck_assert_int_ne(example_payload_unwrap(img, sizeof(img), &off, &sz), 0);
+    set_u32_le(img + 8, 8);
+    set_u16_le(img + 6, 15);
+    ck_assert_int_ne(example_payload_unwrap(img, sizeof(img), &off, &sz), 0);
+    set_u16_le(img + 6, sizeof(img) + 1);
+    ck_assert_int_ne(example_payload_unwrap(img, sizeof(img), &off, &sz), 0);
+    set_u16_le(img + 6, 16);
+    set_u16_le(img + 4, 2);
+    ck_assert_int_ne(example_payload_unwrap(img, sizeof(img), &off, &sz), 0);
+    set_u16_le(img + 4, 1);
+    ck_assert_int_ne(example_payload_unwrap(img, 15, &off, &sz), 0);
+    ck_assert_int_ne(example_payload_unwrap(NULL, sizeof(img), &off, &sz), 0);
+}
+END_TEST
+#endif /* WOLFBOOT_HOOK_PAYLOAD_UNWRAP */
+
 Suite *wolfboot_suite(void)
 {
     Suite *s = suite_create("wolfBoot");
@@ -395,6 +681,18 @@ Suite *wolfboot_suite(void)
     tcase_add_test(tc, test_fsp_signed_cmdline_is_passed_on);
     tcase_add_test(tc, test_fsp_signed_cmdline_too_long_is_ignored);
     tcase_add_test(tc, test_fsp_cmdline_after_the_digest_is_ignored);
+#ifdef WOLFBOOT_HOOK_PAYLOAD_UNWRAP
+    tcase_add_test(tc, test_unwrap_container_boots_inner_image);
+    tcase_add_test(tc, test_unwrap_rejected_slot_falls_back_to_other_slot);
+    tcase_add_test(tc, test_unwrap_hook_skips_slot_failing_integrity);
+    tcase_add_test(tc, test_unwrap_hook_skips_slot_failing_signature);
+#ifdef WOLFBOOT_ANTI_ROLLBACK
+    tcase_add_test(tc, test_unwrap_rejected_container_not_recorded);
+#endif
+    tcase_add_test(tc, test_unwrap_both_slots_rejected_panics);
+    tcase_add_test(tc, test_unwrap_out_of_range_is_rejected);
+    tcase_add_test(tc, test_unwrap_example_parser_rejects_bad_headers);
+#endif
     suite_add_tcase(s, tc);
 
     return s;

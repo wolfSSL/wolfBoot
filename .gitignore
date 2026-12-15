@@ -735,6 +735,8 @@ tools/unit-tests/unit-stm32-tz-nsdata-sapp
 tools/unit-tests/unit-t10xx-flash-status
 tools/unit-tests/unit-ti-hercules-erase
 tools/unit-tests/unit-update-disk-fsp
+tools/unit-tests/unit-update-disk-fsp-unwrap
+tools/unit-tests/unit-update-disk-fsp-unwrap-ar
 tools/unit-tests/unit-update-ram-custom-trailer
 tools/unit-tests/unit-update-ram-rollback-unconfirmed
 tools/unit-tests/unit-update-ram-confirm-policy
