@@ -3053,6 +3053,7 @@ ifeq ("${FSP}", "1")
     OBJS += src/wolfboot_raw.o
     OBJS += src/x86/common.o
     OBJS += src/x86/hob.o
+    OBJS += src/x86/hook_ctx.o
     OBJS += src/pci.o
     CFLAGS+=-DWOLFBOOT_USE_PCI
     OBJS += hal/x86_uart.o
@@ -3101,6 +3102,7 @@ ifeq ("${FSP}", "1")
     OBJS += src/boot_x86_fsp_payload.o
     OBJS += src/x86/common.o
     OBJS += src/x86/hob.o
+    OBJS += src/x86/hook_ctx.o
     OBJS += src/pci.o
     CFLAGS+=-DWOLFBOOT_USE_PCI
     OBJS += src/x86/ahci.o

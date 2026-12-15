@@ -77,4 +77,14 @@ void switch_to_long_mode(uint64_t *entry, uint32_t page_table);
 void x86_log_memory_load(uint32_t start, uint32_t end, const char *name);
 void hlt(void);
 int x86_run_fsp_32bit(void* api, void* arg);
+
+struct wolfBoot_reset_reason;
+struct wolfBoot_hook_ctx;
+struct stage2_parameter;
+void x86_reset_reason_capture(struct wolfBoot_reset_reason *reason);
+void x86_reset_reason_clear(const struct wolfBoot_reset_reason *reason);
+void x86_reset_reason_print(const struct wolfBoot_reset_reason *reason);
+void x86_hook_ctx_load(struct wolfBoot_hook_ctx *ctx,
+                       const struct stage2_parameter *p);
+void x86_hook_result(int rc, const char *where);
 #endif /* COMMON_H */

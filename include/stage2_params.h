@@ -22,6 +22,7 @@
 #define STAGE1_H
 
 #include <stdint.h>
+#include "hooks.h"
 
 struct stage2_parameter {
 #if WOLFBOOT_FSP
@@ -34,6 +35,9 @@ struct stage2_parameter {
     /* Address of the signed HDR_CMDLINE of the verified image, NUL-terminated,
      * or 0 when it carries none */
     uint32_t cmdline;
+    struct wolfBoot_reset_reason reset;
+    uint32_t boot_flags;
+    uint32_t bit_status;
 #ifdef WOLFBOOT_FSP_NVS_CACHE
     uint32_t fsp_nvs_key;
 #endif

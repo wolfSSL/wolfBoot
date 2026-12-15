@@ -179,6 +179,9 @@ int main(void)
 #ifdef WOLFBOOT_HOOK_LOADER_POSTINIT
     wolfBoot_hook_postinit();
 #endif
+#ifdef WOLFBOOT_HOOK_PBIT
+    wolfBoot_run_pbit_hook();
+#endif
     wolfBoot_start();
 
 

@@ -523,10 +523,125 @@ static int disable_watchdog_tco()
     return 0;
 }
 
+#define PMC_PCI_DEV                 31
+#define PMC_PCI_FUN                 2
+#define PMC_PCI_PWRMBASE            0x10
+#define PMC_PWRM_GEN_PMCON_B        0x1024
+#define PMC_PWRM_GBLRST_CAUSE0      0x1924
+#define PMC_PWRM_GBLRST_CAUSE1      0x1928
+#define PMC_PWRM_HPR_CAUSE0         0x192C
+/* Set by a TCO watchdog expiry on the 68INT6H, which latches no TCO status */
+#define HPR_CAUSE0_TCO              (1 << 6)
+#define PMC_PWRM_ACTL               0x1BD8
+#define PMC_ACTL_PWRM_EN            (1 << 8)
+#define PMCON_A_GBL_RST_STS         (1 << 24)
+#define PMCON_A_MS4V                (1 << 18)
+#define PMCON_A_SUS_PWR_FLR         (1 << 16)
+#define PMCON_A_PWR_FLR             (1 << 14)
+#define PMCON_A_HOST_RST_STS        (1 << 9)
+#define PMCON_A_RESET_STS           (PMCON_A_GBL_RST_STS | PMCON_A_SUS_PWR_FLR | \
+                                     PMCON_A_PWR_FLR | PMCON_A_HOST_RST_STS)
+#define PMCON_B_RTC_BATTERY_DEAD    (1 << 2)
+#define GBLRST_CAUSE0_THERMTRIP     (1 << 5)
+#define TCO1_STS                    0x04
+#define TCO1_STS_TIMEOUT            (1 << 3)
+#define TCO2_STS                    0x06
+#define TCO2_STS_SECOND_TO          (1 << 1)
+
+/* PWRMBASE is normally assigned before FSP-M by the bootloader (coreboot does
+ * it in its bootblock); do the same if nothing has. */
+static uint32_t tgl_pwrm_base(void)
+{
+    uint32_t bar;
+    uint16_t cmd;
+
+    bar = pci_config_read32(0, PMC_PCI_DEV, PMC_PCI_FUN, PMC_PCI_PWRMBASE);
+    if (bar == 0xFFFFFFFF)
+        return PCH_PWRM_BASE_ADDRESS;  /* PMC hidden, already set up */
+    bar &= ~0xFFFu;
+    if (bar == 0) {
+        cmd = pci_config_read16(0, PMC_PCI_DEV, PMC_PCI_FUN, PCI_COMMAND_OFFSET);
+        pci_config_write16(0, PMC_PCI_DEV, PMC_PCI_FUN, PCI_COMMAND_OFFSET,
+                           cmd & ~(PCI_COMMAND_MEM_SPACE | PCI_COMMAND_BUS_MASTER));
+        pci_config_write32(0, PMC_PCI_DEV, PMC_PCI_FUN, PMC_PCI_PWRMBASE,
+                           PCH_PWRM_BASE_ADDRESS);
+        pci_config_write16(0, PMC_PCI_DEV, PMC_PCI_FUN, PCI_COMMAND_OFFSET,
+                           cmd | PCI_COMMAND_MEM_SPACE | PCI_COMMAND_BUS_MASTER);
+        mmio_or32(PCH_PWRM_BASE_ADDRESS + PMC_PWRM_ACTL, PMC_ACTL_PWRM_EN);
+        bar = PCH_PWRM_BASE_ADDRESS;
+    }
+    return bar;
+}
+
+/* Read the PMC and TCO reset status. Needs TCOBASE, so runs after
+ * disable_watchdog_tco(); halting the TCO timer leaves its status alone. */
+void x86_reset_reason_capture(struct wolfBoot_reset_reason *reason)
+{
+    uint32_t pwrm = tgl_pwrm_base();
+    uint32_t pmcon_a;
+    uint16_t tco1, tco2;
+
+    memset(reason, 0, sizeof(*reason));
+    pmcon_a = mmio_read32(pwrm + R_PMC_PWRM_GEN_PMCON_A);
+    reason->raw[0] = pmcon_a;
+    reason->raw[1] = mmio_read32(pwrm + PMC_PWRM_GEN_PMCON_B);
+    reason->raw[2] = mmio_read32(pwrm + PMC_PWRM_GBLRST_CAUSE0);
+    reason->raw[3] = mmio_read32(pwrm + PMC_PWRM_GBLRST_CAUSE1);
+    tco1 = io_read16(TCO_BASE_ADDRESS + TCO1_STS);
+    tco2 = io_read16(TCO_BASE_ADDRESS + TCO2_STS);
+    reason->raw[4] = (uint32_t)tco1 | ((uint32_t)tco2 << 16);
+    reason->raw[5] = mmio_read32(pwrm + PMC_PWRM_HPR_CAUSE0);
+
+    if (pmcon_a & (PMCON_A_PWR_FLR | PMCON_A_SUS_PWR_FLR))
+        reason->flags |= WOLFBOOT_RESET_POWER_FAIL;
+    if (pmcon_a & PMCON_A_GBL_RST_STS) {
+        reason->flags |= WOLFBOOT_RESET_GLOBAL;
+        if (reason->raw[2] & GBLRST_CAUSE0_THERMTRIP)
+            reason->flags |= WOLFBOOT_RESET_THERMAL;
+    }
+    if (pmcon_a & PMCON_A_HOST_RST_STS)
+        reason->flags |= WOLFBOOT_RESET_HOST;
+    if ((tco2 & TCO2_STS_SECOND_TO) || (reason->raw[5] & HPR_CAUSE0_TCO))
+        reason->flags |= WOLFBOOT_RESET_WATCHDOG;
+    if (reason->raw[1] & PMCON_B_RTC_BATTERY_DEAD)
+        reason->flags |= WOLFBOOT_RESET_RTC_LOST;
+
+    hal_reset_reason_board(reason);
+}
+
+/* Clear only the status bits capture saw, so a reset FSP-M requests before
+ * this runs keeps the original cause latched for the next pass. */
+void x86_reset_reason_clear(const struct wolfBoot_reset_reason *reason)
+{
+    uint32_t pwrm = tgl_pwrm_base();
+    uint32_t pmcon_a;
+
+    /* Write the current value back so the RW fields FSP-M may have changed
+     * stay as they are; that clears the write-1-to-clear status, except
+     * MS4V and any reset status capture did not see */
+    pmcon_a = mmio_read32(pwrm + R_PMC_PWRM_GEN_PMCON_A);
+    mmio_write32(pwrm + R_PMC_PWRM_GEN_PMCON_A,
+                 pmcon_a & ~(PMCON_A_MS4V |
+                             (PMCON_A_RESET_STS & ~reason->raw[0])));
+    /* RTC_BATTERY_DEAD clears on a write of 0 */
+    if (reason->raw[1] & PMCON_B_RTC_BATTERY_DEAD)
+        mmio_write8(pwrm + PMC_PWRM_GEN_PMCON_B,
+                    mmio_read8(pwrm + PMC_PWRM_GEN_PMCON_B) &
+                    ~PMCON_B_RTC_BATTERY_DEAD);
+    io_write16(TCO_BASE_ADDRESS + TCO1_STS,
+               (uint16_t)reason->raw[4] & TCO1_STS_TIMEOUT);
+    io_write16(TCO_BASE_ADDRESS + TCO2_STS,
+               (uint16_t)(reason->raw[4] >> 16) & TCO2_STS_SECOND_TO);
+    hal_reset_reason_board_clear(reason);
+}
+
 static void fsp_set_silicon_cfg(FSPS_UPD *fsps)
 {
     FSP_S_CONFIG *upd = &fsps->FspsConfig;
 
+#if FSP_TCO_TIMER
+    upd->EnableTcoTimer = 1;
+#endif
 #ifdef TARGET_kontron_vx3060_s2
     upd->GraphicsConfigPtr = 2024131364;
 #endif /* TARGET_kontron_vx3060_s2 */

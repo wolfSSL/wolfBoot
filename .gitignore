@@ -686,6 +686,8 @@ tools/unit-tests/unit-keygen-keystore
 tools/unit-tests/unit-kontron-tgl-spi
 tools/unit-tests/unit-fsp-nvs
 tools/unit-tests/unit-fsp-nvs-save
+tools/unit-tests/unit-x86-hook-ctx
+tools/unit-tests/unit-x86-hook-ctx-stage2
 tools/unit-tests/unit-tgl-spi-hwseq
 tools/unit-tests/unit-x86-apic-ids
 tools/unit-tests/unit-x86-acpi

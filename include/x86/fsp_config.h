@@ -11,6 +11,12 @@
 #error "FSP_HYPERTHREADING=1 needs sibling threads in the MP table"
 #endif
 
+/* Leave the PCH TCO watchdog timer running for the OS; FSP-S stops it by
+ * default */
+#ifndef FSP_TCO_TIMER
+#define FSP_TCO_TIMER 0
+#endif
+
 #ifndef FSP_INTEL_SPEED_STEP
 #define FSP_INTEL_SPEED_STEP 0
 #endif

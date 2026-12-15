@@ -203,6 +203,7 @@ TESTS+=unit-p1021-read-badblock
 TESTS+=unit-kontron-tgl-spi
 TESTS+=unit-fsp-nvs
 TESTS+=unit-fsp-nvs-save
+TESTS+=unit-x86-hook-ctx unit-x86-hook-ctx-stage2
 TESTS+=unit-tgl-spi-hwseq
 TESTS+=unit-x86-apic-ids
 TESTS+=unit-x86-acpi
@@ -2640,6 +2641,26 @@ unit-fsp-nvs-save: unit-fsp-nvs-save.c ../../src/x86/fsp_nvs.c ../../src/x86/hob
 		$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sha256.c $(CFLAGS) \
 		-ffunction-sections -fdata-sections -no-pie $(LDFLAGS) \
 		-Wl,--gc-sections
+
+# unit-x86-hook-ctx runs the P-BIT/POST hook helpers (src/x86/hook_ctx.c)
+# against a synthetic HOB list, as stage 1 builds them; built non-PIE so the
+# HOB list sits below 4 GB (stage2_parameter.hobList is 32-bit).
+# unit-x86-hook-ctx-stage2 adds the stage 2 exclusions, with the linker
+# symbols placed by --defsym, and the P-BIT hook result handling.
+unit-x86-hook-ctx:CFLAGS+=-DWOLFBOOT_FSP -DBUILD_LOADER_STAGE1 -fno-pie
+unit-x86-hook-ctx: unit-x86-hook-ctx.c ../../src/x86/hook_ctx.c ../../src/x86/hob.c
+	gcc -o $@ unit-x86-hook-ctx.c $(CFLAGS) -ffunction-sections \
+		-fdata-sections -no-pie $(LDFLAGS) -Wl,--gc-sections
+
+unit-x86-hook-ctx-stage2:CFLAGS+=-DWOLFBOOT_FSP -DIMAGE_HEADER_SIZE=0x1000 -fno-pie \
+	-DWOLFBOOT_HOOK_PBIT -DWOLFBOOT_HOOK_PANIC -DWOLFBOOT_FSP_NVS_CACHE
+unit-x86-hook-ctx-stage2: unit-x86-hook-ctx.c ../../src/x86/hook_ctx.c ../../src/x86/hob.c
+	gcc -o $@ unit-x86-hook-ctx.c $(CFLAGS) -ffunction-sections \
+		-fdata-sections -no-pie $(LDFLAGS) -Wl,--gc-sections \
+		-Wl,--defsym,_start_wolfboot=0x30000000 \
+		-Wl,--defsym,_end_wb=0x30200000 \
+		-Wl,--defsym,_fsp_s_base_start=0x40000000 \
+		-Wl,--defsym,_start_fsp_s=0x1000 -Wl,--defsym,_end_fsp_s=0x81000
 
 # unit-nrf5340-flash-protect runs the real hal_flash_protect() from
 # hal/nrf5340.c against a mock SPU region-permission array (F-13623: the
