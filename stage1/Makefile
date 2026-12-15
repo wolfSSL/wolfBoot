@@ -183,7 +183,14 @@ endif
 
 
 BUILD_DIR=.
-LS1_OBJS=$(addprefix $(BUILD_DIR)/, $(notdir $(OBJS)))
+# The hooks file gets its own object name, so it cannot collide with a
+# stage 1 source of the same basename
+HOOKS_OBJ:=$(patsubst %.c,%.o,$(WOLFBOOT_HOOKS_FILE))
+HOOKS_SRC:=$(if $(filter /%,$(WOLFBOOT_HOOKS_FILE)),,../)$(WOLFBOOT_HOOKS_FILE)
+LS1_OBJS=$(addprefix $(BUILD_DIR)/, $(notdir $(filter-out $(HOOKS_OBJ),$(OBJS))))
+ifneq ($(and $(WOLFBOOT_HOOKS_FILE),$(filter $(HOOKS_OBJ),$(OBJS))),)
+  LS1_OBJS+=$(BUILD_DIR)/wolfboot_hooks_stage1.o
+endif
 ifneq ($(strip $(DEBUG_RTT)),)
   ifeq ($(findstring ./SEGGER_RTT.o,$(LS1_OBJS)),)
     LS1_OBJS+=./SEGGER_RTT.o
@@ -263,6 +270,9 @@ $(LSCRIPT): $(LSCRIPT_IN) FORCE
 	sed -e "s|@WOLFBOOT_RAMBOOT_MAX_SIZE_DEFINE@|$(if $(strip $(WOLFBOOT_RAMBOOT_MAX_SIZE)),#define WOLFBOOT_RAMBOOT_MAX_SIZE             $(WOLFBOOT_RAMBOOT_MAX_SIZE),/* WOLFBOOT_RAMBOOT_MAX_SIZE undefined */)|g" \
 		> $@
 
+$(BUILD_DIR)/wolfboot_hooks_stage1.o: $(HOOKS_SRC)
+	@echo "\t[CC-$(ARCH)] $@"
+	$(Q)$(CC) $(CFLAGS) -c $(OUTPUT_FLAG) $@ $<
 $(BUILD_DIR)/%.o: %.c
 	@echo "\t[CC-$(ARCH)] $@"
 	$(Q)$(CC) $(CFLAGS) -c $(OUTPUT_FLAG) $@ $<

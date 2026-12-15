@@ -567,6 +567,9 @@ void start(uint32_t stack_base, uint32_t stack_top, uint64_t timestamp,
 #if defined(WOLFBOOT_FSP_NVS_CACHE) && defined(BUILD_LOADER_STAGE1)
     int nvs_used;
 #endif
+#if defined(WOLFBOOT_HOOK_STAGE1_PREMEM) || defined(WOLFBOOT_HOOK_STAGE1_POSTMEM)
+    struct wolfBoot_hook_ctx hook_ctx;
+#endif
 
     (void)stack_top;
     (void)timestamp;
@@ -582,6 +585,22 @@ void start(uint32_t stack_base, uint32_t stack_top, uint64_t timestamp,
 
     stage2_set_parameters(&temp_params, &stage2_holder);
     wolfBoot_printf("Cache-as-RAM initialized" ENDLINE);
+#if defined(WOLFBOOT_HOOK_STAGE1_PREMEM) || \
+    defined(WOLFBOOT_HOOK_STAGE1_POSTMEM) || defined(WOLFBOOT_HOOK_PBIT)
+    {
+        struct wolfBoot_reset_reason reason;
+        x86_reset_reason_capture(&reason);
+        x86_reset_reason_print(&reason);
+        memcpy((uint8_t *)&temp_params + offsetof(struct stage2_parameter, reset),
+               &reason, sizeof(reason));
+    }
+#endif
+#ifdef WOLFBOOT_HOOK_STAGE1_PREMEM
+    x86_hook_ctx_load(&hook_ctx, &temp_params);
+    status = wolfBoot_hook_stage1_premem(&hook_ctx);
+    temp_params.bit_status = hook_ctx.bit_status;
+    x86_hook_result(status, "pre-memory");
+#endif
 
     wolfBoot_printf("FSP-T:");
     print_fsp_image_revision((struct fsp_info_header *)
@@ -643,6 +662,32 @@ void start(uint32_t stack_base, uint32_t stack_top, uint64_t timestamp,
         panic();
     }
     wolfBoot_printf("success" ENDLINE);
+#if defined(WOLFBOOT_HOOK_STAGE1_PREMEM) || \
+    defined(WOLFBOOT_HOOK_STAGE1_POSTMEM) || defined(WOLFBOOT_HOOK_PBIT)
+    {
+        struct wolfBoot_reset_reason reason;
+        memcpy(&reason,
+               (uint8_t *)&temp_params + offsetof(struct stage2_parameter, reset),
+               sizeof(reason));
+        x86_reset_reason_clear(&reason);
+    }
+#endif
+#if defined(WOLFBOOT_FSP_NVS_CACHE) && defined(BUILD_LOADER_STAGE1)
+    if (nvs_used)
+        temp_params.boot_flags |= WOLFBOOT_BOOT_FAST_MEMINIT;
+#endif
+#ifdef WOLFBOOT_HOOK_STAGE1_POSTMEM
+    x86_hook_ctx_load(&hook_ctx, &temp_params);
+    hook_ctx.hob_list = hobList;
+    status = wolfBoot_hook_stage1_postmem(&hook_ctx);
+    temp_params.bit_status = hook_ctx.bit_status;
+#ifdef WOLFBOOT_FSP_NVS_CACHE
+    /* the test may have failed on the cached training: retrain next boot */
+    if (status == WOLFBOOT_HOOK_RESET && nvs_used)
+        fsp_nvs_reject();
+#endif
+    x86_hook_result(status, "post-memory");
+#endif
 
     status = get_top_address(&top_address, hobList);
     if (status != 0) {

@@ -2337,7 +2337,8 @@ ifeq ($(FSP), 1)
     WOLFBOOT_LOAD_BASE \
     FSP_S_LOAD_BASE \
     MP_CPU_NUM_ENTRY \
-    WOLFBOOT_CMDLINE_MAX
+    WOLFBOOT_CMDLINE_MAX \
+    FSP_TCO_TIMER
 
     # set CFLAGS defines for each x86_fsp option
     $(foreach option,$(X86_FSP_OPTIONS),$(if $($(option)), $(eval CFLAGS += -D$(option)=$($(option)))))
@@ -2676,11 +2677,39 @@ ifeq ($(WOLFBOOT_HOOK_PANIC),1)
   CFLAGS += -DWOLFBOOT_HOOK_PANIC
   WOLFBOOT_HOOKS_ENABLED := 1
 endif
+# P-BIT/POST hooks, x86 FSP only. The stage 1 hooks build the hooks file into
+# the 32-bit stage 1 loader too.
+WOLFBOOT_HOOKS_STAGE1 :=
+ifeq ($(WOLFBOOT_HOOK_STAGE1_PREMEM),1)
+  CFLAGS += -DWOLFBOOT_HOOK_STAGE1_PREMEM
+  WOLFBOOT_HOOKS_ENABLED := 1
+  WOLFBOOT_HOOKS_STAGE1 := 1
+endif
+ifeq ($(WOLFBOOT_HOOK_STAGE1_POSTMEM),1)
+  CFLAGS += -DWOLFBOOT_HOOK_STAGE1_POSTMEM
+  WOLFBOOT_HOOKS_ENABLED := 1
+  WOLFBOOT_HOOKS_STAGE1 := 1
+endif
+ifeq ($(WOLFBOOT_HOOK_PBIT),1)
+  CFLAGS += -DWOLFBOOT_HOOK_PBIT
+  WOLFBOOT_HOOKS_ENABLED := 1
+endif
+ifeq ($(WOLFBOOT_TARGET_BUILD),1)
+  ifneq ($(WOLFBOOT_HOOKS_STAGE1)$(filter 1,$(WOLFBOOT_HOOK_PBIT)),)
+    ifneq ($(FSP),1)
+      $(error WOLFBOOT_HOOK_STAGE1_PREMEM/POSTMEM and WOLFBOOT_HOOK_PBIT need an x86 FSP target)
+    endif
+  endif
+endif
 ifneq ($(WOLFBOOT_HOOKS_ENABLED),)
   ifeq ($(WOLFBOOT_HOOKS_FILE),)
     $(error WOLFBOOT_HOOKS_FILE must be set to a .c file when hooks are enabled)
   endif
-  OBJS += $(patsubst %.c,%.o,$(WOLFBOOT_HOOKS_FILE))
+  ifneq ($(STAGE1),1)
+    OBJS += $(patsubst %.c,%.o,$(WOLFBOOT_HOOKS_FILE))
+  else ifneq ($(WOLFBOOT_HOOKS_STAGE1)$(filter 1,$(WOLFBOOT_HOOK_PANIC)),)
+    OBJS += $(patsubst %.c,%.o,$(WOLFBOOT_HOOKS_FILE))
+  endif
 endif
 
 # Cert chain verification options
