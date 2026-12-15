@@ -3510,24 +3510,50 @@ ifeq ($(ARCH), AURIX)
 
   ifneq (,$(filter aurix_tc4xx aurix_tc4xx_csrm,$(TARGET)))
 	# TC4xx
-    USE_GCC?=1
     ARCH_FLASH_OFFSET?=0x80000000
 
     # wolfHSM TC4xx port root. Expected that wolfBoot is inside as a submodule.
     WOLFHSM_INFINEON_TC4XX?=$(abspath ..)
     TC4_WB_DIR?=$(WOLFHSM_INFINEON_TC4XX)/port/wolfboot
 
-    # TC4 derivative device selection from the port device.mk.
+    # TC4 derivative device and toolchain selection from the port device.mk.
     include $(WOLFHSM_INFINEON_TC4XX)/device.mk
     # wolfHSM port objects and flags.
     include $(TC4_WB_DIR)/tchsm_wolfboot.mk
 
-    CROSS_COMPILE?=tricore-elf-
+    # Toolchain: HighTec LLVM/clang by default, GCC=1 for tricore-elf-gcc.
+    ifeq ($(HT_LLVM),1)
+      USE_GCC:=0
+    endif
 
-    CFLAGS += -mcpu=$(DEV_MCPU) -D$(DEV_MACRO) $(DEV_XTAL_DEF) \
-              $(DEV_GCC13_CFLAGS)
-    CFLAGS += -Wall -fno-common -fstrict-volatile-bitfields \
-              -ffunction-sections -fno-builtin -std=gnu99 \
+    ifeq ($(USE_GCC),1)
+      CROSS_COMPILE?=tricore-elf-
+      TC4_MCPU:=$(DEV_MCPU)
+      TC4_CFLAGS:=$(DEV_GCC13_CFLAGS) -fstrict-volatile-bitfields
+      TC4_STD:=gnu99
+      # The CSRM has no FPU.
+      TC4_CSRM_FLAGS:=-msoft-sp-float -msoft-dp-float
+    else
+      # The port device.mk sets HT_TRICORE_LLVM_PATH.
+      CC=$(HT_TRICORE_LLVM_PATH)/bin/clang
+      LD=$(CC)
+      AS=$(CC)
+      AR=$(HT_TRICORE_LLVM_PATH)/bin/llvm-ar
+      OBJCOPY=$(HT_TRICORE_LLVM_PATH)/bin/llvm-objcopy
+      SIZE=$(HT_TRICORE_LLVM_PATH)/bin/llvm-size
+      TC4_MCPU:=$(DEV_LLVM_MCPU)
+      TC4_CFLAGS:=$(DEV_LLVM_CFLAGS)
+      # clang rejects wolfSSL's typedef redefinitions under gnu99.
+      TC4_STD:=gnu11
+      # The CSRM has no FPU, and its data flash rejects 128-bit loads.
+      TC4_CSRM_FLAGS:=-mfloat-abi=ss64 -mno-ls128
+      # The clang driver links no startup files, so -nostartfiles only warns.
+      LDFLAGS += -Wno-unused-command-line-argument
+    endif
+
+    CFLAGS += -mcpu=$(TC4_MCPU) -D$(DEV_MACRO) $(DEV_XTAL_DEF) $(TC4_CFLAGS)
+    CFLAGS += -Wall -fno-common \
+              -ffunction-sections -fno-builtin -std=$(TC4_STD) \
               -DPART_BOOT_EXT -DPART_UPDATE_EXT -DPART_SWAP_EXT \
               -DWOLFBOOT_LOADER_MAIN
 
@@ -3570,24 +3596,19 @@ ifeq ($(ARCH), AURIX)
     endif
 
     ifeq ($(TARGET), aurix_tc4xx_csrm)
-      CFLAGS += -msoft-sp-float -msoft-dp-float
-      LDFLAGS += -msoft-sp-float -msoft-dp-float
+      CFLAGS += $(TC4_CSRM_FLAGS)
+      LDFLAGS += $(TC4_CSRM_FLAGS)
       # Full-system CSRM wolfBoot target leaves host release to tchsm-server.
       ifeq ($(AURIX_TC4_FULLSYS),1)
         CFLAGS += -DWOLFBOOT_AURIX_TC4XX_FULLSYS
-        # Full-system layout overrides the per-port default above; a
-        # user-provided LSCRIPT_IN still wins.
-        ifeq ($(LSCRIPT_IN_USER),)
-          LSCRIPT_IN:=$(TC4_WB_DIR)/csrm/aurix_tc4xx_csrm_fullsys.ld
-        endif
       endif
     endif
 
-    LDFLAGS += -mcpu=$(DEV_MCPU) -Wl,--cref -Wl,-Map="wolfboot.map"
+    LDFLAGS += -mcpu=$(TC4_MCPU) -Wl,--cref -Wl,-Map="wolfboot.map"
 
-	# Remove UCB, BMHD, and other empty but loadable elf sections from wolfBoot.bin
-	# such that the binary image can be contiguous
-    OBJCOPY_FLAGS+=-R '.bmhd*' -R '.usercfg*' -R '.csusercfg*' -R '.sdata4' -R '.sdata' -R '.zdata'
+	# Remove the UCB and BMHD sections from wolfBoot.bin such that the binary
+	# image can be contiguous
+    OBJCOPY_FLAGS+=-R '.bmhd*' -R '.usercfg*' -R '.csusercfg*'
 
     # wolfLLD startup and drivers, entry glue and boot mode headers
     ifeq ($(TARGET), aurix_tc4xx_csrm)

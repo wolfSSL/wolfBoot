@@ -1790,6 +1790,9 @@ ifneq (,$(filter aurix_tc4xx aurix_tc4xx_csrm,$(TARGET)))
   ifeq ($(WOLFHSM_CLIENT),1)
     APP_OBJS += $(TCHSM_WB_WOLFHSM_OBJS) $(TCHSM_WB_CLIENT_OBJS) \
                 $(WOLFBOOT_LIB_WOLFHSM)/src/wh_transport_mem.o
+    # libwolfboot.c inlines wolfCrypt's misc.c here, which needs the string
+    # macros that STRING_USER leaves out.
+    ../test-app/libwolfboot.o: CFLAGS+=-USTRING_USER
   endif
 
 # Default goal for argument-less sub-makes.
