@@ -58,6 +58,7 @@
 #define FCW_OWN_AND_LOCK 0x3
 #define FCW_MUTEX_LOCK_MASK 0x1
 
+#define FCW_ERASE_SIZE 0x1000
 #define FCW_WRITE_SIZE (4 * 8)
 #define FCW_WRITE_WORD_SIZE (8)
 static uint32_t pic32_last_err = 0;
@@ -269,14 +270,14 @@ int pic32_flash_erase(uint32_t addr, int len)
     int err;
 
     while (len > 0) {
-        if (len < WOLFBOOT_SECTOR_SIZE) {
+        if (len < FCW_ERASE_SIZE) {
             return -1;
         }
         err = pic32_fcw_erase_sector(addr);
         if (err != 0)
             return err;
-        addr += WOLFBOOT_SECTOR_SIZE;
-        len -= WOLFBOOT_SECTOR_SIZE;
+        addr += FCW_ERASE_SIZE;
+        len -= FCW_ERASE_SIZE;
     }
     return 0;
 }
