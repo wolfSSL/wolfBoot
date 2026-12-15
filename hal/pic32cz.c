@@ -41,10 +41,6 @@ void uart_deinit(void);
 /* PIC32CZ wolfHSM port (shared with the czhsm-client reference application) */
 #include "port/client/czhsm_client.h"
 #include "port/client/fwmetadata.h"
-/* PIC32CZ_CFG_* (shared-memory window) comes from arch.mk, not a header: unlike
- * the czhsm-client application, wolfBoot does not define WOLFHSM_CFG, so the
- * port sources skip "pic32cz_cfg.h" and take the configuration on the command
- * line instead. */
 
 /* FCW_BASE */
 #include "hal/pic32cz_registers.h"
