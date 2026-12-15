@@ -937,6 +937,34 @@ static const char *disk_signed_cmdline(const uint8_t *hdr)
 }
 #endif
 
+#ifdef WOLFBOOT_HOOK_PAYLOAD_UNWRAP
+#if !defined(WOLFBOOT_FSP)
+#error "WOLFBOOT_HOOK_PAYLOAD_UNWRAP is only supported with WOLFBOOT_FSP"
+#endif
+#if defined(WOLFBOOT_NO_SIGN) || defined(WOLFBOOT_SKIP_BOOT_VERIFY)
+#error "WOLFBOOT_HOOK_PAYLOAD_UNWRAP needs authenticated images: not with WOLFBOOT_NO_SIGN or WOLFBOOT_SKIP_BOOT_VERIFY"
+#endif
+static uint32_t payload_off;
+static uint32_t payload_sz;
+
+/* The hook only reports where the bootable image sits inside the verified
+ * payload; the range is checked here, so it can never select bytes outside
+ * it. */
+static int payload_unwrap_check(const uint8_t *img, uint32_t img_sz)
+{
+    uint32_t off = 0;
+    uint32_t sz = 0;
+
+    if (wolfBoot_hook_payload_unwrap(img, img_sz, &off, &sz) != 0 ||
+            sz == 0 || off > img_sz || sz > img_sz - off) {
+        return -1;
+    }
+    payload_off = off;
+    payload_sz = sz;
+    return 0;
+}
+#endif /* WOLFBOOT_HOOK_PAYLOAD_UNWRAP */
+
 void RAMFUNCTION wolfBoot_start(void)
 {
     uint8_t p_hdr[IMAGE_HEADER_SIZE] XALIGNED_STACK(16);
@@ -1479,30 +1507,37 @@ void RAMFUNCTION wolfBoot_start(void)
             SET_FAILOVER(DISK_FAILOVER_VERIFY);
             selected ^= 1;
             continue;
-        } else {
-            BENCHMARK_END("done");
-#ifdef DISK_COMMIT_CONFIRMED
-            if ((commit_slot >= 0) && (selected == commit_slot)) {
-                if (wolfBoot_apply_confirmed_image(&os_image, 1) != 0) {
-#ifdef DISK_ENCRYPT
-                    disk_crypto_wipe_all(dec_hdr);
-#endif
-                    wolfBoot_panic();
-                    return;
-                }
-                commit_slot = -1;
-                selected = trial_slot;
-                failures = 0;
-                continue;
-            }
-#endif
-            failures = 0;
-            break; /* Success case */
         }
-#else
-        failures = 0;
-        break; /* Skip verification, boot directly */
+        BENCHMARK_END("done");
 #endif
+#ifdef WOLFBOOT_HOOK_PAYLOAD_UNWRAP
+        /* A container the hook rejects fails the slot like a bad
+         * signature, before anything (the anti-rollback floor included)
+         * records it as booted. */
+        if (payload_unwrap_check(os_image.fw_base, os_image.fw_size) != 0) {
+            wolfBoot_printf("Payload unwrap failed for %s\r\n", part_name);
+            SET_FAILOVER(DISK_FAILOVER_VERIFY);
+            selected ^= 1;
+            continue;
+        }
+#endif
+#ifdef DISK_COMMIT_CONFIRMED
+        if ((commit_slot >= 0) && (selected == commit_slot)) {
+            if (wolfBoot_apply_confirmed_image(&os_image, 1) != 0) {
+#ifdef DISK_ENCRYPT
+                disk_crypto_wipe_all(dec_hdr);
+#endif
+                wolfBoot_panic();
+                return;
+            }
+            commit_slot = -1;
+            selected = trial_slot;
+            failures = 0;
+            continue;
+        }
+#endif
+        failures = 0;
+        break; /* Success case */
     } while (failures < MAX_FAILURES + GOLDEN_ATTEMPTS);
 
     if (failures) {
@@ -1905,7 +1940,16 @@ void RAMFUNCTION wolfBoot_start(void)
 #ifdef WOLFBOOT_FSP
     /* Hand the verified payload length to the Linux loader (via do_boot) so it
      * can bound the signed container header against the image. */
+#ifdef WOLFBOOT_HOOK_PAYLOAD_UNWRAP
+    /* fw_size stays the container's: the slot trailer sits after it */
+    if (payload_off != 0) {
+        memmove(load_address, (uint8_t*)load_address + payload_off,
+            payload_sz);
+    }
+    stage2_params->payload_size = payload_sz;
+#else
     stage2_params->payload_size = (uint32_t)os_image.fw_size;
+#endif
 #endif
     do_boot((uint32_t*)load_address
     #if defined(MMU) || defined(WOLFBOOT_FDT)
