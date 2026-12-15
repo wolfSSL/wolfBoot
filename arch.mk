@@ -2735,6 +2735,22 @@ ifeq ($(TARGET),lpc55s69)
   endif
 endif
 
+# Crypto block of the PSoC 6 and XMC5200
+PSOC6_CRYPTO_OBJS=\
+    $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/port/cypress/psoc6_crypto.o \
+    $(CYPRESS_PDL)/drivers/source/cy_crypto_core_vu.o \
+    $(CYPRESS_PDL)/drivers/source/cy_crypto_core_ecc_domain_params.o \
+    $(CYPRESS_PDL)/drivers/source/cy_crypto_core_ecc_nist_p.o \
+    $(CYPRESS_PDL)/drivers/source/cy_crypto_core_ecc_ecdsa.o \
+    $(CYPRESS_PDL)/drivers/source/cy_crypto_core_ecc_key_gen.o \
+    $(CYPRESS_PDL)/drivers/source/cy_crypto_core_sha_v2.o \
+    $(CYPRESS_PDL)/drivers/source/cy_crypto_core_sha_v1.o \
+    $(CYPRESS_PDL)/drivers/source/cy_crypto_core_mem_v2.o \
+    $(CYPRESS_PDL)/drivers/source/cy_crypto_core_mem_v1.o \
+    $(CYPRESS_PDL)/drivers/source/cy_crypto_core_hw.o \
+    $(CYPRESS_PDL)/drivers/source/cy_crypto_core_hw_v1.o \
+    $(CYPRESS_PDL)/drivers/source/cy_crypto.o
+
 ifeq ($(TARGET),psoc6)
     CORTEX_M0=1
     PSOC6_BOARD?=CY8CKIT_062S2_43012
@@ -2817,21 +2833,6 @@ ifeq ($(TARGET),psoc6)
     ifeq ($(EXT_FLASH),1)
         OBJS+=$(PSOC6_SMIF_OBJS)
     endif
-    PSOC6_CRYPTO_OBJS=\
-        $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/port/cypress/psoc6_crypto.o \
-        $(CYPRESS_PDL)/drivers/source/cy_crypto_core_vu.o \
-        $(CYPRESS_PDL)/drivers/source/cy_crypto_core_ecc_domain_params.o \
-        $(CYPRESS_PDL)/drivers/source/cy_crypto_core_ecc_nist_p.o \
-        $(CYPRESS_PDL)/drivers/source/cy_crypto_core_ecc_ecdsa.o \
-        $(CYPRESS_PDL)/drivers/source/cy_crypto_core_ecc_key_gen.o \
-        $(CYPRESS_PDL)/drivers/source/cy_crypto_core_sha_v2.o \
-        $(CYPRESS_PDL)/drivers/source/cy_crypto_core_sha_v1.o \
-        $(CYPRESS_PDL)/drivers/source/cy_crypto_core_mem_v2.o \
-        $(CYPRESS_PDL)/drivers/source/cy_crypto_core_mem_v1.o \
-        $(CYPRESS_PDL)/drivers/source/cy_crypto_core_hw.o \
-        $(CYPRESS_PDL)/drivers/source/cy_crypto_core_hw_v1.o \
-        $(CYPRESS_PDL)/drivers/source/cy_crypto.o
-
     CFLAGS+=\
         -I$(CYPRESS_PDL)/drivers/include \
         -I$(CYPRESS_PDL_DEV)/include \
@@ -2851,6 +2852,77 @@ ifeq ($(TARGET),psoc6)
         CFLAGS+=-DWOLFSSL_PSOC6_CRYPTO
         OBJS+=$(PSOC6_CRYPTO_OBJS)
     endif
+endif
+
+ifeq ($(TARGET),xmc5200)
+    CORTEX_M0=1
+    # The boot ROM's flash routines run on the CM0+ in its IRQ0 and IRQ1
+    # handlers and cannot run under wolfBoot's map, which marks the ROM
+    # execute-never.
+    ifneq ($(NO_MPU),1)
+        $(error TARGET=xmc5200 requires NO_MPU=1)
+    endif
+    # The flash ECC allows one program per 8 bytes and erase
+    ifneq ($(NVM_FLASH_WRITEONCE),1)
+        $(error TARGET=xmc5200 requires NVM_FLASH_WRITEONCE=1)
+    endif
+    ifeq ($(DUALBANK_SWAP),1)
+        $(error TARGET=xmc5200 does not support DUALBANK_SWAP=1)
+    endif
+    ifeq ($(EXT_FLASH),1)
+        $(error TARGET=xmc5200 does not support EXT_FLASH=1)
+    endif
+    CYPRESS_PDL_DEV:=$(CYPRESS_PDL)/devices/COMPONENT_CAT1A
+    CYPRESS_PDL_TEMPLATE:=$(CYPRESS_TEMPLATE_LIB)/files/templates/cat1a/COMPONENT_MTB
+    XMC5200_LIB_FILES:=$(CYPRESS_PDL_DEV)/include/cy_device_headers.h \
+        $(CYPRESS_PDL_TEMPLATE)/COMPONENT_CM0P/system_xmc5000_cm0plus.c \
+        $(CYPRESS_CMSIS)/Core/Include/core_cm0plus.h \
+        $(CYPRESS_CORE_LIB)/include/cy_result.h
+    ifneq ($(filter-out $(wildcard $(XMC5200_LIB_FILES)),$(XMC5200_LIB_FILES)),)
+        ifeq ($(filter clean keysclean distclean keytools,$(MAKECMDGOALS)),)
+            $(error XMC5200 libraries not found: run tools/ci/fetch-psoc6-pdl.sh lib, \
+                or set CYPRESS_PDL, CYPRESS_TEMPLATE_LIB, CYPRESS_CMSIS and \
+                CYPRESS_CORE_LIB. Missing: \
+                $(filter-out $(wildcard $(XMC5200_LIB_FILES)),$(XMC5200_LIB_FILES)))
+        endif
+    endif
+    XMC5200_PDL_OBJS:=\
+        $(CYPRESS_PDL)/drivers/source/cy_flash_v2.o \
+        $(CYPRESS_PDL)/drivers/source/cy_flash_srom.o \
+        $(CYPRESS_PDL)/drivers/source/cy_ipc_drv.o \
+        $(CYPRESS_PDL)/drivers/source/cy_sysclk_v2.o \
+        $(CYPRESS_PDL)/drivers/source/cy_sysint.o \
+        $(CYPRESS_PDL)/drivers/source/cy_syslib.o \
+        $(CYPRESS_PDL)/drivers/source/cy_gpio.o \
+        $(CYPRESS_PDL)/drivers/source/cy_wdt_b.o \
+        $(CYPRESS_PDL)/drivers/source/TOOLCHAIN_GCC_ARM/cy_syslib_ext.o \
+        $(CYPRESS_PDL_DEV)/source/cy_device.o \
+        $(CYPRESS_PDL_TEMPLATE)/COMPONENT_CM0P/system_xmc5000_cm0plus.o
+    XMC5200_UART_OBJS:=\
+        $(CYPRESS_PDL)/drivers/source/cy_scb_common.o \
+        $(CYPRESS_PDL)/drivers/source/cy_scb_uart.o
+    OBJS+=$(XMC5200_PDL_OBJS)
+    ifeq ($(DEBUG_UART),1)
+        OBJS+=$(XMC5200_UART_OBJS)
+    endif
+    ifeq ($(BOOT_BENCHMARK),1)
+        OBJS+=$(CYPRESS_PDL)/drivers/source/cy_tcpwm_counter.o
+    endif
+    CFLAGS+=\
+        -I$(CYPRESS_PDL)/drivers/include \
+        -I$(CYPRESS_PDL_DEV)/include \
+        -I$(CYPRESS_PDL_DEV)/include/ip \
+        -I$(CYPRESS_PDL_TEMPLATE) \
+        -I$(CYPRESS_PDL_TEMPLATE)/HEADER_FILES \
+        -I$(CYPRESS_CMSIS)/Core/Include \
+        -I$(CYPRESS_CORE_LIB)/include \
+        -DXMC5200_F100K1088AA
+    PSOC6_CRYPTO?=0
+    ifneq ($(PSOC6_CRYPTO),0)
+        CFLAGS+=-DWOLFSSL_PSOC6_CRYPTO
+        OBJS+=$(PSOC6_CRYPTO_OBJS)
+    endif
+    ARCH_FLASH_OFFSET=0x10000000
 endif
 
 ifeq ($(USE_CLANG),1)

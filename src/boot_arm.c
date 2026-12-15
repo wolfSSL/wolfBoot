@@ -266,6 +266,10 @@ void isr_reset(void)
         );
 }
 void isr_reset_c(void)
+#elif defined(TARGET_xmc5200)
+/* isr_reset in hal/xmc5200.c initializes the SRAM ECC, then branches here */
+void isr_reset(void);
+void isr_reset_c(void)
 #elif defined(TARGET_stm32h7) && defined(PWR_SUPPLY_CONFIG)
 /* isr_reset in hal/stm32h7.c selects the supply, then branches here */
 void isr_reset(void);
