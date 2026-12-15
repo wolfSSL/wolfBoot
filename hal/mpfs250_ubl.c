@@ -37,12 +37,26 @@
 #include "hal/mpfs250.h"
 #include "hal/mpfs250_ubl.h"
 #include "wolfboot/version.h"
+#ifdef MPFS_UBL_DECRYPT
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfssl/wolfcrypt/aes.h>
+#include <wolfssl/wolfcrypt/memory.h>
+#endif
 
 #define UBL_MAGIC     (*(volatile uint32_t *)(uintptr_t)MPFS_UBL_MAGIC_ADDR)
 #define UBL_ENTRY     (*(volatile uint64_t *)(uintptr_t)MPFS_UBL_ENTRY_ADDR)
 #define UBL_ENTRY_INV (*(volatile uint64_t *)(uintptr_t)MPFS_UBL_ENTRY_INV_ADDR)
 #define UBL_ACK(h)    (*(volatile uint32_t *)(uintptr_t)(MPFS_UBL_ACK_BASE + \
                           (h) * 4))
+
+#ifdef MPFS_UBL_DECRYPT
+#define UBL_STAGE     (*(volatile uint64_t *)(uintptr_t)MPFS_UBL_STAGE_ADDR)
+#define UBL_STAGE_INV (*(volatile uint64_t *)(uintptr_t)MPFS_UBL_STAGE_INV_ADDR)
+
+/* 32-byte AES-256 key, hal/mpfs250_ubl_key.S; the nonce is in the manifest */
+extern uint8_t mpfs_ubl_aes_key[];
+extern const uint32_t mpfs_ubl_aes_key_size;
+#endif
 
 /* Wait for the parked harts to acknowledge the published entry. */
 #define UBL_ACK_WAIT_US  50000U
@@ -183,6 +197,58 @@ static void uart_drain(void)
 }
 #endif /* DEBUG_UART */
 
+#ifdef MPFS_UBL_DECRYPT
+/* Copy the plaintext head of the eNVM image to LIM staging and decrypt the
+ * rest after it.  The key is wiped whatever the outcome. */
+static int ubl_decrypt_envm(struct wolfBoot_image *img, const uint8_t *image,
+    uint8_t *stage)
+{
+    Aes aes;
+    uint8_t *tlv = NULL;
+    uint8_t *nonce = NULL;
+    uint32_t off;
+    uint32_t i;
+    int ret = -1;
+
+    if (mpfs_ubl_aes_key_size !=
+            AES_256_KEY_SIZE) {
+        wolfBoot_printf("UBL: AES key file is not 32 bytes\n");
+    }
+    else if (wolfBoot_get_header(img, HDR_MPFS_ENVM_ENC_OFFSET, &tlv) !=
+            sizeof(uint32_t)) {
+        wolfBoot_printf("UBL: manifest has no encryption offset\n");
+    }
+    else if (wolfBoot_get_header(img, HDR_MPFS_ENVM_ENC_NONCE, &nonce) !=
+            AES_BLOCK_SIZE) {
+        wolfBoot_printf("UBL: manifest has no encryption nonce\n");
+    }
+    else if ((off = WOLFBOOT_HDR_GET_U32(tlv)) > img->fw_size ||
+             img->fw_size > MPFS_UBL_STAGE_SIZE) {
+        wolfBoot_printf("UBL: encrypted layout out of range\n");
+    }
+    else {
+        /* LIM ECC is undefined until a doubleword store writes it */
+        for (i = 0; i < MPFS_UBL_STAGE_SIZE / sizeof(uint64_t); i++) {
+            ((volatile uint64_t *)stage)[i] = 0;
+        }
+        memcpy(stage, image, off);
+        ret = wc_AesInit(&aes, NULL, INVALID_DEVID);
+        if (ret == 0) {
+            ret = wc_AesSetKey(&aes, mpfs_ubl_aes_key, AES_256_KEY_SIZE,
+                nonce, AES_ENCRYPTION);
+            if (ret == 0) {
+                ret = wc_AesCtrEncrypt(&aes, stage + off, image + off,
+                    img->fw_size - off);
+            }
+            wc_AesFree(&aes);
+        }
+        wc_ForceZero(&aes, sizeof(aes));
+    }
+    wc_ForceZero(mpfs_ubl_aes_key, mpfs_ubl_aes_key_size);
+    return ret;
+}
+#endif
+
 /* Hand the verified entry to the parked harts, then take it last. */
 static void __attribute__((noreturn)) ubl_enter(uintptr_t entry)
 {
@@ -229,6 +295,9 @@ void main(void)
     struct wolfBoot_image img;
     uint8_t *manifest = (uint8_t *)(uintptr_t)MPFS_ENVM_MANIFEST_ADDR;
     uint8_t *image = (uint8_t *)(uintptr_t)MPFS_ENVM_IMAGE_ADDR;
+#ifdef MPFS_UBL_DECRYPT
+    uint8_t *stage = (uint8_t *)(uintptr_t)MPFS_UBL_STAGE_BASE;
+#endif
 #ifdef DEBUG_UART
     uint64_t start = rdcycle();
 #endif
@@ -238,6 +307,10 @@ void main(void)
     UBL_MAGIC = 0;
     UBL_ENTRY = 0;
     UBL_ENTRY_INV = 0;
+#ifdef MPFS_UBL_DECRYPT
+    UBL_STAGE = 0;
+    UBL_STAGE_INV = 0;
+#endif
     __asm__ volatile("fence iorw, iorw" ::: "memory");
 
     hal_init();
@@ -259,6 +332,18 @@ void main(void)
                         (unsigned int)img.fw_size);
         ret = -1;
     }
+#ifdef MPFS_UBL_DECRYPT
+    if (ret == 0) {
+        ret = ubl_decrypt_envm(&img, image, stage);
+        if (ret != 0) {
+            wolfBoot_printf("UBL: eNVM wolfBoot decrypt failed (%d)\n", ret);
+        }
+    }
+    if (ret == 0) {
+        /* Verify what will run: the staged plaintext */
+        ret = wolfBoot_open_self_address(&img, manifest, stage);
+    }
+#endif
     if (ret == 0) {
         ret = wolfBoot_verify_integrity(&img);
         if (ret != 0) {
@@ -288,6 +373,10 @@ void main(void)
     wolfBoot_printf("UBL: eNVM wolfBoot signature OK (%u ms), entering 0x%08lx\n",
                     (unsigned int)((rdcycle() - start) /
                                    (MPFS_CPU_FREQ_RESET_MHZ * 1000U)),
-                    (unsigned long)(uintptr_t)img.fw_base);
-    ubl_enter((uintptr_t)img.fw_base);
+                    (unsigned long)(uintptr_t)image);
+#ifdef MPFS_UBL_DECRYPT
+    UBL_STAGE = (uint64_t)(uintptr_t)stage;
+    UBL_STAGE_INV = ~(uint64_t)(uintptr_t)stage;
+#endif
+    ubl_enter((uintptr_t)image);
 }

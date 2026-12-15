@@ -767,6 +767,7 @@ The manifest is detached from the image it signs (the `WOLFBOOT_SELF_HEADER` for
 | `config/examples/polarfire_mpfs250_ubl.config` | UBL stub configuration |
 | `hal/mpfs250_ubl.c`, `hal/mpfs250_ubl.h` | stub HAL: watchdog hold, MMUART0 at the reset clock, manifest verify, hart hand-off |
 | `hal/mpfs250_ubl.ld` | LIM linker script with the sNVM size limit |
+| `hal/mpfs250_ubl_key.S` | AES key + nonce for `MPFS_UBL_DECRYPT` (encrypted eNVM wolfBoot) |
 | `src/boot_riscv_start.S` | `TARGET_mpfs250_ubl` startup: no copy, U54s park on a DTIM mailbox |
 | `tools/scripts/mpfs_bootmode2.sh` | sNVM + boot mode programming on the secure dies, eNVM-only update |
 
@@ -830,6 +831,46 @@ A manifest that does not verify prints which check failed (`no manifest`, `diges
 - Give the stub a key no application image is ever signed with. `MPFS_UBL_KEY` defaults to the tree's signing key, and under that default anything already signed for the device satisfies the eNVM manifest check, so a party who can rewrite eNVM can have the stub enter a blob of their choosing.
 - The stub enforces no rollback floor unless it is built with `-DMPFS_UBL_MIN_VERSION=N`: its sNVM pages are meant to be ROM-flagged, so it has nowhere to keep a counter and the floor is a property of the stub image instead.
 - Nothing before wolfBoot initialises the PLIC under boot mode 2, where boot mode 1 reaches it with every priority already set, so the OS inherits the controller in its reset state. That is harmless: Linux's `irq-sifive-plic` driver clears the enable bit and writes the priority for every source on every context at probe, and the Video Kit declares `riscv,ndev = <186>`, which is the whole of `PLIC_NUM_SOURCES`, so no source is left untouched. wolfBoot therefore does not program the PLIC.
+
+### Encrypted eNVM wolfBoot
+
+With `MPFS_ENVM_ENCRYPT=1` the eNVM wolfBoot is stored as AES-256-CTR ciphertext and the stub, built with `MPFS_UBL_DECRYPT=1`, decrypts it into on-chip RAM before verifying it. The harts cannot execute ciphertext in place, so only the startup code (`.init`: reset vector, U54 park, L2 scratchpad setup and the copy loop) and the manifest stay in plaintext; `.text` and `.data` are encrypted from the offset recorded in manifest TLV `0x0050`, under a random 16-byte nonce drawn at every signing and recorded in TLV `0x0051`.
+
+At boot the stub:
+1. zeroes a staging area in the LIM (`MPFS_UBL_STAGE_BASE`, 128 KB above the stub) and copies the plaintext head into it,
+2. decrypts the rest of the image into it, then wipes the key and the AES context,
+3. verifies the manifest over the staged plaintext, so the signature covers exactly what will run,
+4. publishes the staging address in the DTIM mailbox (`MPFS_UBL_STAGE_ADDR` and its complement) and releases the harts to the eNVM reset vector.
+
+The eNVM startup then copies `.text` and `.data` from the staging area into the L2 scratchpad instead of from eNVM and clears the mailbox. Without a valid staging address (boot mode 1, or a stub that failed) the E51 parks in `wfi`: an encrypted image never runs as ciphertext.
+
+The 32-byte AES-256 key is compiled into the stub. It is protected at rest only when the stub's sNVM client is stored encrypted (`mpfs_bootmode2.sh --encrypt`, an authenticated ciphertext client keyed by the device SMK), which needs a secure die. The nonce is public and covered by the manifest signature; a fresh one per image keeps two images under the same key from sharing a keystream.
+
+**Build and program:**
+```sh
+head -c 32 /dev/urandom > envm_aes_key.bin
+
+# Stub
+cp config/examples/polarfire_mpfs250_ubl.config .config
+make clean && make MPFS_UBL_DECRYPT=1 MPFS_UBL_AES_KEY=$PWD/envm_aes_key.bin
+
+# eNVM wolfBoot (any M-mode configuration)
+make clean && make LIBERO_FPGA_CONFIG_DIR=... MPFS_ENVM_MANIFEST=1 \
+    MPFS_UBL_KEY=/path/to/ubl/wolfboot_signing_private_key.der \
+    MPFS_ENVM_ENCRYPT=1 MPFS_UBL_AES_KEY=$PWD/envm_aes_key.bin \
+    wolfboot_envm_encrypted.elf
+
+tools/scripts/mpfs_bootmode2.sh --die MPFS250TS --encrypt /path/to/ubl/wolfboot.elf
+tools/scripts/mpfs_bootmode2.sh --envm --die MPFS250TS wolfboot_envm_encrypted.elf
+```
+`wolfboot_envm_encrypted.elf` is `wolfboot_envm_signed.elf` with `.text` and `.data` replaced by their ciphertext (`openssl enc -aes-256-ctr`). Only the loadable sections are encrypted; the ELF's debug sections still hold plaintext and are not programmed.
+
+**Measured on the Video Kit (MPFS250TS)**, an 87 KB eNVM wolfBoot with GZIP, the golden slot and the SBI runtime: the stub is 38 KB of the 52 KB sNVM budget (22 KB without decryption), and the decrypt and verify take 2.4 s at the reset clock against 1.1 s for verify alone. A flipped ciphertext bit or a wrong key stops the boot at the stub with `digest mismatch`.
+
+**Notes:**
+- The staging area must hold `.text` + `.data` (`MPFS_UBL_STAGE_SIZE`); the stub refuses a larger image. It sits in LIM ways that the eNVM startup does not reclaim for the scratchpad.
+- wolfSSL enables `WOLFSSL_AES_TOUCH_LINES` by default on RISC-V. The stub builds with `WOLFSSL_AES_NO_TOUCH_LINES`: it runs alone with the U54s parked, and the line scan costs about 10 s here.
+- Encryption adds confidentiality only. wolfBoot holds public keys, not secrets, so this serves a policy that all firmware be encrypted at rest; authentication is unchanged.
 
 ## Boot mode 3: factory secure boot
 
