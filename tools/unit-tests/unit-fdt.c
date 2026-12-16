@@ -554,6 +554,35 @@ START_TEST(test_fdt_grow_bounded_by_capacity)
 }
 END_TEST
 
+/* The headroom fdt_grow() hands out must be zeroed, including bytes that
+ * already sat inside a larger old totalsize. */
+START_TEST(test_fdt_grow_zeroes_headroom)
+{
+    static uint8_t buf[0x400];
+    static uint8_t ref[0x400];
+    uint32_t total, i;
+    fdt_ctx ctx;
+
+    total = build_compat_fdt(buf, sizeof(buf), (const uint8_t *)"abc\0", 4);
+    memset(buf + total, 0xA5, sizeof(buf) - total);
+    hdr_set(buf, FDT_H_TOTALSIZE, total + 128);
+    memcpy(ref, buf, total);
+
+    ck_assert_int_eq(fdt_open(&ctx, buf, (uint32_t)sizeof(buf)), 0);
+    ck_assert_uint_eq(fdt_size(&ctx), total + 128);
+    ck_assert_int_eq(fdt_grow(&ctx, 256), 0);
+    ck_assert_uint_eq(fdt_size(&ctx), total + 256);
+    ck_assert_uint_eq(rd_be32(buf + FDT_H_TOTALSIZE), total + 256);
+
+    hdr_set(ref, FDT_H_TOTALSIZE, total + 256);
+    ck_assert_int_eq(memcmp(buf, ref, total), 0);
+    for (i = total; i < total + 256; i++) {
+        ck_assert_uint_eq(buf[i], 0);
+    }
+    ck_assert_uint_eq(buf[total + 256], 0xA5);
+}
+END_TEST
+
 
 /* ------------------------------------------------------------------ */
 /* Node insertion and removal                                          */
@@ -1555,6 +1584,7 @@ static Suite *fdt_suite(void)
     tcase_add_test(tc, test_fdt_path_offset_resolves_by_path);
     tcase_add_test(tc, test_fdt_setprop_bounded_by_capacity);
     tcase_add_test(tc, test_fdt_grow_bounded_by_capacity);
+    tcase_add_test(tc, test_fdt_grow_zeroes_headroom);
     tcase_add_test(tc, test_fdt_del_node_removes_subtree);
     tcase_add_test(tc, test_fdt_del_node_rejects_bad_offset);
     tcase_add_test(tc, test_fdt_add_subnode);

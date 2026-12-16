@@ -554,6 +554,7 @@ int fdt_grow(fdt_ctx* ctx, uint32_t extra)
     if (extra > ctx->capacity - end) {
         return -FDT_ERR_NOSPACE; /* callers report this */
     }
+    memset(ctx->blob + end, 0, extra);
     ctx->totalsize = end + extra;
     fdt_hdr_sync(ctx);
     return 0;
