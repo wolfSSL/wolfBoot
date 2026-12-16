@@ -25,6 +25,13 @@
 
 #include <hal/pic32c.h>
 
+/* The application vector table follows the image header. */
+#if !defined(NO_VTOR) && defined(WOLFBOOT_PARTITION_BOOT_ADDRESS)
+#if ((WOLFBOOT_PARTITION_BOOT_ADDRESS + IMAGE_HEADER_SIZE) % 1024) != 0
+#error "PIC32CZ: WOLFBOOT_PARTITION_BOOT_ADDRESS + IMAGE_HEADER_SIZE must be 1024-byte aligned for VTOR"
+#endif
+#endif
+
 #ifdef DEBUG_UART
 #include "uart_drv.h"
 void uart_deinit(void);
