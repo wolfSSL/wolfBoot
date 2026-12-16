@@ -6210,6 +6210,12 @@ MCUXPRESSO_DRIVERS?=$(MCUXPRESSO)/devices/RT/RT1060/MIMXRT1062
 MCUXPRESSO_CMSIS?="$(PWD)/../CMSIS_5/CMSIS"
 ```
 
+### L1 caches
+
+wolfBoot enables the Cortex-M7 L1 instruction and data caches at the end of `hal_init()` and disables both in `hal_prepare_boot()`, cleaning the data cache first, so the application always starts with the caches off. With `PKA=1` only the instruction cache is enabled, because the wolfSSL DCP driver does not support the data cache. After every flash write or erase wolfBoot invalidates both caches completely. A HAL built for an application (without `__WOLFBOOT`) does not enable or disable the caches, and invalidates only the data cache over the modified range.
+
+On the MIMXRT1060-EVKB (396 MHz, QSPI flash, ECC256 and SHA256, 100 KB application) the time from the first wolfBoot instruction to the application handoff is 12 ms, or 42 ms with `PKA=1`. With the caches off it is 591 ms and 228 ms. Measured with the DWT cycle counter; the boot ROM time is not included.
+
 ### Custom Device Configuration Data (DCD)
 
 On iMX-RT10xx it is possible to load a custom DCD section from an external
@@ -6226,6 +6232,20 @@ be added to the configuration.
 ### FlexSPI Configuration Block (FCB) Look-Up Table (LUT)
 
 By default the read LUT sequence for all i.MX RT targets uses a quad read. If your flash chip does not support this feature by default, e.g. the QE-bit is disabled from the factory, it is necessary to use a single read instead. This can be accomplished by defining `CONFIG_IMX_FCB_LUT_SINGLE_READ_DATA` when compiling wolfBoot, e.g. by adding it to the `CFLAGS_EXTRA` variable in the configuration file.
+
+### Flash erase size
+
+On the RT1040, RT1060 and RT1064 `hal_flash_erase()` sends the block erase command when the address and length of the request are multiples of 64 KB, and the sector erase command otherwise. wolfBoot erases one `WOLFBOOT_SECTOR_SIZE` at a time during an update, so block erases need 64 KB sectors and partitions aligned to 64 KB, as in the layout below. The command is the block erase sequence (LUT sequence 8) of the configuration that the boot ROM reads from the flash. Sector erases are used if that sequence is empty or not of the same form as the sector erase sequence, or if the configured block size is not 64 KB. On the RT1060 EVKB a 64 KB erase measured 115 ms by block and 793 ms by sector. The RT1050 always erases by the sector size of its flash configuration.
+
+```
+WOLFBOOT_SECTOR_SIZE?=0x10000
+WOLFBOOT_PARTITION_SIZE?=0x40000
+WOLFBOOT_PARTITION_BOOT_ADDRESS?=0x60010000
+WOLFBOOT_PARTITION_UPDATE_ADDRESS?=0x60050000
+WOLFBOOT_PARTITION_SWAP_ADDRESS?=0x60090000
+```
+
+The example configurations set `NVM_FLASH_WRITEONCE=1`, which requires at least three sectors per partition. The addresses are for the RT1040 and RT1060; the flash of the RT1064 starts at `0x70000000`. wolfBoot keeps one sector in RAM, so 64 KB sectors add 60 KB of RAM to wolfBoot and to an application that links `libwolfboot`. With this layout an update on the RT1060 EVKB, from the trigger to the start of the new version, measured 4 s with a 7 KB application, and 19 s with sector erases.
 
 ### Building wolfBoot for HAB (High Assurance Boot)
 

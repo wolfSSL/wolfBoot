@@ -154,7 +154,7 @@ void main(void)
 {
     imx_rt_init_boot_clock();
 #if defined(CPU_MIMXRT1064DVL6A) || \
-    defined(CPU_MIMXRT1062DVL6A) || defined(MIMXRT1062DVL6B)
+    defined(CPU_MIMXRT1062DVL6A) || defined(CPU_MIMXRT1062DVL6B)
     rt1060_init_pins();
 #elif defined(CPU_MIMXRT1052DVJ6B)
     rt1050_init_pins();

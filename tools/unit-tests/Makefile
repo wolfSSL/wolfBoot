@@ -346,6 +346,9 @@ TESTS+=unit-nrf5340-uart-crlf
 TESTS+=unit-flash-write-samr21
 TESTS+=unit-flash-write-same51
 TESTS+=unit-imx-rt-cache-align
+TESTS+=unit-imx-rt-cache
+TESTS+=unit-imx-rt-cache-dcp
+TESTS+=unit-imx-rt-block-erase
 TESTS+=unit-xspi-tfd-index
 TESTS+=unit-pic32-pfswap
 TESTS+=unit-secure-handoff
@@ -3151,6 +3154,34 @@ unit-flash-write-same51: unit-flash-write-same51.c ../../hal/same51.c
 unit-imx-rt-cache-align: unit-imx-rt-cache-align.c ../../hal/imx_rt.h
 	gcc -o $@ unit-imx-rt-cache-align.c $(CFLAGS) $(LDFLAGS)
 
+# unit-imx-rt-cache runs the cache and flash functions from hal/imx_rt.c, as
+# built for wolfBoot, with stubs for the boot ROM flash API and CMSIS. They are
+# extracted without the Arm instructions, and with the stub in place of the
+# fixed address of the ROM API. The -dcp variant covers PKA=1.
+imx_rt_cache_extract.h: ../../hal/imx_rt.c
+	sed -n -e 's/\*(uint32_t \*)0x0020001c/\&rom_tree/' -e '/^ *asm volatile(/d' \
+		-e '/^static void hal_cache_/,/^}/p' \
+		-e '/^void hal_init(/,/^}/p' -e '/^void hal_prepare_boot(/,/^}/p' \
+		-e '/^[a-z].* RAMFUNCTION hal_flash_/,/^}/p' $< > $@
+
+unit-imx-rt-cache: unit-imx-rt-cache.c imx_rt_cache_extract.h ../../hal/imx_rt.h
+	gcc -o $@ unit-imx-rt-cache.c -D__WOLFBOOT $(CFLAGS) $(LDFLAGS)
+
+unit-imx-rt-cache-dcp: unit-imx-rt-cache.c imx_rt_cache_extract.h ../../hal/imx_rt.h
+	gcc -o $@ unit-imx-rt-cache.c -D__WOLFBOOT -DWOLFSSL_IMXRT_DCP \
+		$(CFLAGS) $(LDFLAGS)
+
+# unit-imx-rt-block-erase runs hal_flash_erase() from hal/imx_rt.c against a
+# model of the boot ROM flash API. The flash functions are extracted, without
+# the Arm instructions, because the file itself needs the MCUXpresso SDK. The
+# model takes the place of the fixed address of the ROM API.
+imx_rt_erase_extract.h: ../../hal/imx_rt.c
+	sed -n -e 's/\*(uint32_t \*)0x0020001c/\&rom_tree/' -e '/^ *asm volatile(/d' \
+		-e '/^[a-z].* RAMFUNCTION hal_flash_/,/^}/p' $< > $@
+
+unit-imx-rt-block-erase: unit-imx-rt-block-erase.c imx_rt_erase_extract.h ../../hal/imx_rt.h
+	gcc -o $@ unit-imx-rt-block-erase.c $(CFLAGS) $(LDFLAGS)
+
 unit-elf-bss-guard: unit-elf-bss-guard.c
 	gcc -o $@ $< -I../../include -DWOLFBOOT_ELF -DARCH_FLASH_OFFSET=0 \
 		-DWOLFBOOT_NO_PRINTF -g $(LDFLAGS)
@@ -3187,6 +3218,8 @@ covclean:
 # so "clean" removes them and so there is one place that names them.
 GENERATED_SRC:=aurix_erased_extract.h elf_store_extract.h \
 	imx8qm_usdhc_extract.h imx8qm_flexspi_extract.h \
+	imx_rt_cache_extract.h \
+	imx_rt_erase_extract.h \
 	imx95_ele_extract.h imx95_disk_extract.h \
 	hifive1_flash_write_extract.h nvm_cache_scrub_extract.h \
 	mpfs250_wdt_extract.h \
