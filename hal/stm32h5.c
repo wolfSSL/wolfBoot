@@ -451,6 +451,40 @@ static void clock_pll_off(void)
 
 }
 
+#if defined(BOOT_BENCHMARK) && defined(__WOLFBOOT)
+#define DEMCR         (*(volatile uint32_t *)(0xE000EDFCUL))
+#define DEMCR_TRCENA  (1UL << 24)
+#define DWT_CTRL      (*(volatile uint32_t *)(0xE0001000UL))
+#define DWT_CYCCNTENA (1UL << 0)
+#define DWT_CYCCNT    (*(volatile uint32_t *)(0xE0001004UL))
+
+static uint32_t sysclk_mhz;
+
+/* DWT cycle counter scaled by SYSCLK. CYCCNT wraps every ~17 s at 250 MHz;
+ * the elapsed cycles are accumulated here, so callers must read more often
+ * than that. */
+uint64_t hal_get_timer_us(void)
+{
+    static uint32_t last;
+    static uint64_t cycles;
+    static int started;
+    uint32_t now;
+
+    /* DWT_CTRL survives a system reset but DEMCR.TRCENA does not, so
+     * CYCCNTENA alone does not mean the counter runs */
+    if (!started) {
+        DEMCR |= DEMCR_TRCENA;
+        DWT_CTRL |= DWT_CYCCNTENA;
+        last = DWT_CYCCNT;
+        started = 1;
+    }
+    now = DWT_CYCCNT;
+    cycles += (uint32_t)(now - last);
+    last = now;
+    return cycles / sysclk_mhz;
+}
+#endif
+
 /* If PLL_SRC_HSE is set then HSE (8MHz) is used otherwise HSI 64 MHz is used
  * and system clock is 250MHz. The STM32H573I-DK HSE is 25MHz. */
 
@@ -458,12 +492,15 @@ static void clock_pll_on(void)
 {
     uint32_t reg32;
     uint32_t plln, pllm, pllq, pllp, pllr, hpre, apb1pre, apb2pre, apb3pre, flash_waitstates;
+    uint32_t src_mhz;
 
 #if PLL_SRC_HSE
 #ifdef STM32H573I_DK
+    src_mhz = 25;
     pllm = 5;
     plln = 100;
 #else
+    src_mhz = 8;
     pllm = 1;
     plln = 62;
 #endif
@@ -471,6 +508,7 @@ static void clock_pll_on(void)
     pllq = 5; /* 100Mhz */
     pllr = 2;
 #else
+    src_mhz = 4;
     pllm = 4;
     plln = 31;
     pllp = 2;
@@ -478,6 +516,11 @@ static void clock_pll_on(void)
     pllr = 2;
 #endif
     flash_waitstates = 5;
+#if defined(BOOT_BENCHMARK) && defined(__WOLFBOOT)
+    sysclk_mhz = (src_mhz * plln) / (pllm * pllp);
+#else
+    (void)src_mhz;
+#endif
 
     /* Set voltage scaler */
     reg32 = PWR_VOSCR & (~PWR_VOS_MASK);
@@ -809,6 +852,15 @@ static void fork_bootloader(void)
 void hal_init(void)
 {
     clock_pll_on();
+#ifdef STM32_PKA_HSI48
+    {
+        /* bounded: without HSI48 the PKA fails to init and verify fails */
+        uint32_t timeout = 1000000;
+        RCC_CR |= RCC_CR_HSI48ON;
+        while (((RCC_CR & RCC_CR_HSI48RDY) == 0) && (--timeout != 0))
+            ;
+    }
+#endif
 
 #ifdef DEBUG_UART
     uart_init(115200, 8, 'N', 1);
