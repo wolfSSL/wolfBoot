@@ -681,6 +681,7 @@ tools/unit-tests/unit-ecc-raw-der
 tools/unit-tests/unit-elf-mmu-fail
 tools/unit-tests/unit-elf-phentsize
 tools/unit-tests/unit-fdt-memrsv-wrap
+tools/unit-tests/unit-fdt-pack
 tools/unit-tests/unit-flash-erase-kinetis
 tools/unit-tests/unit-flash-m2354
 tools/unit-tests/unit-flash-mcxe31b

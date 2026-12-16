@@ -221,6 +221,16 @@ int fdt_grow(fdt_ctx* ctx, uint32_t extra);
 /* Shrink totalsize down to exactly the bytes the tree occupies. */
 int fdt_shrink(fdt_ctx* ctx);
 
+/* Copy `src` into `dst` in packed form (header, memory reservation map,
+ * structure block, strings block, back to back; offsets and totalsize
+ * rewritten), the same bytes libfdt's fdt_pack() produces. Free space
+ * and gaps in `src` are left out. Checks only the header layout, not the
+ * structure block. `src_len` bounds every read; with `dst` NULL only the
+ * packed size is computed. Returns the packed size or a negative
+ * FDT_ERR_*. Built from src/fdt_pack.c, which needs no WOLFBOOT_FDT. */
+int fdt_pack_copy(const uint8_t* src, uint32_t src_len, uint8_t* dst,
+    uint32_t dst_len);
+
 /* ------------------------------------------------------------------ */
 /* Reading                                                             */
 /* ------------------------------------------------------------------ */
