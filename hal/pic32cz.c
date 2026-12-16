@@ -52,7 +52,11 @@ void uart_deinit(void);
 /* FCW_BASE */
 #include "hal/pic32cz_registers.h"
 
+#ifdef WOLFBOOT_SIGN_ML_DSA
+#include <wolfssl/wolfcrypt/wc_mldsa.h>
+#else
 #include <wolfssl/wolfcrypt/ecc.h>
+#endif
 #include <wolfssl/wolfcrypt/asn.h>
 
 #ifndef WOLFBOOT_WOLFHSM_CLIENT_ID
@@ -189,9 +193,8 @@ whClientContext hsmClientCtx = {0};
 const int hsmDevIdHash   = WH_DEV_ID;
 const int hsmDevIdPubKey = WH_DEV_ID;
 
-/* Key slot the verification key lives at on the server; image.c references it by
- * this id (wh_Client_EccSetKeyId(hsmKeyIdPubKey)). wolfBoot either pushes the key
- * here at boot (HSM_PUBKEY_HEADER) or relies on it being pre-provisioned. */
+/* image.c uses this slot for signature verification. The key is either
+ * imported at boot (HSM_PUBKEY_HEADER) or pre-provisioned on the server. */
 const int hsmKeyIdPubKey = 0xFF;
 
 /*
@@ -239,9 +242,30 @@ int hal_hsm_init_connect(void)
 
 #ifdef HSM_PUBKEY_HEADER
     {
-        ecc_key pubkey;
         whKeyId keyId = (whKeyId)hsmKeyIdPubKey;
         word32  idx   = 0;
+
+#ifdef WOLFBOOT_SIGN_ML_DSA
+        wc_MlDsaKey pubkey;
+
+        rc = wc_MlDsaKey_Init(&pubkey, NULL, INVALID_DEVID);
+        if (rc != 0) {
+            return rc;
+        }
+
+        rc = wc_MlDsaKey_SetParams(&pubkey, ML_DSA_LEVEL);
+        if (rc == 0) {
+            rc = wc_MlDsaKey_PublicKeyDecode(&pubkey, hsm_pubkey_der,
+                (word32)sizeof(hsm_pubkey_der), &idx);
+        }
+        if (rc == 0) {
+            rc = wh_Client_MlDsaImportKey(&hsmClientCtx, &pubkey, &keyId,
+                                          WH_NVM_FLAGS_USAGE_VERIFY, 0, NULL);
+        }
+
+        wc_MlDsaKey_Free(&pubkey);
+#else
+        ecc_key pubkey;
 
         rc = wc_ecc_init_ex(&pubkey, NULL, INVALID_DEVID);
         if (rc != 0) {
@@ -256,6 +280,7 @@ int hal_hsm_init_connect(void)
         }
 
         wc_ecc_free(&pubkey);
+#endif
     }
 #endif /* HSM_PUBKEY_HEADER */
 
