@@ -122,6 +122,8 @@ static void panic()
 }
 
 #ifdef WOLFBOOT_MEASURED_BOOT_EFI_TCG2
+#include "fdt.h"
+
 /* EFI TCG2 protocol (TCG EFI Protocol Specification) -- not provided by gnu-efi.
  * Used to measure the wolfBoot-verified kernel into a firmware-TPM PCR via
  * HashLogExtendEvent before StartImage, extending the platform's measured-boot
@@ -356,6 +358,8 @@ static void tcg2_measure_dtb(WOLFBOOT_TCG2_PROTOCOL *tcg2)
     UINTN i;
     uint32_t totalsize;
     const uint8_t *p;
+    uint8_t *packed = NULL;
+    int packed_len;
 
     /* Find the DTB config table by its stable EFI_DTB_GUID, then validate the
      * FDT magic and size before hashing. Note gnu-efi's CompareGuid returns 1
@@ -382,7 +386,26 @@ static void tcg2_measure_dtb(WOLFBOOT_TCG2_PROTOCOL *tcg2)
                             (unsigned)totalsize);
             return;
         }
-        tcg2_extend(tcg2, p, totalsize, "wolfBoot dtb");
+        /* Hash the packed tree, not totalsize: firmware may copy the DTB
+         * into a larger, uncleared buffer, and that free space would make
+         * the measurement differ on every boot. */
+        packed_len = fdt_pack_copy(p, totalsize, NULL, 0);
+        if (packed_len <= 0) {
+            wolfBoot_printf("TCG2: FDT layout invalid (%d); skipped\n",
+                            packed_len);
+            return;
+        }
+        if (uefi_call_wrapper(BS->AllocatePool, 3, EfiLoaderData,
+                              (UINTN)packed_len, (void **)&packed)
+                != EFI_SUCCESS) {
+            wolfBoot_printf("TCG2: FDT copy alloc failed; skipped\n");
+            return;
+        }
+        if (fdt_pack_copy(p, totalsize, packed, (uint32_t)packed_len) ==
+                packed_len) {
+            tcg2_extend(tcg2, packed, (uint32_t)packed_len, "wolfBoot dtb");
+        }
+        uefi_call_wrapper(BS->FreePool, 1, packed);
         return;
     }
     wolfBoot_printf("TCG2: no DTB config table (EFI_DTB_GUID); measure skipped\n");
