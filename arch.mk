@@ -547,6 +547,15 @@ ifeq ($(ARCH),AARCH64)
     # memory is Device-nGnRnE and unaligned access faults.
     CFLAGS+=$(ARCH_FLAGS) -mstrict-align
     OBJS+=hal/rpi_common.o
+    # CM5_EL1=1: payload of an EL2 monitor (wolftpm-examples
+    # RaspberryPi/fwtpm-el2), which owns the 4 MB at 0x200000 and starts
+    # wolfBoot at EL1.
+    ifeq ($(CM5_EL1),1)
+      CFLAGS+=-DCM5_EL1
+      CM5_LOAD_ADDRESS?=0x600000
+    endif
+    CM5_LOAD_ADDRESS?=0x200000
+    LSCRIPT_FLAGS+=-Wl,--defsym=CM5_LOAD_ADDRESS=$(CM5_LOAD_ADDRESS)
     # RAUC A/B slot selection via a raw U-Boot env partition, as on cm4.
     ifeq ($(RPI_RAUC_AB),1)
       OBJS+=src/ubootenv.o
