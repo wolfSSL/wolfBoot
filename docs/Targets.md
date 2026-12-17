@@ -5374,6 +5374,10 @@ This makes `wolfboot.elf` and the signed test app
 `test-app/image_v1_signed.bin`. Use
 `config/examples/versal2_vek385_linux.config` to boot Linux.
 
+Copy the matching example before running `make config`. It chooses
+which settings to prompt for before reading any answers. Switching to
+`versal2` at the target prompt skips the board settings on that pass.
+
 ### Boot image
 
 wolfBoot runs after TF-A (BL31). Build upstream TF-A; AMD's prebuilt TF-A
@@ -5423,6 +5427,43 @@ tools/keytools/sign --ecc384 --sha384 test-app/image.elf \
     wolfboot_signing_private_key.der 2
 ```
 
+### Post-quantum demo with ML-DSA-65
+
+Use a fresh checkout so the demo generates its own key pair. This builds
+the EL2 bootloader and signs the test app with ML-DSA-65 and SHA-384.
+The 4096-byte header holds the 3309-byte signature.
+
+Copy the example again when switching signature algorithms. Running
+`make config` saves fixed sizes for the selected algorithm and drops
+the example's `CFLAGS_EXTRA` settings.
+
+```sh
+git submodule update --init
+cp config/examples/versal2_vek385.config .config
+make SIGN=ML_DSA
+```
+
+Use this `wolfboot.elf` and `test-app/image_v1_signed.bin` together with
+the boot image and JTAG steps above. Look for `ML-DSA 3 verify_signature`,
+`wc_MlDsaKey_Verify returned OK` and `TESTAPP-VERSION: 1` on UART1.
+
+Use `--header-size 4096` with `tools/scripts/boot_status.py image inspect`
+or `image dump` for these images. Its config reader ignores Make
+conditionals and reads the ECC header size from the example.
+
+For an update, keep the same key and use these commands to build v2
+in place of the ECC-384 commands above.
+
+```sh
+make -C test-app clean SIGN=ML_DSA WOLFBOOT_VERSION=2
+make -C test-app SIGN=ML_DSA WOLFBOOT_VERSION=2
+ML_DSA_LEVEL=3 IMAGE_HEADER_SIZE=4096 tools/keytools/sign \
+    --ml_dsa --sha384 test-app/image.elf wolfboot_signing_private_key.der 2
+```
+
+With `test-app/image_v2_signed.bin` in UPDATE, the app prints
+`TESTAPP-VERSION: 2`. The default build still uses ECC-384.
+
 ### Boot from the OSPI flash
 
 Write `boot.pdi` to the flash and set boot mode OSPI (SW1 = `0001`):
@@ -5453,6 +5494,192 @@ Image Selector, write it to the start of Bank A instead
 4. Write `fitImage_v1_signed.bin` to BOOT (`-offset 0x1DC0000`) and boot as
    above. wolfBoot boots the higher version, so the FIT needs a higher
    version than an image left in UPDATE.
+
+### OP-TEE
+
+OP-TEE is optional. Use the normal EL2 wolfBoot build for this boot
+chain. This setup has not been tested on the board yet.
+
+```
+PLM -> BL31 (EL3) -> OP-TEE (secure EL1) -> wolfBoot (EL2)
+```
+
+In the TF-A checkout above, build BL31 with the OP-TEE dispatcher in a
+separate output directory.
+
+```sh
+make PLAT=versal2 RESET_TO_BL31=1 CROSS_COMPILE=aarch64-linux-gnu- \
+     MEM_BASE=0x1600000 MEM_SIZE=0x200000 SPD=opteed CONSOLE=pl011_1 \
+     BUILD_BASE=build-optee bl31
+```
+
+Build OP-TEE (BL32) for the VEK385. This example uses the development
+defaults, including debug support.
+
+```sh
+git clone https://github.com/OP-TEE/optee_os.git
+cd optee_os
+git checkout 84779369bf79
+make PLATFORM=versal2 CROSS_COMPILE=aarch64-linux-gnu- \
+     CROSS_COMPILE64=aarch64-linux-gnu- CFG_ARM64_core=y \
+     CFG_CONSOLE_UART=1 ta-targets=ta_arm64 O=out
+```
+
+The AMD services require compatible firmware in the base design. For
+a development boot without ASU and PMC services, add
+`CFG_AMD_ASU_SUPPORT=n CFG_AMD_PMC_SUPPORT=n` to the OP-TEE build.
+This was tested on a VEK385 reporting ASUFW 0.0.
+
+Use the raw OP-TEE image. It includes boot data after the loadable ELF
+segments that this build reads during startup. The BIF loads it at the
+default `CFG_TZDRAM_START` of `0x01800000`.
+
+Follow "Boot image" with TF-A's
+`build-optee/versal2/release/bl31/bl31.elf`, OP-TEE's `out/core/tee-raw.bin`,
+`wolfboot.elf`, `base-design.pdi` and `system.dtb`. Use the OP-TEE BIF
+from `tools/scripts/versal2` in that directory.
+
+```sh
+bootgen -arch versal_2ve_2vm -image versal2_optee.bif -w -o boot.pdi
+```
+
+For Linux, replace the DTB generation step in "Boot Linux" with this
+command before building and signing the FIT.
+
+```sh
+tools/scripts/versal2/mk_board_dtb.sh --optee cortexa78-linux.dtb kernel.dtb
+```
+
+OP-TEE updates `system.dtb`, but Linux receives `kernel.dtb` from the FIT.
+The flag adds the OP-TEE interface and reserves 128 MiB at `0x01800000`
+for the default Versal Gen 2 OP-TEE build. Omit it when booting without
+OP-TEE.
+
+### wolfBoot at EL3
+
+With `VERSAL2_EL3=1`, wolfBoot verifies a signed FIT containing TF-A
+(`atf`) and the application (`kernel-1`). This path has not been tested
+on the board yet.
+
+```
+PLM -> wolfBoot (EL3) -> BL31 (EL3) -> wolfBoot (EL2) -> application
+```
+
+Set TF-A's `PRELOADED_BL33_BASE` and wolfBoot's `VERSAL2_BL33_BASE`
+to `WOLFBOOT_ORIGIN` (0x40000000). BL31 starts wolfBoot at EL2 to
+finish the handoff. wolfBoot keeps the selected image and device tree
+and does not repeat verification.
+
+Use a separate TF-A build directory for each BL33 address. If you
+change TF-A build options, start with a clean output directory.
+For EL2 resume, run this in the TF-A checkout above.
+
+```sh
+make PLAT=versal2 RESET_TO_BL31=1 CROSS_COMPILE=aarch64-linux-gnu- \
+     MEM_BASE=0x1600000 MEM_SIZE=0x200000 PRELOADED_BL33_BASE=0x40000000 \
+     BUILD_BASE=build-resume bl31
+```
+
+Copy `build-resume/versal2/release/bl31.bin` to the wolfBoot directory
+before building the FIT.
+
+For Linux, prepare `Image.gz`, `kernel.dtb` and `initramfs.cpio.gz` as
+in "Boot Linux". Keep Linux at EL2. Each gzip-compressed FIT image must
+contain a single gzip member. This includes the initramfs. wolfBoot
+loads it after choosing a slot, so a decompression failure stops the
+boot without trying the other slot.
+
+```sh
+cp config/examples/versal2_vek385_linux.config .config
+make clean
+make VERSAL2_EL3=1 VERSAL2_BL33_BASE=0x40000000
+mkimage -f hal/versal2-el3.its fitImage
+```
+
+For the bare-metal test app, link the payload above the staged FIT.
+The signed ELF in `test-app/image_v1_signed.bin` lacks BL31. For EL3,
+flash the signed FIT built from `app.bin` and `bl31.bin`.
+
+```sh
+cp config/examples/versal2_vek385.config .config
+make clean
+make VERSAL2_EL3=1 VERSAL2_BL33_BASE=0x40000000
+make -C test-app clean TARGET=versal2
+make -C test-app TARGET=versal2 WOLFBOOT_LOAD_ADDRESS=0x30000000 \
+     WOLFBOOT_VERSION=1
+cp test-app/image.bin app.bin
+mkimage -f hal/versal2-el3-app.its fitImage
+```
+
+For an AArch64 RTOS, supply its flat binary as `app.bin` in place of
+the test app. Match the load and entry in the ITS to its link address.
+For a single-core payload that expects EL1, add `BOOT_EL1=1` to the
+wolfBoot build. BL31 starts secondary cores at EL2.
+
+Sign the resulting FIT and write it to BOOT as in "Boot Linux". Use
+`tools/scripts/versal2/versal2_el3.bif` for the boot image with
+`base-design.pdi`, `system.dtb` and `wolfboot.elf`. The FIT supplies
+BL31, so omit `bl31.elf` from the boot image.
+
+```sh
+bootgen -arch versal_2ve_2vm -image versal2_el3.bif -w -o boot.pdi
+```
+
+Choose the FIT load addresses for your board. Match the `atf` load and
+entry addresses to TF-A's `MEM_BASE`. Set `VERSAL2_BL31_SIZE` to TF-A's
+`MEM_SIZE` when building wolfBoot. The default is `0x200000` (2 MiB).
+wolfBoot checks the full BL31 reservation from the FIT load address,
+including space used at runtime. The example places BL31 at
+`0x01600000`. The firmware's `system.dtb` is at `0x01000000`.
+
+For Linux, if you change either BL31 value, update the node address,
+`reg` and matching checks in `tools/scripts/versal2/mk_board_dtb.sh`.
+Regenerate `kernel.dtb` before building the FIT so Linux reserves the
+same region as TF-A.
+
+Place BL31 and the application in low DDR. Allow for their full sizes
+after decompression. Keep them clear of each other, wolfBoot, the staged
+FIT and its header, the DTB window and any ramdisk window.
+Check your firmware configuration and board memory map for other
+reservations, including PLM, RPU and shared memory. wolfBoot does not
+derive these ranges from the device tree.
+
+Use an inline uncompressed `fdt-1` without load or entry properties.
+EL3 reserves `WOLFBOOT_FIT_MAX_RAMDISK` bytes at the ramdisk load address.
+The default 256 MiB window spans `0x30000000` through `0x3FFFFFFF`,
+just below wolfBoot. Keep the entire window clear of other images.
+To reserve less space, set `WOLFBOOT_FIT_MAX_RAMDISK` in `CFLAGS_EXTRA`
+to the maximum uncompressed size in bytes.
+
+A ramdisk requires a FIT tree and a configured
+`WOLFBOOT_LOAD_RAMDISK_ADDRESS`. The Linux example requires both the tree
+and a separate image with `type = "ramdisk"` in the FIT. If either is
+missing or the ramdisk reference selects another image type, wolfBoot
+tries the other slot when available. In resume mode, if the tree is optional and
+absent from the FIT, wolfBoot looks for a standalone DTB before it
+hands off to BL31.
+
+For direct EL2 entry, BL31 starts the application itself. This mode
+accepts only the application and BL31 and does not pass a DTB. For the
+test app at `0x30000000`, keep BL31 on UART0 (`CONSOLE=pl011` in the
+TF-A revision above). The app reinitializes UART1 on entry and can
+stall if BL31 is still transmitting on that port. Run this in the
+TF-A checkout.
+
+```sh
+make PLAT=versal2 RESET_TO_BL31=1 CROSS_COMPILE=aarch64-linux-gnu- \
+     MEM_BASE=0x1600000 MEM_SIZE=0x200000 PRELOADED_BL33_BASE=0x30000000 \
+     BUILD_BASE=build-direct CONSOLE=pl011 bl31
+```
+
+Copy `build-direct/versal2/release/bl31.bin` to the wolfBoot directory.
+Repeat the bare-metal build above with `VERSAL2_BL33_BASE=0x30000000`.
+Whenever you switch modes, copy the matching `bl31.bin`, rebuild the
+FIT and sign it again.
+
+In both modes, wolfBoot selects a slot only after loading the application
+and BL31. If either image is missing, has an invalid layout or fails to
+load, wolfBoot tries the other slot when available.
 
 ### Not yet supported
 

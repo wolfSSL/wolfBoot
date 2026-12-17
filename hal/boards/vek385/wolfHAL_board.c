@@ -291,9 +291,51 @@ void hal_init(void)
 
 void hal_prepare_boot(void)
 {
-    /* uart_write() already waits for the bytes; do_boot() flushes the
-     * caches. */
+    /* uart_write() waits for transmission. Cache maintenance happens in
+     * do_boot() at EL2 or el3_jump_to_entry() before entering BL31. */
 }
+
+#if defined(WOLFBOOT_VERSAL2_EL3) && defined(__WOLFBOOT)
+extern void el3_jump_to_entry(uintptr_t entry);
+extern uint8_t _end[];  /* linker symbol: end of wolfBoot */
+
+#ifdef VERSAL2_EL2_RESUME
+/* An image first entered at EL2 must have no pending application. */
+static const uint32_t *volatile pending_app
+    __attribute__((section(".data"))) = NULL;
+
+void versal2_el2_resume(void)
+{
+    const uint32_t *app = pending_app;
+
+    pending_app = NULL;
+    if (app == NULL) {
+        wolfBoot_printf("EL2: no application pending from EL3\n");
+        wolfBoot_panic();
+        return;
+    }
+    do_boot(app, wolfBoot_get_dts_address());
+}
+#endif
+
+/* el3_jump_to_entry() cleans the caches and disables the MMU. */
+void versal2_bl31_handoff(uintptr_t bl31_entry, uintptr_t app_entry)
+{
+    if (versal2_el3_handoff_ok(bl31_entry, app_entry, VERSAL2_BL33_BASE,
+            WOLFBOOT_ORIGIN, (uintptr_t)_end) == 0) {
+        wolfBoot_printf("EL3: refused BL31 %p / application %p\n",
+            (void*)bl31_entry, (void*)app_entry);
+        wolfBoot_panic();
+        return;
+    }
+#ifdef VERSAL2_EL2_RESUME
+    pending_app = (const uint32_t *)app_entry;
+    /* Publish the resume state, including the saved DTB pointer, to EL2. */
+    flush_dcache_range(WOLFBOOT_ORIGIN, (uintptr_t)_end);
+#endif
+    el3_jump_to_entry(bl31_entry);
+}
+#endif /* WOLFBOOT_VERSAL2_EL3 && __WOLFBOOT */
 
 #ifdef MMU
 void* hal_get_dts_address(void)

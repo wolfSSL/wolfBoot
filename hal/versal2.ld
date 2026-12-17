@@ -1,22 +1,23 @@
-/* versal2_ddr.ld
+/* versal2.ld
  *
  * Linker script for wolfBoot on AMD Versal AI Edge / Prime Gen 2 (VEK385)
  * - DDR boot, Cortex-A78AE
  *
- * This script is for production boot where:
- *   - the PLM has initialized DDR
- *   - BL31 runs at EL3 and hands off to EL2
- *   - wolfBoot runs at EL2 from DDR at WOLFBOOT_ORIGIN (0x40000000, the
- *     AMD default BL33 entry address, confirmed by the VEK385 Rev B boot
- *     log: "BL31: Non secure code at 0x40000000"). The QEMU test loads the
- *     same image at the same address via an EL3 -> EL2 trampoline.
+ * The PLM initializes DDR. By default BL31 starts wolfBoot at EL2.
+ * With VERSAL2_EL3=1 the PLM starts wolfBoot at EL3. wolfBoot loads BL31,
+ * which starts either wolfBoot or the application at EL2.
  *
- * Memory Map (VEK385, from the DTB):
+ * Selected VEK385 example addresses. Check the board's reserved-memory
+ * nodes and firmware configuration for the complete map.
  *   0x00000000 - 0x00FFFFFF : PLM (do not use)
- *   0x01000000 - 0x015FFFFF : TF-A (do not use)
- *   0x01800000              : DTS load address
- *   0x0C000000 - 0x1E4E7FFF : RPU reserved regions (do not use)
- *   0x20000000             : application (Linux kernel) load address
+ *   0x01000000 - 0x015FFFFF : TF-A reservation including system.dtb
+ *   0x01600000 - 0x017FFFFF : BL31 runtime region (MEM_BASE, MEM_SIZE)
+ *   0x01800000 - 0x097FFFFF : OP-TEE, if used (do not use)
+ *   0x0C000000              : start of RPU6 DDR in the Rev B device tree
+ *   0x1F000000              : DTB staging
+ *   0x20000000              : staged FIT (wolfBoot header immediately below)
+ *   0x24000000              : Linux kernel
+ *   0x30000000              : Linux initramfs or bare-metal FIT application
  *   0x40000000 - 0x401FFFFF : wolfBoot (2 MB)
  *
  * OSPI flash layout (MT35XU02GCBA, 256 MB):
@@ -212,9 +213,10 @@ SECTIONS
     /* Stack - EL2 is primary when booting from BL31 */
     .stack (NOLOAD) : {
         . = ALIGN(64);
-        /* EL3 stack (not used when entering at EL2) */
+        /* Primary stack when wolfBoot starts at EL3. */
         _el3_stack_end = .;
-        . += 0x1000;
+        . += _STACK_SIZE;
+        . = ALIGN(64);
         __el3_stack = .;
 
         /* EL2 stack - primary execution level */

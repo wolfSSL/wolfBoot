@@ -1,0 +1,12 @@
+/* PLM starts wolfBoot at EL3. The signed FIT supplies BL31. */
+the_ROM_image:
+{
+	image {
+		{ type=bootimage, file=base-design.pdi }
+	}
+	image {
+		id = 0x1c000000, name=apu_subsystem
+		{ type=raw, load=0x1000000, file=system.dtb }
+		{ core=a78-0, exception_level=el-3, trustzone, file=wolfboot.elf }
+	}
+}
