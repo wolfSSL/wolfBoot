@@ -24,8 +24,29 @@ jobs:
   # tools/ci/pic32cz-wolfhsm-stub so the WOLFBOOT_ENABLE_WOLFHSM_CLIENT code
   # paths for this target are still compile-checked (see its README.md).
   build-pic32cz-wolfhsm:
+    name: build-pic32cz-wolfhsm (${{ matrix.sign }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sign: ECC256
+            extra-args: ""
+            prep-run: ""
+          - sign: ML_DSA
+            extra-args: >-
+              ML_DSA_LEVEL=2 IMAGE_SIGNATURE_SIZE=2420 IMAGE_HEADER_SIZE=4096
+              HSM_PUBKEY_HEADER="$PWD/pic32cz_hsm_pubkey.h"
+            prep-run: |
+              make wolfboot_signing_private_key.der \
+                WOLFHSM_MICROCHIP_PIC32CZ=tools/ci/pic32cz-wolfhsm-stub \
+                SIGN=ML_DSA ML_DSA_LEVEL=2 IMAGE_SIGNATURE_SIZE=2420 IMAGE_HEADER_SIZE=4096
+              tools/scripts/der2c.sh wolfboot_signing_private_key_pub.der \
+                hsm_pubkey_der > pic32cz_hsm_pubkey.h
     uses: ./.github/workflows/test-build.yml
     with:
       arch: ARM
       config-file: config/examples/pic32cz-wolfHSM.config
-      make-args: "TARGET=pic32cz WOLFHSM_MICROCHIP_PIC32CZ=tools/ci/pic32cz-wolfhsm-stub"
+      prep-run: ${{ matrix.prep-run }}
+      make-args: >-
+        TARGET=pic32cz WOLFHSM_MICROCHIP_PIC32CZ=tools/ci/pic32cz-wolfhsm-stub
+        SIGN=${{ matrix.sign }} ${{ matrix.extra-args }}

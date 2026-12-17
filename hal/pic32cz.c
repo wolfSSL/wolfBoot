@@ -54,6 +54,17 @@ void uart_deinit(void);
 
 #ifdef WOLFBOOT_SIGN_ML_DSA
 #include <wolfssl/wolfcrypt/wc_mldsa.h>
+#ifdef __WOLFBOOT
+#include "wolfhsm/wh_message_crypto.h"
+
+/* wh_Client_MlDsaVerify sends the image digest with an empty context. */
+_Static_assert(sizeof(whMessageCrypto_GenericRequestHeader) +
+               sizeof(whMessageCrypto_MlDsaVerifyRequest) +
+               ML_DSA_IMAGE_SIGNATURE_SIZE + WOLFBOOT_SHA_DIGEST_SIZE <=
+               WOLFHSM_CFG_COMM_DATA_LEN,
+               "PIC32CZ: ML-DSA verification request exceeds wolfHSM payload. "
+               "Increase the shared memory slot size.");
+#endif /* __WOLFBOOT */
 #else
 #include <wolfssl/wolfcrypt/ecc.h>
 #endif
