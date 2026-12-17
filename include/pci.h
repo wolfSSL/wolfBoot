@@ -127,6 +127,8 @@ void pci_config_write8(uint8_t bus, uint8_t dev, uint8_t fun, uint8_t off,
 int pci_enum_bus(uint8_t bus, struct pci_enum_info *info);
 
 int pci_enum_do(void);
+int pci_find_device(uint16_t vendor_id, uint16_t device_id, int index,
+                    uint8_t *bus, uint8_t *dev, uint8_t *fun);
 int pci_pre_enum(void);
 void pci_dump_config_space(void);
 
