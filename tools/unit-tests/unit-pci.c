@@ -539,6 +539,87 @@ START_TEST(test_find_node_root_bus)
 }
 END_TEST
 
+START_TEST(test_find_device)
+{
+    struct test_pci_topology t;
+    uint8_t bus = 0xAA, dev = 0xAA, fun = 0xAA;
+    int br, f0;
+
+    test_pci_init(&t);
+    test_pci_add_dev(&t, 0, 0, 0x8086, 0x1234, TEST_PCI_ROOT_BUS);
+    br = test_pci_add_bridge(&t, 2, 0, 0x8086, 0xA0BD, TEST_PCI_ROOT_BUS);
+    f0 = test_pci_add_dev(&t, 0, 0, 0x8086, 0x57B1, br);
+    test_pci_add_dev(&t, 0, 1, 0x8086, 0x57B1, br);
+    test_pci_commit(&t);
+    /* function 0 of the two-function device is multi-function */
+    t.nodes[f0].cfg[PCI_HEADER_TYPE_OFFSET] |= PCI_HEADER_TYPE_MULTIFUNC_MASK;
+
+    /* behind an unconfigured bridge: not visible */
+    ck_assert_int_eq(pci_find_device(0x8086, 0x57B1, 0, &bus, &dev, &fun),
+                     -1);
+
+    t.nodes[br].cfg[PCI_PRIMARY_BUS]   = 0;
+    t.nodes[br].cfg[PCI_SECONDARY_BUS] = 1;
+    t.nodes[br].cfg[PCI_SUB_SEC_BUS]   = 1;
+
+    ck_assert_int_eq(pci_find_device(0x8086, 0x57B1, 0, &bus, &dev, &fun), 0);
+    ck_assert_uint_eq(bus, 1);
+    ck_assert_uint_eq(dev, 0);
+    ck_assert_uint_eq(fun, 0);
+    ck_assert_int_eq(pci_find_device(0x8086, 0x57B1, 1, &bus, &dev, &fun), 0);
+    ck_assert_uint_eq(bus, 1);
+    ck_assert_uint_eq(dev, 0);
+    ck_assert_uint_eq(fun, 1);
+    ck_assert_int_eq(pci_find_device(0x8086, 0x57B1, 2, &bus, &dev, &fun),
+                     -1);
+    ck_assert_int_eq(pci_find_device(0x8086, 0x1234, 0, &bus, &dev, &fun), 0);
+    ck_assert_uint_eq(bus, 0);
+    ck_assert_uint_eq(dev, 0);
+    ck_assert_uint_eq(fun, 0);
+    ck_assert_int_eq(pci_find_device(0x8086, 0x9999, 0, &bus, &dev, &fun),
+                     -1);
+    /* absent functions read all-ones and never match */
+    ck_assert_int_eq(pci_find_device(0xFFFF, 0xFFFF, 0, &bus, &dev, &fun),
+                     -1);
+    ck_assert_int_eq(pci_find_device(0x8086, 0x57B1, -1, &bus, &dev, &fun),
+                     -1);
+    ck_assert_int_eq(pci_find_device(0x8086, 0x57B1, 0, NULL, &dev, &fun),
+                     -1);
+    ck_assert_int_eq(pci_find_device(0x8086, 0x57B1, 0, &bus, NULL, &fun),
+                     -1);
+    ck_assert_int_eq(pci_find_device(0x8086, 0x57B1, 0, &bus, &dev, NULL),
+                     -1);
+
+    /* without the multi-function bit, function 1 is not scanned */
+    t.nodes[f0].cfg[PCI_HEADER_TYPE_OFFSET] &=
+        (uint8_t)~PCI_HEADER_TYPE_MULTIFUNC_MASK;
+    ck_assert_int_eq(pci_find_device(0x8086, 0x57B1, 1, &bus, &dev, &fun),
+                     -1);
+    ck_assert_int_eq(pci_find_device(0x8086, 0x57B1, 0, &bus, &dev, &fun), 0);
+    ck_assert_uint_eq(bus, 1);
+    ck_assert_uint_eq(fun, 0);
+
+    test_pci_cleanup(&t);
+
+    /* matches on two buses come back in bus order */
+    test_pci_init(&t);
+    br = test_pci_add_bridge(&t, 2, 0, 0x8086, 0xA0BD, TEST_PCI_ROOT_BUS);
+    test_pci_add_dev(&t, 0, 0, 0x8086, 0x57B1, br);
+    test_pci_add_dev(&t, 5, 0, 0x8086, 0x57B1, TEST_PCI_ROOT_BUS);
+    test_pci_commit(&t);
+    t.nodes[br].cfg[PCI_PRIMARY_BUS]   = 0;
+    t.nodes[br].cfg[PCI_SECONDARY_BUS] = 1;
+    t.nodes[br].cfg[PCI_SUB_SEC_BUS]   = 1;
+    ck_assert_int_eq(pci_find_device(0x8086, 0x57B1, 0, &bus, &dev, &fun), 0);
+    ck_assert_uint_eq(bus, 0);
+    ck_assert_uint_eq(dev, 5);
+    ck_assert_int_eq(pci_find_device(0x8086, 0x57B1, 1, &bus, &dev, &fun), 0);
+    ck_assert_uint_eq(bus, 1);
+    ck_assert_uint_eq(dev, 0);
+    test_pci_cleanup(&t);
+}
+END_TEST
+
 /* test_find_node_behind_bridge: bus routing validation */
 START_TEST(test_find_node_behind_bridge)
 {
@@ -2174,6 +2255,10 @@ Suite *wolfboot_suite(void)
     TCase *tc_enum_pool = tcase_create("enum-do-pool-fill");
     tcase_add_test(tc_enum_pool, test_enum_do_pool_fill);
     suite_add_tcase(s, tc_enum_pool);
+
+    TCase *tc_find = tcase_create("find-device");
+    tcase_add_test(tc_find, test_find_device);
+    suite_add_tcase(s, tc_find);
 
     TCase *tc_rw8 = tcase_create("config-rw-8bit-positions");
     tcase_add_test(tc_rw8, test_config_rw_8bit_all_positions);
