@@ -96,6 +96,11 @@ void fsp_nvs_before_reset(void)
         cmos_write(FSP_NVS_STATE_CMOS_IDX, 0);
 }
 
+void fsp_nvs_reject(void)
+{
+    cmos_write(FSP_NVS_STATE_CMOS_IDX, FSP_NVS_STATE_SKIP);
+}
+
 #ifndef BUILD_LOADER_STAGE1
 /* set when a save left a record in flash that is not this boot's data */
 static int fsp_nvs_stale;
@@ -300,11 +305,6 @@ static int fsp_nvs_tpm_check(const struct fsp_nvs_record *rec)
     return 0;
 }
 #endif /* WOLFBOOT_FSP_NVS_TPM */
-
-void fsp_nvs_reject(void)
-{
-    cmos_write(FSP_NVS_STATE_CMOS_IDX, FSP_NVS_STATE_SKIP);
-}
 
 /* Returns 1 when FspMemInit is given the saved record. */
 int fsp_nvs_apply(uint8_t *udp_m, uint32_t udp_size, const uint8_t *fsp_m,
