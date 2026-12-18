@@ -2197,6 +2197,10 @@ endif
 ifeq ($(HASH),SHA3)
   ifeq ($(HASH_HAL),)
     WOLFCRYPT_OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sha3.o
+  else ifneq ($(filter ML_DSA ED448,$(SIGN) $(SIGN_SECONDARY)),)
+    # The HAL provides SHA3-384 only, SHAKE comes from wolfCrypt
+    WOLFCRYPT_OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sha3.o
+    $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sha3.o: CFLAGS+=-DWOLFSSL_NOSHA3_384
   endif
   CFLAGS+=-D"WOLFBOOT_HASH_SHA3_384"
   SIGN_OPTIONS+=--sha3
