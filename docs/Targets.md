@@ -8567,8 +8567,9 @@ for later versions, and has the same console as the
 The test application can run a wolfIP throughput test or a DHCP and TFTP test
 over the board's Ethernet port (RMII to a LAN8741A PHY, 50 MHz reference clock
 from the board oscillator). This is optional and needs a wolfIP checkout, whose
-`nxp_mcxe_emac` port is a standalone driver for the EMAC (Synopsys Ethernet
-QoS), its clocks and pins, and the PHY (no vendor SDK). The test app builds it
+`nxp_mcxe_emac` port sets up the EMAC (Synopsys Ethernet QoS) clocks and pins
+and the PHY and runs the EMAC on wolfIP's shared DWC EQoS driver core
+(`src/port/dwc_eqos`, no vendor SDK). The test app builds it
 interrupt driven (`NXP_MCXE_EMAC_IRQ=1`, EMAC IRQ 105 routed in
 `test-app/startup_arm.c`); `NXP_MCXE_EMAC_IRQ=0` makes it poll the EMAC
 instead. `test-app/ARM-mcxe31b-wolfip.ld` keeps the driver's descriptor rings
@@ -8582,10 +8583,11 @@ protected: the reset handler clears all 320 KB of it with 64-bit stores
 send path, and the driver's poll, send and interrupt handler) runs from the
 ITCM: the reset handler clears the ITCM, which is also ECC protected
 (`APP_ITCM_ECC_INIT`), and copies the code there (`APP_RAMCODE_ITCM`).
-The linker script stops the build when `memcpy` or the
-wolfIP checksum is missing from the ITCM. wolfIP takes at most 16 frames per
-`wolfIP_poll()` (`WOLFIP_POLL_BUDGET=16`). The driver uses 8 transmit and 4 receive
-descriptors (19 KB of DTCM).
+The linker script stops the build when `memcpy`, the
+wolfIP checksum, `wolfIP_poll()` or the driver's poll, send or interrupt
+handler is missing from the ITCM. wolfIP takes at most 16 frames per
+`wolfIP_poll()` (`WOLFIP_POLL_BUDGET=16`). The driver uses 8 transmit and 8 receive
+descriptors (25 KB of DTCM).
 Set `ENABLE_WOLFIP=1` in `mcxe31b.config` and check the wolfIP path:
 
 ```sh

@@ -1928,6 +1928,12 @@ ifeq ($(ENABLE_WOLFIP),1)
     endif
     WOLFIP_PORT:=nxp_mcxe_emac
     WOLFIP_PORT_OBJ:=nxp_mcxe_emac.o
+    # The EMAC runs on wolfIP's shared DWC EQoS driver core
+    WOLFIP_CORE_DIR:=$(WOLFBOOT_LIB_WOLFIP)/src/port/dwc_eqos
+    WOLFIP_CORE_OBJ:=dwc_eqos.o
+    ifeq ($(wildcard $(WOLFIP_CORE_DIR)/dwc_eqos.c),)
+      $(error The wolfIP checkout at WOLFBOOT_LIB_WOLFIP=$(WOLFBOOT_LIB_WOLFIP) has no src/port/dwc_eqos: the MCXE31B EMAC needs a newer wolfIP)
+    endif
     # wolfIP state in SRAM, EMAC rings in the DTCM (ARM-mcxe31b-wolfip.ld)
     LSCRIPT_TEMPLATE=ARM-mcxe31b-wolfip.ld
     # Clear all of SRAM at reset, before it is read (ECC), with 64-bit
@@ -1973,6 +1979,9 @@ ifeq ($(ENABLE_WOLFIP),1)
   # wolfIP core (wolfip.c) provides the stack incl. DHCP/ICMP/TCP/UDP.
   WOLFIP_OBJS:=$(WOLFIP_PORTDIR)/$(WOLFIP_PORT_OBJ) \
                $(WOLFBOOT_LIB_WOLFIP)/src/wolfip.o
+  ifneq ($(WOLFIP_CORE_DIR),)
+    WOLFIP_OBJS+=$(WOLFIP_CORE_DIR)/$(WOLFIP_CORE_OBJ)
+  endif
   ifeq ($(WOLFBOOT_TEST_TFTP),1)
     CFLAGS+=-DWOLFBOOT_TEST_TFTP
     WOLFIP_OBJS+=$(WOLFBOOT_LIB_WOLFIP)/src/tftp/wolftftp.o
@@ -1983,7 +1992,8 @@ ifeq ($(ENABLE_WOLFIP),1)
   APP_OBJS+=$(WOLFIP_OBJS) wolfip_tftp_test.o
   # wolfIP TUs need the port headers first (so config.h resolves to the
   # port copy) and tolerate wolfIP's own style; drop -Werror/-Wstack-usage.
-  WOLFIP_CFLAGS:=-I"$(WOLFIP_PORTDIR)" -I"$(WOLFBOOT_LIB_WOLFIP)" \
+  WOLFIP_CFLAGS:=-I"$(WOLFIP_PORTDIR)" \
+    $(if $(WOLFIP_CORE_DIR),-I"$(WOLFIP_CORE_DIR)") -I"$(WOLFBOOT_LIB_WOLFIP)" \
     $(filter-out -Werror -Wstack-usage=$(STACK_USAGE_LIMIT) $(WOLFIP_CFLAGS_FILTEROUT),$(CFLAGS)) \
     -DWOLFIP_ENABLE_TFTP=$(if $(filter 1,$(WOLFBOOT_TEST_TFTP)),1,0) \
     -Wno-unused -Wno-sign-compare -Wno-missing-field-initializers $(WOLFIP_CFLAGS_ADD)
