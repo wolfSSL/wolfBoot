@@ -753,15 +753,13 @@ ifeq ($(ARCH),ARM)
       # Normally already resolved to an absolute path (and exported) by the
       # top-level Makefile; this default only covers a standalone test-app make.
       WOLFHSM_MICROCHIP_PIC32CZ ?= ..
+      PIC32CZ_CFG_HEADER ?= $(WOLFHSM_MICROCHIP_PIC32CZ)/czhsm-example-config/pic32cz_wolfboot_cfg.h
 
       CFLAGS+=-I$(WOLFHSM_MICROCHIP_PIC32CZ) \
               -DWOLFHSM_CFG_NO_SYS_TIME \
               -DWOLFHSM_CFG_TRANSPORT_MEM \
               -DWOLFHSM_CFG_CLIENT_ID=WOLFBOOT_WOLFHSM_CLIENT_ID \
-              -DPIC32CZ_CFG_SHARED_MEM_PHYS_BASE=0x20100000U \
-              -DPIC32CZ_CFG_SHARED_MEM_REQ_SIZE=4096 \
-              -DPIC32CZ_CFG_SHARED_MEM_RESP_SIZE=4096 \
-              '-DPIC32CZ_CFG_SHARED_MEM_TOTAL_SIZE=(PIC32CZ_CFG_SHARED_MEM_REQ_SIZE+PIC32CZ_CFG_SHARED_MEM_RESP_SIZE)'
+              -include "$(PIC32CZ_CFG_HEADER)"
 
       OBJS+=$(WOLFHSM_MICROCHIP_PIC32CZ)/port/mailbox.o \
             $(WOLFHSM_MICROCHIP_PIC32CZ)/port/client/czhsm_client.o \

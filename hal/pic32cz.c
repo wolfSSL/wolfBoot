@@ -25,6 +25,13 @@
 
 #include <hal/pic32c.h>
 
+/* The application vector table follows the image header. */
+#if !defined(NO_VTOR) && defined(WOLFBOOT_PARTITION_BOOT_ADDRESS)
+#if ((WOLFBOOT_PARTITION_BOOT_ADDRESS + IMAGE_HEADER_SIZE) % 1024) != 0
+#error "PIC32CZ: WOLFBOOT_PARTITION_BOOT_ADDRESS + IMAGE_HEADER_SIZE must be 1024-byte aligned for VTOR"
+#endif
+#endif
+
 #ifdef DEBUG_UART
 #include "uart_drv.h"
 void uart_deinit(void);
@@ -41,15 +48,26 @@ void uart_deinit(void);
 /* PIC32CZ wolfHSM port (shared with the czhsm-client reference application) */
 #include "port/client/czhsm_client.h"
 #include "port/client/fwmetadata.h"
-/* PIC32CZ_CFG_* (shared-memory window) comes from arch.mk, not a header: unlike
- * the czhsm-client application, wolfBoot does not define WOLFHSM_CFG, so the
- * port sources skip "pic32cz_cfg.h" and take the configuration on the command
- * line instead. */
 
 /* FCW_BASE */
 #include "hal/pic32cz_registers.h"
 
+#ifdef WOLFBOOT_SIGN_ML_DSA
+#include <wolfssl/wolfcrypt/wc_mldsa.h>
+#ifdef __WOLFBOOT
+#include "wolfhsm/wh_message_crypto.h"
+
+/* wh_Client_MlDsaVerify sends the image digest with an empty context. */
+_Static_assert(sizeof(whMessageCrypto_GenericRequestHeader) +
+               sizeof(whMessageCrypto_MlDsaVerifyRequest) +
+               ML_DSA_IMAGE_SIGNATURE_SIZE + WOLFBOOT_SHA_DIGEST_SIZE <=
+               WOLFHSM_CFG_COMM_DATA_LEN,
+               "PIC32CZ: ML-DSA verification request exceeds wolfHSM payload. "
+               "Increase the shared memory slot size.");
+#endif /* __WOLFBOOT */
+#else
 #include <wolfssl/wolfcrypt/ecc.h>
+#endif
 #include <wolfssl/wolfcrypt/asn.h>
 
 #ifndef WOLFBOOT_WOLFHSM_CLIENT_ID
@@ -186,9 +204,8 @@ whClientContext hsmClientCtx = {0};
 const int hsmDevIdHash   = WH_DEV_ID;
 const int hsmDevIdPubKey = WH_DEV_ID;
 
-/* Key slot the verification key lives at on the server; image.c references it by
- * this id (wh_Client_EccSetKeyId(hsmKeyIdPubKey)). wolfBoot either pushes the key
- * here at boot (HSM_PUBKEY_HEADER) or relies on it being pre-provisioned. */
+/* image.c uses this slot for signature verification. The key is either
+ * imported at boot (HSM_PUBKEY_HEADER) or pre-provisioned on the server. */
 const int hsmKeyIdPubKey = 0xFF;
 
 /*
@@ -236,9 +253,30 @@ int hal_hsm_init_connect(void)
 
 #ifdef HSM_PUBKEY_HEADER
     {
-        ecc_key pubkey;
         whKeyId keyId = (whKeyId)hsmKeyIdPubKey;
         word32  idx   = 0;
+
+#ifdef WOLFBOOT_SIGN_ML_DSA
+        wc_MlDsaKey pubkey;
+
+        rc = wc_MlDsaKey_Init(&pubkey, NULL, INVALID_DEVID);
+        if (rc != 0) {
+            return rc;
+        }
+
+        rc = wc_MlDsaKey_SetParams(&pubkey, ML_DSA_LEVEL);
+        if (rc == 0) {
+            rc = wc_MlDsaKey_PublicKeyDecode(&pubkey, hsm_pubkey_der,
+                (word32)sizeof(hsm_pubkey_der), &idx);
+        }
+        if (rc == 0) {
+            rc = wh_Client_MlDsaImportKey(&hsmClientCtx, &pubkey, &keyId,
+                                          WH_NVM_FLAGS_USAGE_VERIFY, 0, NULL);
+        }
+
+        wc_MlDsaKey_Free(&pubkey);
+#else
+        ecc_key pubkey;
 
         rc = wc_ecc_init_ex(&pubkey, NULL, INVALID_DEVID);
         if (rc != 0) {
@@ -253,6 +291,7 @@ int hal_hsm_init_connect(void)
         }
 
         wc_ecc_free(&pubkey);
+#endif
     }
 #endif /* HSM_PUBKEY_HEADER */
 
