@@ -24,7 +24,7 @@
 #ifdef TARGET_mpfs250
 #include "hal/mpfs250.h"
 #endif
-#ifdef TARGET_mpfs250_ubl
+#if defined(TARGET_mpfs250_ubl) || defined(MPFS_ENVM_ENCRYPT)
 #include "hal/mpfs250_ubl.h"
 #endif
 
@@ -185,6 +185,26 @@ _reset:
     fence
 #endif
 
+#ifdef MPFS_ENVM_ENCRYPT
+    /* .text/.data are ciphertext in eNVM: copy both from the LIM image the
+     * boot mode 2 UBL decrypted and verified, and stop without one. */
+    li    t4, MPFS_UBL_STAGE_ADDR
+    ld    t0, 0(t4)
+    ld    t5, (MPFS_UBL_STAGE_INV_ADDR - MPFS_UBL_STAGE_ADDR)(t4)
+    not   t5, t5
+    bne   t0, t5, .L_no_stage
+    beqz  t0, .L_no_stage
+    sd    zero, 0(t4)
+    sd    zero, (MPFS_UBL_STAGE_INV_ADDR - MPFS_UBL_STAGE_ADDR)(t4)
+    la    t1, _stored_text
+    la    t2, _reset
+    sub   t1, t1, t2
+    add   t0, t0, t1                  /* staged .text */
+    la    t3, _copy_params
+    ld    t1, 0(t3)                   /* dest (L2 SRAM base) */
+    ld    t2, 16(t3)                  /* .text + .data byte count */
+    add   t2, t1, t2                  /* end address */
+#else
     /* Copy .text from eNVM to L2 SRAM.  li/ld, not la: the eNVM-to-L2 gap
      * exceeds the 32-bit PC-relative range. */
     la    t0, _stored_text
@@ -192,6 +212,7 @@ _reset:
     ld    t1, 0(t3)                   /* dest (L2 SRAM base) */
     ld    t2, 8(t3)                   /* byte count */
     add   t2, t1, t2                  /* end address */
+#endif
 
 .L_copy_text:
     bgeu  t1, t2, .L_copy_text_done   /* if dest >= end, done */
@@ -207,6 +228,12 @@ _reset:
     lui   t0, %hi(.L_sram_entry)
     addi  t0, t0, %lo(.L_sram_entry)
     jr    t0
+
+#ifdef MPFS_ENVM_ENCRYPT
+.L_no_stage:
+    wfi
+    j     .L_no_stage
+#endif
 
 /* Two-level nested call to flush the Return Address Stack predictor */
 .L_clear_ras:
@@ -227,6 +254,9 @@ _reset:
 _copy_params:
     .dword _start_text_sram   /* destination (L2 SRAM) */
     .dword _text_size         /* byte count */
+#ifdef MPFS_ENVM_ENCRYPT
+    .dword _text_data_size    /* .text + .data byte count */
+#endif
 
 /* Secondary harts (U54 cores) park here until woken by E51 via CLINT IPI.
  * HLS protocol: signal IN_WFI -> wfi -> clear MSIP -> signal PASSED_WFI -> jump. */
@@ -373,6 +403,7 @@ _copy_params:
     and   sp, sp, t0
     mv    s0, sp
 
+#ifndef MPFS_ENVM_ENCRYPT
     /* Copy .data from flash to RAM */
     la    t0, _stored_data
     la    t1, _start_data
@@ -386,6 +417,7 @@ _copy_params:
     addi  t1, t1, 8
     j     .L_data_copy
 .L_data_copy_done:
+#endif
 
     /* Clear .bss */
     la    t0, _start_bss

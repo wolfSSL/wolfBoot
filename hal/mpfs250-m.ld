@@ -81,7 +81,8 @@ SECTIONS
         *(.text*)
         *(.rodata*)
         *(.srodata*)
-        . = ALIGN(8);
+        /* .data's alignment: no gap between the two in eNVM */
+        . = ALIGN(0x10);
         _end_text = .;
     } > L2_SCRATCH AT > FLASH_ENVM
 
@@ -174,6 +175,13 @@ PROVIDE(__global_pointer$ = _global_pointer);
 
 /* Size of text section to copy (for startup code) */
 PROVIDE(_text_size = _end_text - _start_text_sram);
+
+/* An encrypted eNVM image (MPFS_ENVM_ENCRYPT) copies .text and .data in one
+ * run from the staged plaintext, so both layouts must match. */
+PROVIDE(_text_data_size = _end_data - _start_text_sram);
+ASSERT(_stored_data - _stored_text == _start_data - _start_text_sram &&
+       _start_data == _end_text,
+    "ERROR: .data must follow .text with no gap in eNVM and L2")
 
 /* Build-time safety: ensure wolfBoot binary does not overlap image load area.
  * Image header is loaded at (WOLFBOOT_LOAD_ADDRESS - IMAGE_HEADER_SIZE). */

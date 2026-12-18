@@ -41,4 +41,19 @@
 /* One 32-bit acknowledgement word per hart, written before it jumps. */
 #define MPFS_UBL_ACK_BASE       0x01001F20
 
+/* Encrypted eNVM image (MPFS_UBL_DECRYPT / MPFS_ENVM_ENCRYPT).  The eNVM
+ * keeps .init and the manifest in plaintext; .text/.data are AES-256-CTR
+ * ciphertext from the offset in the signed manifest TLV below, under a
+ * per-image nonce carried in the manifest as well.  The UBL
+ * decrypts the image into LIM staging, verifies it there and publishes the
+ * staging base with its complement; the eNVM startup copies .text/.data from
+ * it instead of from eNVM.  Staging sits above the UBL's 256 KB and inside
+ * the 4 LIM ways the eNVM startup's WAY_ENABLE of 0x0B leaves. */
+#define MPFS_UBL_STAGE_ADDR      0x01001F40  /* u64 staging base */
+#define MPFS_UBL_STAGE_INV_ADDR  0x01001F48  /* u64 ~staging base */
+#define MPFS_UBL_STAGE_BASE      0x08040000
+#define MPFS_UBL_STAGE_SIZE      0x20000
+#define HDR_MPFS_ENVM_ENC_OFFSET 0x0050
+#define HDR_MPFS_ENVM_ENC_NONCE  0x0051  /* 16-byte AES-CTR initial counter */
+
 #endif /* MPFS250_UBL_H */

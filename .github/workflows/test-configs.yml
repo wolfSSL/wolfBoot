@@ -867,6 +867,20 @@ jobs:
     with:
       arch: riscv64
       config-file: ./config/examples/polarfire_mpfs250_ubl.config
+  microchip_mpfs250_ubl_decrypt_test:
+    uses: ./.github/workflows/test-build-riscv.yml
+    with:
+      arch: riscv64
+      config-file: ./config/examples/polarfire_mpfs250_ubl.config
+      pre-build: head -c 32 /dev/urandom > mpfs_ubl_aes_key.bin
+      make-args: MPFS_UBL_DECRYPT=1 MPFS_UBL_AES_KEY=mpfs_ubl_aes_key.bin
+  microchip_mpfs250_m_encrypted_envm_test:
+    uses: ./.github/workflows/test-build-riscv.yml
+    with:
+      arch: riscv64
+      config-file: ./config/examples/polarfire_mpfs250_m.config
+      pre-build: sh tools/ci/gen_mpfs_libero_stub.sh tools/ci/mpfs_libero_stub && head -c 32 /dev/urandom > mpfs_ubl_aes_key.bin
+      make-args: LIBERO_FPGA_CONFIG_DIR=tools/ci/mpfs_libero_stub MPFS_ENVM_MANIFEST=1 MPFS_ENVM_ENCRYPT=1 MPFS_UBL_AES_KEY=mpfs_ubl_aes_key.bin wolfboot_envm_encrypted.elf
   # Trust anchor served from sNVM with the production hardenings: ROM-flag
   # enforcement and the S-mode fence around the System Controller mailbox.
   microchip_mpfs250_m_snvm_test:

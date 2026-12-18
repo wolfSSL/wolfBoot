@@ -847,7 +847,7 @@ extern int tolower(int c);
     !defined(WOLFBOOT_TPM_PARMENC) && !defined(WOLFCRYPT_SECURE_MODE) && \
     !defined(SECURE_PKCS11) && !defined(WOLFCRYPT_TZ_PSA) && \
     !defined(WOLFCRYPT_TEST) && !defined(WOLFCRYPT_BENCHMARK) && \
-    !defined(HAVE_FIPS)
+    !defined(HAVE_FIPS) && !defined(MPFS_UBL_DECRYPT)
     #define NO_AES
 #endif
 
