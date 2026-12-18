@@ -38,7 +38,9 @@
 #define WOLFBOOT_SECTOR_SIZE 4096
 #define NVM_CACHE_SIZE WOLFBOOT_SECTOR_SIZE
 #define FLASHBUFFER_SIZE WOLFBOOT_SECTOR_SIZE
+#define FLASH_BYTE_ERASED 0xFF
 #define XMEMCPY(a, b, n) memcpy((a), (b), (n))
+#define XMEMSET(a, b, n) memset((a), (b), (n))
 
 /* The buffer under test (real: file-scope in src/libwolfboot.c). */
 static uint8_t NVM_CACHE[NVM_CACHE_SIZE];
@@ -46,7 +48,7 @@ static uint8_t nvm_cached_sector;
 
 /* The staged sector image: a "flash" sector carrying the firmware
  * key/nonce pattern at a fixed offset. */
-#define KEY_OFF 0x1000
+#define KEY_OFF 0x100
 #define KEY_LEN 64
 static uint8_t g_sector[NVM_CACHE_SIZE];
 
@@ -55,6 +57,7 @@ static uint8_t g_sector[NVM_CACHE_SIZE];
  * so the failure path must scrub too). */
 static int g_flash_writes;
 static int g_flash_erases;
+static int g_fail_erase;
 static int g_fail_write;
 
 int hal_flash_write(uint32_t address, const uint8_t *data, int len)
@@ -71,6 +74,10 @@ int hal_flash_write(uint32_t address, const uint8_t *data, int len)
 int hal_flash_erase(uint32_t address, int len)
 {
     (void)address; (void)len;
+    if (g_fail_erase) {
+        g_fail_erase = 0;
+        return -1;
+    }
     g_flash_erases++;
     return 0;
 }
@@ -122,6 +129,7 @@ static void setup(void)
     nvm_cached_sector = 0;
     g_flash_writes = 0;
     g_flash_erases = 0;
+    g_fail_erase = 0;
     g_fail_write = 0;
     wolfboot_magic_trail = 0x0000DEAD;
 }
@@ -138,7 +146,19 @@ START_TEST(test_magic_write_scrubs_cache)
 
     ck_assert_int_eq(partition_magic_write(0, addr), 0);
     ck_assert_int_eq(g_flash_writes, 1);
-    ck_assert_int_eq(g_flash_erases, 1);
+    ck_assert_int_eq(g_flash_erases, 2);
+    ck_assert_int_eq(cache_scrubbed(), 1);
+}
+END_TEST
+
+START_TEST(test_failing_destination_erase_does_not_write)
+{
+    uintptr_t addr = (uintptr_t)g_sector + 0x40;
+
+    g_fail_erase = 1;
+    ck_assert_int_eq(partition_magic_write(0, addr), -1);
+    ck_assert_int_eq(g_flash_writes, 0);
+    ck_assert_int_eq(g_flash_erases, 0);
     ck_assert_int_eq(cache_scrubbed(), 1);
 }
 END_TEST
@@ -176,6 +196,7 @@ Suite *nvm_cache_scrub_suite(void)
 
     tcase_add_checked_fixture(tc, setup, teardown);
     tcase_add_test(tc, test_magic_write_scrubs_cache);
+    tcase_add_test(tc, test_failing_destination_erase_does_not_write);
     tcase_add_test(tc, test_trailer_write_scrubs_cache);
     tcase_add_test(tc, test_failing_write_scrubs_cache);
     suite_add_tcase(s, tc);
