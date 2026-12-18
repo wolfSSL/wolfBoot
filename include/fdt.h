@@ -386,6 +386,37 @@ int fdt_fixup_initrd(fdt_ctx* ctx, uint64_t start, uint64_t size);
 /* Flattened uImage Tree (FIT)                                         */
 /* ------------------------------------------------------------------ */
 
+/* This sanity limit does not describe the space at a load address.
+ * Pass the available space to fit_load_image_ex() or fit_load_image_to(). */
+#ifndef WOLFBOOT_FIT_MAX_DECOMP
+#define WOLFBOOT_FIT_MAX_DECOMP (256U * 1024U * 1024U)
+#endif
+#ifndef WOLFBOOT_FIT_MAX_KERNEL
+#define WOLFBOOT_FIT_MAX_KERNEL WOLFBOOT_FIT_MAX_DECOMP
+#endif
+#ifndef WOLFBOOT_FIT_MAX_RAMDISK
+#define WOLFBOOT_FIT_MAX_RAMDISK WOLFBOOT_FIT_MAX_DECOMP
+#endif
+
+/* Zero leaves placement to the FIT. Keep unset board options undefined. */
+static inline uintptr_t fit_kernel_address(void)
+{
+#ifdef WOLFBOOT_LOAD_KERNEL_ADDRESS
+    return WOLFBOOT_LOAD_KERNEL_ADDRESS;
+#else
+    return 0;
+#endif
+}
+
+static inline uintptr_t fit_ramdisk_address(void)
+{
+#ifdef WOLFBOOT_LOAD_RAMDISK_ADDRESS
+    return WOLFBOOT_LOAD_RAMDISK_ADDRESS;
+#else
+    return 0;
+#endif
+}
+
 /* Boot configuration and the sub-image names it references. Output
  * pointers may be NULL. Returns the configuration name, or NULL.
  *

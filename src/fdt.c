@@ -53,21 +53,6 @@
 #define FDT_PTR_MAX UINTPTR_MAX
 #endif
 
-/* Coarse upper bound on a single FIT subimage's decompressed size.
- * This is a sanity ceiling, not a per-destination memory-safety
- * bound. Authenticity of the FIT bytes is provided by the outer
- * wolfBoot signature; this cap is a belt-and-suspenders limit so a
- * malformed-but-signed gzip stream cannot inflate without bound.
- * Callers that need a tighter, RAM-window-aware bound should use
- * fit_load_image_ex() (FIT-`load` destination + explicit out_max)
- * or fit_load_image_to() (caller-supplied destination + dst_max).
- * Override per target via:
- *   CFLAGS+=-DWOLFBOOT_FIT_MAX_DECOMP=...
- */
-#ifndef WOLFBOOT_FIT_MAX_DECOMP
-#define WOLFBOOT_FIT_MAX_DECOMP (256U * 1024U * 1024U)
-#endif
-
 /* Start of wolfBoot's own image (linker script _start_text). Weak so hosted
  * builds (sim, unit tests) without the symbol resolve it to NULL and skip the
  * bound derived from it. */
@@ -1688,43 +1673,20 @@ const char* fit_get_compatible(fdt_ctx* ctx, const char* image)
     return NULL;
 }
 
-/* 0 honors the FIT's own `load` property. */
-#ifndef WOLFBOOT_LOAD_KERNEL_ADDRESS
-#define WOLFBOOT_LOAD_KERNEL_ADDRESS 0
-#endif
-
-/* Upper bound on the decompressed kernel size. */
-#ifndef WOLFBOOT_FIT_MAX_KERNEL
-#define WOLFBOOT_FIT_MAX_KERNEL WOLFBOOT_FIT_MAX_DECOMP
-#endif
-
 /* Stage the kernel at WOLFBOOT_LOAD_KERNEL_ADDRESS when nonzero, bypassing
  * the FIT's `load`/`entry` so a FIT declaring neither still boots. */
 void* fit_load_kernel(fdt_ctx* ctx, const char* kernel_node, int* lenp)
 {
-    if (WOLFBOOT_LOAD_KERNEL_ADDRESS != 0) {
-        return fit_load_image_to(ctx, kernel_node,
-            (void*)WOLFBOOT_LOAD_KERNEL_ADDRESS,
+    uintptr_t addr = fit_kernel_address();
+
+    if (addr != 0) {
+        return fit_load_image_to(ctx, kernel_node, (void*)addr,
             (uint32_t)WOLFBOOT_FIT_MAX_KERNEL, lenp);
     }
     return fit_load_image(ctx, kernel_node, lenp);
 }
 
 #ifdef WOLFBOOT_FIT_RAMDISK
-/* Defensive fallback: targets without a fixed relocation address
- * leave WOLFBOOT_LOAD_RAMDISK_ADDRESS at 0, in which case the
- * ramdisk is used in place. */
-#ifndef WOLFBOOT_LOAD_RAMDISK_ADDRESS
-#define WOLFBOOT_LOAD_RAMDISK_ADDRESS 0
-#endif
-
-/* Upper bound on the (decompressed) ramdisk size. Defaults to the
- * generic FIT decompression cap. Targets with a tighter known-safe
- * RAM window for the ramdisk should override this. */
-#ifndef WOLFBOOT_FIT_MAX_RAMDISK
-#define WOLFBOOT_FIT_MAX_RAMDISK WOLFBOOT_FIT_MAX_DECOMP
-#endif
-
 static int fit_ramdisk_ok;
 
 int fit_ramdisk_loaded(void)
@@ -1751,13 +1713,14 @@ int fit_load_ramdisk(fdt_ctx* ctx, const char* ramdisk_node, fdt_ctx* dts)
     int rd_size = 0;
     uint8_t* rd_ptr;
     uint8_t* rd_dst;
+    uintptr_t addr = fit_ramdisk_address();
 
     if (!fdt_ctx_ok(ctx) || ramdisk_node == NULL) {
         return -1;
     }
 
-    if (WOLFBOOT_LOAD_RAMDISK_ADDRESS != 0) {
-        rd_dst = (uint8_t*)WOLFBOOT_LOAD_RAMDISK_ADDRESS;
+    if (addr != 0) {
+        rd_dst = (uint8_t*)addr;
         rd_ptr = (uint8_t*)fit_load_image_to(ctx, ramdisk_node,
             rd_dst, (uint32_t)WOLFBOOT_FIT_MAX_RAMDISK, &rd_size);
         if (rd_ptr == NULL || rd_size <= 0) {
@@ -1793,6 +1756,10 @@ int fit_load_ramdisk(fdt_ctx* ctx, const char* ramdisk_node, fdt_ctx* dts)
         }
     }
 
+#ifdef WOLFBOOT_VERSAL2_EL3
+    extern void flush_dcache_range(uintptr_t start, uintptr_t end);
+    flush_dcache_range((uintptr_t)rd_dst, (uintptr_t)rd_dst + rd_size);
+#endif
     fit_ramdisk_ok = 1;
     return 0;
 }
