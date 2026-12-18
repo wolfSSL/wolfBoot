@@ -2654,6 +2654,21 @@ ifeq ($(WOLFBOOT_HOOK_PANIC),1)
   CFLAGS += -DWOLFBOOT_HOOK_PANIC
   WOLFBOOT_HOOKS_ENABLED := 1
 endif
+ifeq ($(WOLFBOOT_HOOK_PAYLOAD_UNWRAP),1)
+  ifeq ($(WOLFBOOT_TARGET_BUILD),1)
+    ifneq ($(FSP),1)
+      $(error WOLFBOOT_HOOK_PAYLOAD_UNWRAP is only supported on x86 FSP targets)
+    endif
+    ifeq ($(SIGN),NONE)
+      $(error WOLFBOOT_HOOK_PAYLOAD_UNWRAP requires signed images (not SIGN=NONE))
+    endif
+    ifeq ($(WOLFBOOT_SKIP_BOOT_VERIFY),1)
+      $(error WOLFBOOT_HOOK_PAYLOAD_UNWRAP is incompatible with WOLFBOOT_SKIP_BOOT_VERIFY=1)
+    endif
+  endif
+  CFLAGS += -DWOLFBOOT_HOOK_PAYLOAD_UNWRAP
+  WOLFBOOT_HOOKS_ENABLED := 1
+endif
 ifneq ($(WOLFBOOT_HOOKS_ENABLED),)
   ifeq ($(WOLFBOOT_HOOKS_FILE),)
     $(error WOLFBOOT_HOOKS_FILE must be set to a .c file when hooks are enabled)
