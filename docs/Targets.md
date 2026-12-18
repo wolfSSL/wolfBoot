@@ -10050,13 +10050,14 @@ It is best-effort and does not disturb boot: wolfBoot logs the TPM capability an
 TCG2: TPM present=1 activeBanks=0x6 banks=2
 TCG2: measured wolfBoot kernel.img (43091976 bytes) into PCR 9
 TCG2: measured wolfBoot cmdline (110 bytes) into PCR 9
-TCG2: measured wolfBoot dtb (997852 bytes) into PCR 9
+TCG2: measured wolfBoot dtb (250176 bytes) into PCR 9
 TCG2: PCR 9 (SHA256):
-  fef77532719dffa1e62567914d78e820
-  012406452ea644ff193cfc0475937732
+  ...
 ```
 
 `activeBanks=0x6` is the SHA-256 (0x2) + SHA-384 (0x4) PCR banks; the kernel, its command line and the platform device tree are extended into PCR 9 in both, and wolfBoot then reads the PCR back (`TPM2_PCR_Read`) and prints it. An attestation client can compare PCR 9 -- and the TCG2 event log -- against known-good values to confirm exactly which kernel, command line and device tree wolfBoot verified and booted. Choose `MEASURED_PCR_A` to fit the platform's PCR allocation (0-7 are firmware-owned; 8-15 are for OS/loader use). Note the edk2 firmware separately measures the loaded `wolfboot.efi` image itself into its own PCRs via `LoadImage`, so the firmware-verifies-wolfBoot and wolfBoot-measures-kernel events are distinct entries in the log.
+
+The device tree is measured in packed form: header, memory reservation map, structure block and strings block, back to back, with the header offsets and `totalsize` rewritten to match (`fdt_pack_copy()` in `src/fdt_pack.c`). The firmware copies the DTB into a buffer four times its size that is not cleared (997852 bytes for 250176 bytes of tree on the Orin Nano), so hashing `totalsize` would make the PCR differ on every boot. The packed bytes are exactly what libfdt's `fdt_pack()` produces, so a verifier can recompute the event digest from a copy of the DTB with libfdt; a `dtc` decompile and recompile does not reproduce them.
 
 ## NVIDIA Jetson Orin (NVIDIA Tegra234) BL33 firmware
 

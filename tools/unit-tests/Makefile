@@ -221,6 +221,7 @@ TESTS+=unit-rp2350-flash-write
 TESTS+=unit-fwtpm-rsp-overrun
 TESTS+=unit-fwtpm-cmd-toctou
 TESTS+=unit-fdt-memrsv-wrap
+TESTS+=unit-fdt-pack
 TESTS+=unit-psci
 TESTS+=unit-s32g2-nor-update
 TESTS+=unit-s32g2-mkimage
@@ -874,6 +875,11 @@ unit-psoc-e8-tz: unit-psoc-e8-tz.c ../../hal/psoc_e8_tz.c ../../hal/psoc_e8.h
 unit-psoc-e8-flash: unit-psoc-e8-flash.c unit-mmio.h ../../hal/psoc_e8.c \
 		../../hal/psoc_e8.h ../../src/qspi_flash.c
 	gcc -o $@ unit-psoc-e8-flash.c -I../.. $(CFLAGS) $(LDFLAGS)
+
+# unit-fdt-pack: packed DTB copy measured by the aarch64_efi TCG2 path
+unit-fdt-pack: unit-fdt-pack.c ../../src/fdt_pack.c ../../include/fdt.h
+	gcc -o $@ unit-fdt-pack.c ../../src/fdt_pack.c -I../../include \
+		$(CFLAGS) $(LDFLAGS)
 
 unit-fdt-memrsv-wrap:CFLAGS+=-DWOLFBOOT_FDT
 unit-fdt-memrsv-wrap: unit-fdt-memrsv-wrap.c ../../src/fdt.c
