@@ -1801,10 +1801,15 @@ void RAMFUNCTION wolfBoot_erase_partition(uint8_t part)
  * @brief Update trigger function.
  *
  * This function sets the update partition state to "IMG_STATE_UPDATING".
- * If the FLAGS_HOME macro is defined, it erases the last sector of the update
- * partition before updating the partition state. It also checks FLAGS_UPDATE_EXT
- * and calls the appropriate flash unlock and lock functions before
- * updating the partition state.
+ * In the fixed-trailer builds the sector holding the update-partition
+ * flags is always erased before the state write (NVM_FLASH_WRITEONCE
+ * selects its fresh sector from the erased flags, FLAGS_INVERT because
+ * the fill byte may not match): FLAGS_HOME only moves that sector into
+ * the BOOT partition's flag region and adjusts the in-cache write offset,
+ * it does not gate the erase. NVM_FLASH_JOURNAL clears its own log sectors
+ * and CUSTOM_PARTITION_TRAILER shares no sector with the image, so those
+ * builds erase nothing here. It also checks FLAGS_UPDATE_EXT and calls the
+ * appropriate flash unlock and lock functions around the state update.
  */
 void RAMFUNCTION wolfBoot_update_trigger(void)
 {
