@@ -230,7 +230,11 @@ int unit_test_wb_patch_init(WB_PATCH_CTX *bm, uint8_t *src, uint32_t ssz,
 int unit_test_wb_patch(WB_PATCH_CTX *ctx, uint8_t *dst, uint32_t len)
 {
     (void)ctx;
-    (void)dst;
+    if (mock_wb_patch_ret > 0) {
+        /* Deterministic staged content: the delta loop copies this into
+         * BOOT, and the sector-0 size check reads the size word back. */
+        memset(dst, 0, len);
+    }
     (void)len;
     return mock_wb_patch_ret;
 }
@@ -3171,6 +3175,64 @@ START_TEST (test_delta_swap_erase_failure_aborts_before_boot_copy)
 }
 END_TEST
 
+/* The reconstructed image must respect the trailer reservation like the
+ * full-image path does: a BOOT fw_size above MAX_UPDATE_SIZE has to be
+ * rejected after sector 0 is patched, before the loop can stage image data
+ * into the trailer sector (which the final erase would then destroy). */
+START_TEST (test_delta_oversized_reconstruction_rejected_before_trailer)
+{
+    struct wolfBoot_image boot, update, swap;
+    uint8_t trailer_snapshot[WOLFBOOT_SECTOR_SIZE];
+    uint32_t word;
+    uint32_t delta_sz = 0x00001020;
+    uint32_t delta_base = 1;
+    int ret;
+
+    reset_mock_stats();
+    prepare_flash();
+
+    /* fw_size 0x7E00 > MAX_UPDATE_SIZE (0x7B00 with one trailer sector) */
+    add_payload(PART_BOOT, 1, 0x7E00);
+    add_payload(PART_UPDATE, 2, TEST_SIZE_SMALL);
+
+    ext_flash_unlock();
+    word = (4u << 16) | HDR_IMG_DELTA_SIZE;
+    ext_flash_write(WOLFBOOT_PARTITION_UPDATE_ADDRESS + 64,
+        (const uint8_t *)&word, sizeof(word));
+    word = host_to_img_u32(delta_sz);
+    ext_flash_write(WOLFBOOT_PARTITION_UPDATE_ADDRESS + 68,
+        (const uint8_t *)&word, sizeof(word));
+    word = (4u << 16) | HDR_IMG_DELTA_BASE;
+    ext_flash_write(WOLFBOOT_PARTITION_UPDATE_ADDRESS + 72,
+        (const uint8_t *)&word, sizeof(word));
+    word = host_to_img_u32(delta_base);
+    ext_flash_write(WOLFBOOT_PARTITION_UPDATE_ADDRESS + 76,
+        (const uint8_t *)&word, sizeof(word));
+    ext_flash_lock();
+
+    ck_assert_int_eq(wolfBoot_open_image(&boot, PART_BOOT), 0);
+    ck_assert_int_eq(wolfBoot_open_image(&update, PART_UPDATE), 0);
+    memset(&swap, 0, sizeof(swap));
+    swap.part = PART_SWAP;
+    swap.hdr = (void *)(uintptr_t)WOLFBOOT_PARTITION_SWAP_ADDRESS;
+
+    memcpy(trailer_snapshot,
+        (void *)(uintptr_t)(WOLFBOOT_PARTITION_BOOT_ADDRESS +
+            WOLFBOOT_PARTITION_SIZE - WOLFBOOT_SECTOR_SIZE),
+        sizeof(trailer_snapshot));
+
+    mock_wb_patch_ret = 64;
+
+    ret = wolfBoot_delta_update(&boot, &update, &swap, 0, 0);
+    ck_assert_int_lt(ret, 0);
+    ck_assert_mem_eq(trailer_snapshot,
+        (void *)(uintptr_t)(WOLFBOOT_PARTITION_BOOT_ADDRESS +
+            WOLFBOOT_PARTITION_SIZE - WOLFBOOT_SECTOR_SIZE),
+        sizeof(trailer_snapshot));
+
+    cleanup_flash();
+}
+END_TEST
 /* Same contract for the staging write on the non-encrypted path: a failed
  * program of the SWAP sector must abort before the flag advances and before
  * SWAP is copied over the BOOT sector. */
@@ -3471,6 +3533,7 @@ Suite *wolfboot_suite(void)
     TCase *delta_zero_size = tcase_create("Delta zero size");
     TCase *delta_base_version = tcase_create("Delta base version check");
     TCase *delta_staging_failure = tcase_create("Delta staging failure");
+    TCase *delta_size_bound = tcase_create("Delta size bound");
 #endif
 #ifdef RAM_CODE
     TCase *self_update_sameversion = tcase_create("Self update same version erased");
@@ -3618,6 +3681,7 @@ Suite *wolfboot_suite(void)
     tcase_add_test(delta_base_version, test_delta_inverse_rejects_when_versions_do_not_match_any_arm);
     tcase_add_test(delta_staging_failure, test_delta_swap_erase_failure_aborts_before_boot_copy);
     tcase_add_test(delta_staging_failure, test_delta_swap_write_failure_aborts_before_boot_copy);
+    tcase_add_test(delta_size_bound, test_delta_oversized_reconstruction_rejected_before_trailer);
 #endif
 #ifdef RAM_CODE
     tcase_add_test(self_update_sameversion, test_self_update_sameversion_erased);
@@ -3670,6 +3734,7 @@ Suite *wolfboot_suite(void)
     suite_add_tcase(s, delta_zero_size);
     suite_add_tcase(s, delta_base_version);
     suite_add_tcase(s, delta_staging_failure);
+    suite_add_tcase(s, delta_size_bound);
 #endif
 #ifdef RAM_CODE
     suite_add_tcase(s, self_update_sameversion);

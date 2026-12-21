@@ -50,6 +50,10 @@
 /* Bytes at the end of each partition that hold the trailer */
 #define TRAILER_LEN (WOLFBOOT_TRAILER_SECTORS * WOLFBOOT_SECTOR_SIZE)
 
+/* Max firmware size: partition must hold header + fw + trailer sector(s) */
+#define MAX_UPDATE_SIZE (size_t)((WOLFBOOT_PARTITION_SIZE - \
+    IMAGE_HEADER_SIZE - TRAILER_LEN))
+
 #ifdef NVM_FLASH_JOURNAL
 /* The journal clears its own sectors, so a cut cannot damage the log */
 #define wb_trailer_clear(img, part) wolfBoot_clear_trailer(part)
@@ -1246,7 +1250,12 @@ static int wolfBoot_delta_update(struct wolfBoot_image *boot,
                 ret = -1;
                 goto out;
             }
-            if (total_size > WOLFBOOT_PARTITION_SIZE) {
+            /* The reconstructed image must fit header + fw + trailer
+             * sector(s), like the full-image path enforces with
+             * MAX_UPDATE_SIZE: a larger image would run the patch loop
+             * into the trailer sector, which the final erase then
+             * destroys. */
+            if (total_size > (IMAGE_HEADER_SIZE + MAX_UPDATE_SIZE)) {
                 ret = -1;
                 goto out;
             }
@@ -1295,10 +1304,6 @@ out:
 #        pragma optimize=none
 #    endif
 #endif
-
-/* Max firmware size: partition must hold header + fw + trailer sector(s) */
-#define MAX_UPDATE_SIZE (size_t)((WOLFBOOT_PARTITION_SIZE - \
-    IMAGE_HEADER_SIZE - TRAILER_LEN))
 
 #ifdef WOLFBOOT_COMPRESSED_UPDATE
 
