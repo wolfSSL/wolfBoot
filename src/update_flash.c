@@ -2082,14 +2082,23 @@ static int RAMFUNCTION wolfBoot_update(int fallback_allowed)
     ret = wolfBoot_swap_and_final_erase(0, rollback_needed);
     if (ret != 0)
         return ret;
+#else
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+    /* The image that failed to confirm is in UPDATE now. cur_ver was read
+     * from the image header in BOOT at the start of this function. When the
+     * swap resumed after a power cut, that header may already have been
+     * swapped: BOOT then holds the header of the image being restored, or
+     * no valid header if the power was cut while it was being copied. */
+    if (rollback_needed)
+        cur_ver = wolfBoot_update_firmware_version();
+#endif
+    (void)wolfBoot_custom_trailer_final(0, rollback_needed);
+#endif
 #ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
     if (rollback_needed) {
         wolfBoot_record_failure(WOLFBOOT_FAILURE_PHASE_ROLLBACK,
             WOLFBOOT_FAILURE_CAUSE_NOT_CONFIRMED, PART_BOOT, cur_ver);
     }
-#endif
-#else
-    (void)wolfBoot_custom_trailer_final(0, rollback_needed);
 #endif
 
 #else /* DISABLE_BACKUP */
