@@ -3756,25 +3756,22 @@ int pkcs11_crypto_init(void)
 
 void pkcs11_crypto_set_iv(uint8_t *nonce, uint32_t iv_ctr)
 {
-    CK_RV ret;
     uint8_t buf[ENCRYPT_BLOCK_SIZE];
     CK_ULONG buf_len = sizeof(buf);
 
+    /* Finalize the previous operation, then always fall through to rebuild
+     * the CTR counter block below.  Returning early on a failed final would
+     * leave the prior counter in pkcs11_params.cb and reuse its keystream
+     * for data at a different flash offset. */
     if (pkcs11_enc_initialized) {
-        ret = pkcs11_function_list->C_EncryptFinal(pkcs11_session, buf,
+        (void)pkcs11_function_list->C_EncryptFinal(pkcs11_session, buf,
                 &buf_len);
         pkcs11_enc_initialized = 0;
-        if (ret != CKR_OK) {
-            return;
-        }
     }
     else if (pkcs11_dec_initialized) {
-        ret = pkcs11_function_list->C_DecryptFinal(pkcs11_session, buf,
+        (void)pkcs11_function_list->C_DecryptFinal(pkcs11_session, buf,
                 &buf_len);
         pkcs11_dec_initialized = 0;
-        if (ret != CKR_OK) {
-            return;
-        }
     }
 
 #if ENCRYPT_PKCS11_MECHANISM == CKM_AES_CTR
