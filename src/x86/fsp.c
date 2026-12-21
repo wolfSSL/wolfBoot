@@ -177,13 +177,21 @@ void fsp_init_silicon(void)
 #endif
     memcpy(_fsp_s_base_start, _start_fsp_s, _end_fsp_s - _start_fsp_s);
     fsp_s_hdr = (struct fsp_info_header*)(_fsp_s_base_start + FSP_INFO_HEADER_OFFSET);
+    if (!fsp_info_header_is_ok(fsp_s_hdr)) {
+        wolfBoot_printf("invalid FSP_INFO_HEADER");
+        panic();
+    }
     silicon_init_off = fsp_s_hdr->FspSiliconInitEntryOffset;
     if (silicon_init_off == 0) {
         wolfBoot_printf("temp ram offset wrong");
         panic();
     }
+    if (fsp_s_hdr->CfgRegionSize > sizeof(silicon_init_parameter)) {
+        wolfBoot_printf("FSP-S UDP size is bigger than FSP_S_PARAM_SIZE");
+        panic();
+    }
     memcpy(silicon_init_parameter, _fsp_s_base_start + fsp_s_hdr->CfgRegionOffset,
-            FSP_S_PARAM_SIZE);
+            fsp_s_hdr->CfgRegionSize);
     status = fsp_machine_update_s_parameters(silicon_init_parameter);
     if (status != 0)
         panic();
