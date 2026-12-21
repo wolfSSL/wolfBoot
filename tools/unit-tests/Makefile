@@ -89,6 +89,8 @@ TESTS:=unit-parser unit-parser-large-header unit-fdt unit-extflash unit-string \
        unit-update-flash-flagshome unit-update-flash-partition-flagshome \
        unit-update-flash-partition-flagshome-delta \
        unit-update-flash-partition-flagshome-ext-invert \
+       unit-update-flash-partition-flagshome-enc \
+       unit-update-flash-partition-flagshome-enc-custom \
        unit-update-flash-invert \
        unit-update-flash-int-invert \
        unit-update-flash-smallsector \
@@ -569,6 +571,14 @@ unit-update-flash-partition-flagshome-ext-invert:CFLAGS+=-DMOCK_PARTITIONS -DWOL
 	-DWOLFBOOT_HASH_SHA256 -DPRINTF_ENABLED -DEXT_FLASH -DPART_UPDATE_EXT \
 	-DNVM_FLASH_WRITEONCE -DWOLFBOOT_FLAGS_INVERT=1 -DPARTITION_FLAGS_HOME=1 \
 	-DWOLFBOOT_EXT_FLAGS_INVERT=1 \
+	-DWOLFBOOT_ORIGIN=MOCK_ADDRESS_BOOT -DBOOTLOADER_PARTITION_SIZE=WOLFBOOT_PARTITION_SIZE
+# Only the default key store stages the encryption key in BOOT.
+unit-update-flash-partition-flagshome-enc-custom:CFLAGS+=-DCUSTOM_ENCRYPT_KEY
+unit-update-flash-partition-flagshome-enc \
+unit-update-flash-partition-flagshome-enc-custom:CFLAGS+=-DMOCK_PARTITIONS -DWOLFBOOT_NO_SIGN -DUNIT_TEST_AUTH \
+	-DWOLFBOOT_HASH_SHA256 -DPRINTF_ENABLED -DEXT_FLASH -DPART_UPDATE_EXT \
+	-DNVM_FLASH_WRITEONCE -DWOLFBOOT_FLAGS_INVERT=1 -DPARTITION_FLAGS_HOME=1 \
+	-DEXT_ENCRYPTED -DENCRYPT_WITH_CHACHA -DHAVE_CHACHA \
 	-DWOLFBOOT_ORIGIN=MOCK_ADDRESS_BOOT -DBOOTLOADER_PARTITION_SIZE=WOLFBOOT_PARTITION_SIZE
 unit-update-flash-invert:CFLAGS+=-DMOCK_PARTITIONS -DWOLFBOOT_NO_SIGN -DUNIT_TEST_AUTH \
 	-DWOLFBOOT_HASH_SHA256 -DPRINTF_ENABLED -DEXT_FLASH -DPART_UPDATE_EXT \
@@ -1595,6 +1605,13 @@ unit-update-flash-partition-flagshome-delta: ../../include/target.h unit-update-
 
 unit-update-flash-partition-flagshome-ext-invert: ../../include/target.h unit-update-flash.c
 	gcc -o $@ unit-update-flash.c ../../src/image.c $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sha256.c $(CFLAGS) $(LDFLAGS)
+
+unit-update-flash-partition-flagshome-enc \
+unit-update-flash-partition-flagshome-enc-custom: ../../include/target.h unit-update-flash.c
+	gcc -o $@ unit-update-flash.c ../../src/image.c \
+	$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sha256.c \
+	$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/chacha.c \
+	$(CFLAGS) $(LDFLAGS)
 
 unit-update-flash-invert: ../../include/target.h unit-update-flash.c
 	gcc -o $@ unit-update-flash.c ../../src/image.c $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sha256.c $(CFLAGS) $(LDFLAGS)

@@ -736,6 +736,25 @@ static int RAMFUNCTION wolfBoot_swap_was_rollback(int resume, int from_swap)
 }
 #endif
 
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
+    !defined(WOLFBOOT_SECTOR_FLAGS_HOME) && defined(EXT_ENCRYPTED) && \
+    !defined(CUSTOM_ENCRYPT_KEY)
+/* BOOT is internal under PARTITION_FLAGS_HOME: no external flash access */
+static int RAMFUNCTION staging_magic_present(uintptr_t tmpBootPos)
+{
+    uintptr_t addr = (uintptr_t)WOLFBOOT_PARTITION_BOOT_ADDRESS + tmpBootPos +
+        TRAILER_OFFSET_WORDS * sizeof(uint32_t);
+    uint32_t word;
+#ifdef NVM_FLASH_ECC
+    /* Reading erased ECC flash can fault */
+    if (hal_flash_is_erased((haladdr_t)addr, (int)sizeof(word)) == 1)
+        return 0;
+#endif
+    memcpy(&word, (void*)addr, sizeof(word));
+    return word == WOLFBOOT_MAGIC_TRAIL;
+}
+#endif
+
 /**
  * @brief Performs the final swap and erase operations during a secure update,
  * ensuring that if power is lost during the update, the process can be resumed
@@ -782,12 +801,21 @@ static int RAMFUNCTION wolfBoot_swap_and_final_erase(int resume, int rollback)
 
 #if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
     !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+    /* An ordinary boot returns here without touching external flash */
     if (resume) {
         trailer_read_unlock();
         ret = wolfBoot_get_partition_state(PART_UPDATE, &updateState);
         trailer_read_lock();
-        if ((ret != 0) || (updateState != IMG_STATE_FINAL_FLAGS))
-            return -1;
+        if ((ret != 0) || (updateState != IMG_STATE_FINAL_FLAGS)) {
+#if defined(EXT_ENCRYPTED) && !defined(CUSTOM_ENCRYPT_KEY)
+            /* Clearing the BOOT trailer erases FINAL_FLAGS before the key is
+             * restored: the staged key record still marks that window */
+            if (!staging_magic_present(tmpBootPos))
+#endif
+            {
+                return -1;
+            }
+        }
     }
 #endif
 
@@ -845,7 +873,15 @@ static int RAMFUNCTION wolfBoot_swap_and_final_erase(int resume, int rollback)
 
     /* If update state isn't set to FINAL_FLAGS, this is the first run of the function */
     /* IMG_STATE_FINAL_FLAGS allows re-entry without blowing away swap */
-    if (updateState != IMG_STATE_FINAL_FLAGS) {
+    if ((updateState != IMG_STATE_FINAL_FLAGS)
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
+    !defined(WOLFBOOT_SECTOR_FLAGS_HOME) && defined(EXT_ENCRYPTED) && \
+    !defined(CUSTOM_ENCRYPT_KEY)
+        /* Resuming after the BOOT trailer clear: the staging sector holds the
+         * key record and swap still holds its backup */
+        && (swapDone == 0)
+#endif
+    ) {
         /* First, backup the staging sector (sector at tmpBootPos) into swap partition */
         /* This sector will be modified with the magic trailer, so we need to preserve it */
         ret = wolfBoot_backup_last_boot_sector(
@@ -862,6 +898,20 @@ static int RAMFUNCTION wolfBoot_swap_and_final_erase(int resume, int rollback)
         /* Mark update as being in final swap phase to allow resumption if power fails */
         wolfBoot_set_partition_state(PART_UPDATE, IMG_STATE_FINAL_FLAGS);
     }
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
+    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+    /* The sector flags are erased while FINAL_FLAGS still records this phase:
+     * a power cut must not leave stale flags once BOOT and UPDATE move on */
+    ret = wb_trailer_clear(update, PART_UPDATE);
+    if (ret < 0) {
+#ifdef EXT_FLASH
+        ext_flash_lock();
+#endif
+        hal_flash_lock();
+        wolfBoot_zeroize(tmpBuffer, sizeof(tmpBuffer));
+        return ret;
+    }
+#endif
 /* Under CUSTOM_ENCRYPT_KEY the key lives in the provider, not in the BOOT
  * flash trailer: wb_trailer_clear() does not touch it, so the
  * backup/restore round-trip is unnecessary.  Staging the provider's key
@@ -963,9 +1013,12 @@ static int RAMFUNCTION wolfBoot_swap_and_final_erase(int resume, int rollback)
         IMG_STATE_TESTING);
 #endif
 
+#if !defined(WOLFBOOT_PARTITION_FLAGS_HOME) || \
+    defined(WOLFBOOT_SECTOR_FLAGS_HOME)
     /* Erase the last sector(s) of update partition */
     /* This resets the update partition state to IMG_STATE_NEW */
     wb_trailer_clear(update, PART_UPDATE);
+#endif
 
 #ifdef EXT_FLASH
     ext_flash_lock();
@@ -1199,8 +1252,12 @@ static int wolfBoot_delta_update(struct wolfBoot_image *boot,
         goto out;
 
     while((sector * WOLFBOOT_SECTOR_SIZE) < (int)total_size) {
-        if ((wolfBoot_get_update_sector_flag(sector, &flag) != 0) ||
-                (flag == SECT_FLAG_NEW)) {
+        int flag_ret = wolfBoot_get_update_sector_flag(sector, &flag);
+        if (flag_ret == WOLFBOOT_SECTOR_FLAG_EIO) {
+            ret = -1;
+            goto out;
+        }
+        if ((flag_ret != 0) || (flag == SECT_FLAG_NEW)) {
             uint32_t len = 0;
             if (wb_flash_erase(swap, 0, WOLFBOOT_SECTOR_SIZE) < 0) {
                 ret = -1;
@@ -1250,7 +1307,10 @@ static int wolfBoot_delta_update(struct wolfBoot_image *boot,
                     goto out;
             }
             flag = SECT_FLAG_SWAPPING;
-            wolfBoot_set_update_sector_flag(sector, flag);
+            if (wolfBoot_set_update_sector_flag(sector, flag) < 0) {
+                ret = -1;
+                goto out;
+            }
         } else {
             uint32_t len = 0;
             /* On resume BOOT may already be erased. Validate the actual
@@ -1294,8 +1354,11 @@ static int wolfBoot_delta_update(struct wolfBoot_image *boot,
                goto out;
            }
            flag = SECT_FLAG_UPDATED;
-           if (((sector + 1) * WOLFBOOT_SECTOR_SIZE) < WOLFBOOT_PARTITION_SIZE)
-               wolfBoot_set_update_sector_flag(sector, flag);
+           if ((((sector + 1) * WOLFBOOT_SECTOR_SIZE) < WOLFBOOT_PARTITION_SIZE)
+                   && (wolfBoot_set_update_sector_flag(sector, flag) < 0)) {
+               ret = -1;
+               goto out;
+           }
         }
         if (sector == 0) {
             /* New total image size after first sector is patched */
@@ -1408,9 +1471,11 @@ static int compressed_emit(struct compressed_install *ci)
     /* Record a destination sector only once every byte of it is programmed,
      * so a resume never starts inside a half-written sector. */
     while ((ci->marked_upto + WOLFBOOT_SECTOR_SIZE) <= ci->next_off) {
-        wolfBoot_set_update_sector_flag(
-            (uint16_t)(ci->marked_upto / WOLFBOOT_SECTOR_SIZE),
-            SECT_FLAG_UPDATED);
+        if (wolfBoot_set_update_sector_flag(
+                (uint16_t)(ci->marked_upto / WOLFBOOT_SECTOR_SIZE),
+                SECT_FLAG_UPDATED) < 0) {
+            return -1;
+        }
         ci->marked_upto += WOLFBOOT_SECTOR_SIZE;
     }
     return 0;
@@ -1490,7 +1555,11 @@ static int wolfBoot_inflate_update(struct wolfBoot_image *update,
     /* Resume at the first destination sector not recorded as installed. */
     while (((sector + 1) * WOLFBOOT_SECTOR_SIZE) <= uncompressed_sz) {
         flag = SECT_FLAG_NEW;
-        if (wolfBoot_get_update_sector_flag((uint16_t)sector, &flag) != 0) {
+        ret = wolfBoot_get_update_sector_flag((uint16_t)sector, &flag);
+        if (ret == WOLFBOOT_SECTOR_FLAG_EIO) {
+            return -1;
+        }
+        if (ret != 0) {
             break;
         }
         if (flag != SECT_FLAG_UPDATED) {
@@ -1810,7 +1879,12 @@ static int RAMFUNCTION wolfBoot_update(int fallback_allowed)
 #endif
 #endif
 
-    wolfBoot_get_update_sector_flag(0, &flag);
+    /* An unreadable flag could make a half-done swap look new */
+    if (wolfBoot_get_update_sector_flag(0, &flag) ==
+            WOLFBOOT_SECTOR_FLAG_EIO) {
+        trailer_read_lock();
+        return -1;
+    }
 #if !defined(DISABLE_BACKUP) && defined(CUSTOM_PARTITION_TRAILER)
     if (flag != SECT_FLAG_NEW) {
         uint8_t updateState;
@@ -1955,15 +2029,23 @@ static int RAMFUNCTION wolfBoot_update(int fallback_allowed)
      */
     while ((sector * sector_size) < total_size) {
         flag = SECT_FLAG_NEW;
-        wolfBoot_get_update_sector_flag(sector, &flag);
+        if (wolfBoot_get_update_sector_flag(sector, &flag) ==
+                WOLFBOOT_SECTOR_FLAG_EIO) {
+            /* Redoing an UPDATED sector would destroy its backup */
+            flag = SECT_FLAG_UPDATED;
+            copy_ret = -1;
+        }
         switch (flag) {
             case SECT_FLAG_NEW:
                flag = SECT_FLAG_SWAPPING;
                copy_ret = wolfBoot_copy_sector(&update, &swap, sector);
                if (copy_ret < 0)
                    break;
-               if (SECTOR_HAS_FLAG(sector))
-                   wolfBoot_set_update_sector_flag(sector, flag);
+               if (SECTOR_HAS_FLAG(sector) &&
+                   (wolfBoot_set_update_sector_flag(sector, flag) < 0)) {
+                   copy_ret = -1;
+                   break;
+               }
                 /* FALL THROUGH */
             case SECT_FLAG_SWAPPING:
                 size = total_size - (sector * sector_size);
@@ -1988,8 +2070,11 @@ static int RAMFUNCTION wolfBoot_update(int fallback_allowed)
                 }
                 if (copy_ret < 0)
                     break;
-                if (SECTOR_HAS_FLAG(sector))
-                    wolfBoot_set_update_sector_flag(sector, flag);
+                if (SECTOR_HAS_FLAG(sector) &&
+                    (wolfBoot_set_update_sector_flag(sector, flag) < 0)) {
+                    copy_ret = -1;
+                    break;
+                }
                 /* FALL THROUGH */
             case SECT_FLAG_BACKUP:
                 size = total_size - (sector * sector_size);
@@ -1999,8 +2084,10 @@ static int RAMFUNCTION wolfBoot_update(int fallback_allowed)
                 copy_ret = wolfBoot_copy_sector(&swap, &boot, sector);
                 if (copy_ret < 0)
                     break;
-                if (SECTOR_HAS_FLAG(sector))
-                    wolfBoot_set_update_sector_flag(sector, flag);
+                if (SECTOR_HAS_FLAG(sector) &&
+                    (wolfBoot_set_update_sector_flag(sector, flag) < 0)) {
+                    copy_ret = -1;
+                }
                 break;
             case SECT_FLAG_UPDATED:
                 /* FALL THROUGH */

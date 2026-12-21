@@ -450,6 +450,10 @@ add_option("ENCRYPT_WITH_AES256" "Encrypt external flash with AES256 (default: d
            "yes;no")
 add_option("ENCRYPT_WITH_CHACHA" "Encrypt external flash with CHACHA (default: disabled)" "no"
            "yes;no")
+add_option(
+    "EXT_FLAGS_INVERT"
+    "Invert the erased-state polarity of sector flags in external flash (default: disabled)" "no"
+    "yes;no")
 add_option("EXT_FLASH" "Enable optional support for external flash memory (default: disabled)" "no"
            "yes;no")
 add_option(
@@ -464,6 +468,10 @@ add_option("NO_XIP" "Disable execute-in-place (default: disabled)" "no" "yes;no"
 add_option(
     "NVM_FLASH_WRITEONCE"
     "Enable the workaround for 'write once' internal flash (default: disabled)" "no" "yes;no")
+add_option(
+    "PARTITION_FLAGS_HOME"
+    "Store UPDATE partition state in the BOOT partition and per-sector flags in external flash (default: disabled)"
+    "no" "yes;no")
 add_option(
     "CUSTOM_PARTITION_TRAILER"
     "Keep the partition trailers outside the partitions (default: disabled)" "no" "yes;no")
@@ -1059,6 +1067,14 @@ endif()
 
 if(FLAGS_INVERT)
     list(APPEND WOLFBOOT_DEFS WOLFBOOT_FLAGS_INVERT=1)
+endif()
+
+if(PARTITION_FLAGS_HOME)
+    list(APPEND WOLFBOOT_DEFS PARTITION_FLAGS_HOME=1)
+endif()
+
+if(EXT_FLAGS_INVERT)
+    list(APPEND WOLFBOOT_DEFS WOLFBOOT_EXT_FLAGS_INVERT=1)
 endif()
 
 if(SPI_FLASH)
