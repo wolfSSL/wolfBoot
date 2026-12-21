@@ -177,8 +177,11 @@ extern int tolower(int c);
      * resistant TFM path. Hardware DICE (WOLFBOOT_DICE_HW) only moves the
      * DICE attestation key to the crypto engine; the secure PSA service
      * still runs software RSA/ECC on keys created or imported through the
-     * IPC, so it needs the hardening too. */
-#   if defined(WOLFCRYPT_SECURE_MODE)
+     * IPC, so it needs the hardening too. TPM seal/keystore builds run
+     * ephemeral ECDH in software to salt parameter-encryption sessions,
+     * so they need the hardened path as well. */
+#   if defined(WOLFCRYPT_SECURE_MODE) || defined(WOLFBOOT_TPM_SEAL) || \
+        defined(WOLFBOOT_TPM_KEYSTORE)
 #       define TFM_TIMING_RESISTANT
 #   else
         /* tfm.c never tests WC_NO_HARDEN, so dropping it alone changes
