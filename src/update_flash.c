@@ -2549,6 +2549,12 @@ void RAMFUNCTION wolfBoot_start(void)
 #ifdef ENCRYPT_PKCS11
     pkcs11_crypto_deinit();
 #endif
+#ifdef EXT_ENCRYPTED
+    /* The application takes over the RAM that held wolfBoot's .bss (and on
+     * MMU targets all of DDR) at handoff: wipe the expanded key material
+     * out of the cipher contexts before it does. */
+    wolfBoot_encrypt_deinit();
+#endif
 
 #ifdef WOLFBOOT_ENABLE_WOLFHSM_CLIENT
     (void)hal_hsm_disconnect();

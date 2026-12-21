@@ -1204,6 +1204,43 @@ START_TEST (test_final_swap_propagates_encrypt_key_read_failure)
     cleanup_flash();
 }
 END_TEST
+
+static int buf_is_zero(const uint8_t *buf, size_t len)
+{
+    size_t i;
+
+    for (i = 0; i < len; i++) {
+        if (buf[i] != 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* The handoff must not leave the expanded image key in the global cipher
+ * contexts: the application takes over the RAM that held wolfBoot's .bss
+ * (and on MMU targets all of DDR).  Reaching the handoff at all proves
+ * the encrypted update image was decrypted, i.e. the contexts were keyed
+ * on the way in. */
+START_TEST (test_enc_handoff_wipes_cipher_context)
+{
+    reset_mock_stats();
+    prepare_flash();
+
+    add_payload(PART_BOOT, 1, TEST_SIZE_SMALL);
+    add_payload(PART_UPDATE, 2, TEST_SIZE_SMALL);
+    wolfBoot_update_trigger();
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(wolfBoot_staged_ok, 1);
+    ck_assert_int_eq(encrypt_initialized, 0);
+    ck_assert(buf_is_zero((const uint8_t *)&chacha, sizeof(chacha)));
+    ck_assert(buf_is_zero(encrypt_iv_nonce, sizeof(encrypt_iv_nonce)));
+
+    cleanup_flash();
+}
+END_TEST
 #endif
 
 /* A failed backup copy must abort the final swap before the update
@@ -3556,6 +3593,7 @@ Suite *wolfboot_suite(void)
     tcase_add_test(fallback_verify, test_fallback_iv_image_roundtrips);
     tcase_add_test(fallback_verify, test_final_swap_propagates_encrypt_key_read_failure);
     tcase_add_test(fallback_verify, test_final_swap_propagates_encrypt_key_persist_failure);
+    tcase_add_test(fallback_verify, test_enc_handoff_wipes_cipher_context);
 #ifdef CUSTOM_ENCRYPT_KEY
     tcase_add_test(fallback_verify, test_boot_success_erases_encrypt_key);
 #endif
@@ -3694,6 +3732,7 @@ Suite *wolfboot_suite(void)
     tcase_add_test(fallback_verify, test_fallback_iv_image_roundtrips);
     tcase_add_test(fallback_verify, test_final_swap_propagates_encrypt_key_read_failure);
     tcase_add_test(fallback_verify, test_final_swap_propagates_encrypt_key_persist_failure);
+    tcase_add_test(fallback_verify, test_enc_handoff_wipes_cipher_context);
 #ifdef CUSTOM_ENCRYPT_KEY
     tcase_add_test(fallback_verify, test_boot_success_erases_encrypt_key);
 #endif
