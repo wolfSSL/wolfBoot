@@ -190,6 +190,22 @@ START_TEST(test_partial_sector_read_error_is_reported)
 }
 END_TEST
 
+/* F-19555: a direct whole-sector write bypasses the one-sector cache.  If the
+ * cached sector lies inside the written range the tag must be dropped, or a
+ * later partial read is served from the stale cache instead of the drive. */
+START_TEST(test_whole_sector_write_invalidates_covered_cache)
+{
+    /* A partial read caches sector 100 (ata_cache_pull trusts the successful
+     * read; the mock moves no data, the tag is what matters). */
+    ck_assert_int_eq(ata_drive_read(0, 512 * 100 + 16, 32, sector), 32);
+    ck_assert(ATA_Drv[0].cached == 100);
+
+    /* A whole-sector write covering sector 100 must invalidate the tag. */
+    ck_assert_int_eq(ata_drive_write(0, 512 * 100, 512, sector), 512);
+    ck_assert(ATA_Drv[0].cached == CACHE_INVALID);
+}
+END_TEST
+
 static Suite *ata_sector_io_suite(void)
 {
     Suite *s = suite_create("ata-sector-io");
@@ -201,6 +217,7 @@ static Suite *ata_sector_io_suite(void)
     tcase_add_test(tc, test_port_error_is_reported);
     tcase_add_test(tc, test_partial_sector_write_error_is_reported);
     tcase_add_test(tc, test_partial_sector_read_error_is_reported);
+    tcase_add_test(tc, test_whole_sector_write_invalidates_covered_cache);
     suite_add_tcase(s, tc);
     return s;
 }

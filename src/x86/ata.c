@@ -940,6 +940,15 @@ int ata_drive_write(int drv, uint64_t start, uint32_t size,
     if (count > 0) {
         if (ata_drive_write_sector(drv, sect_start, count, buf + buffer_off) < 0)
             return -1;
+        /* A whole-sector write bypasses the sector cache.  Drop the cached
+         * tag when it falls inside the written range: ata_cache_pull() treats
+         * a matching tag as proof that sector_cache mirrors the drive, so a
+         * stale tag would serve pre-write bytes to a later partial I/O. */
+        if (ata->cached != CACHE_INVALID &&
+            ata->cached >= sect_start &&
+            ata->cached < sect_start + count) {
+            ata_invalidate_cache(drv);
+        }
         size -= (count << ata->sector_size_shift);
         buffer_off += (count << ata->sector_size_shift);
         sect_start += count;
