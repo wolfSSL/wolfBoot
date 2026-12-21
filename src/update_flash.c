@@ -849,7 +849,15 @@ static int RAMFUNCTION wolfBoot_swap_and_final_erase(int resume, int rollback)
         /* Mark update as being in final swap phase to allow resumption if power fails */
         wolfBoot_set_partition_state(PART_UPDATE, IMG_STATE_FINAL_FLAGS);
     }
-#ifdef EXT_ENCRYPTED
+/* Under CUSTOM_ENCRYPT_KEY the key lives in the provider, not in the BOOT
+ * flash trailer: wb_trailer_clear() does not touch it, so the
+ * backup/restore round-trip is unnecessary.  Staging the provider's key
+ * in plaintext in general BOOT flash would defeat the protected store,
+ * and a read-only provider (one whose wolfBoot_set_encrypt_key always
+ * fails, like the in-tree SNVM) would break every update and leave the
+ * staged key in flash across reboots.  Skip both halves of the
+ * round-trip in that configuration. */
+#if defined(EXT_ENCRYPTED) && !defined(CUSTOM_ENCRYPT_KEY)
     wolfBoot_printf("In function wolfBoot_final_swap: swapDone = %d\n", swapDone);
     if (swapDone == 0) {
         /* For encrypted images: Get the encryption key and IV */
@@ -886,11 +894,13 @@ static int RAMFUNCTION wolfBoot_swap_and_final_erase(int resume, int rollback)
         return ret;
     }
 
-#ifdef EXT_ENCRYPTED
-    /* Initialize encryption with the saved key. The default backend
-     * manages the internal flash lock itself around the key write (it ends
-     * with the flash locked), so call it with the flash locked and re-unlock
-     * afterwards for the remaining writes. */
+#if defined(EXT_ENCRYPTED) && !defined(CUSTOM_ENCRYPT_KEY)
+    /* Initialize encryption with the saved key.  Only the default backend
+     * needs this: under CUSTOM_ENCRYPT_KEY the provider holds the key
+     * across the trailer clear (see the staging block above).  The default
+     * backend manages the internal flash lock itself around the key write
+     * (it ends with the flash locked), so call it with the flash locked
+     * and re-unlock afterwards for the remaining writes. */
     hal_flash_lock();
     ret = wolfBoot_set_encrypt_key((uint8_t*)tmpBuffer,
         (uint8_t*)&tmpBuffer[ENCRYPT_KEY_SIZE / sizeof(uint32_t)]);

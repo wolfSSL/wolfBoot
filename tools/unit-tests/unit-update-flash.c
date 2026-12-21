@@ -1153,13 +1153,18 @@ START_TEST (test_fallback_iv_image_roundtrips)
 }
 END_TEST
 
-START_TEST (test_final_swap_propagates_encrypt_key_persist_failure)
+/* The final swap must not stage the custom-provider key in plaintext in
+ * the BOOT staging sector: the provider holds the key across the trailer
+ * clear, so the backup/restore round-trip is not needed.  A read-only
+ * provider (wolfBoot_set_encrypt_key always fails, like the in-tree SNVM
+ * one) must not break the swap, and the staging sector must never see
+ * the key or the resume magic. */
+START_TEST (test_final_swap_custom_key_not_staged)
 {
     int ret;
-    int erase_len = WOLFBOOT_SECTOR_SIZE;
-    uintptr_t tmp_boot_pos = WOLFBOOT_PARTITION_SIZE - erase_len -
-        WOLFBOOT_SECTOR_SIZE;
-    uint32_t tmp_buffer[TRAILER_OFFSET_WORDS + 1];
+    int off;
+    uint8_t key[ENCRYPT_KEY_SIZE];
+    const uint8_t *staging;
 
     reset_mock_stats();
     prepare_flash();
@@ -1167,39 +1172,28 @@ START_TEST (test_final_swap_propagates_encrypt_key_persist_failure)
     add_payload(PART_BOOT, 1, TEST_SIZE_SMALL);
     add_payload(PART_UPDATE, 2, TEST_SIZE_SMALL);
 
-    memset(tmp_buffer, 0, sizeof(tmp_buffer));
-    tmp_buffer[TRAILER_OFFSET_WORDS] = WOLFBOOT_MAGIC_TRAIL;
+    /* Read-only provider: the swap must succeed without the round-trip */
+    mock_set_encrypt_key_ret = -1;
 
-    hal_flash_unlock();
-    hal_flash_write(WOLFBOOT_PARTITION_BOOT_ADDRESS + tmp_boot_pos,
-        (const uint8_t *)tmp_buffer, sizeof(tmp_buffer));
-    hal_flash_lock();
-
-    mock_set_encrypt_key_ret = -5;
-    ret = wolfBoot_swap_and_final_erase(1, 0);
-
-    ck_assert_int_eq(ret, -5);
-    ck_assert_int_eq(mock_set_encrypt_key_calls, 1);
-
-    cleanup_flash();
-}
-END_TEST
-
-START_TEST (test_final_swap_propagates_encrypt_key_read_failure)
-{
-    int ret;
-
-    reset_mock_stats();
-    prepare_flash();
-
-    add_payload(PART_BOOT, 1, TEST_SIZE_SMALL);
-    add_payload(PART_UPDATE, 2, TEST_SIZE_SMALL);
-
-    mock_get_encrypt_key_ret = -7;
     ret = wolfBoot_swap_and_final_erase(0, 0);
-
-    ck_assert_int_eq(ret, -7);
+    ck_assert_int_eq(ret, 0);
     ck_assert_int_eq(mock_set_encrypt_key_calls, 0);
+
+    /* The staging sector holds neither the resume magic nor the key
+     * pattern the mock provider hands out (k[i] = i + 1) */
+    staging = (const uint8_t *)(uintptr_t)
+        (WOLFBOOT_PARTITION_BOOT_ADDRESS + WOLFBOOT_PARTITION_SIZE -
+            TRAILER_LEN - WOLFBOOT_SECTOR_SIZE);
+    ck_assert_uint_ne(*(const uint32_t *)(staging +
+            TRAILER_OFFSET_WORDS * sizeof(uint32_t)), WOLFBOOT_MAGIC_TRAIL);
+    for (off = 0; off < ENCRYPT_KEY_SIZE; off++) {
+        key[off] = (uint8_t)(off + 1);
+    }
+    for (off = 0; off + ENCRYPT_KEY_SIZE <= (int)WOLFBOOT_SECTOR_SIZE;
+            off++) {
+        ck_assert_msg(memcmp(staging + off, key, ENCRYPT_KEY_SIZE) != 0,
+            "key pattern at staging offset %d", off);
+    }
 
     cleanup_flash();
 }
@@ -3591,8 +3585,7 @@ Suite *wolfboot_suite(void)
 #ifdef EXT_ENCRYPTED
     tcase_add_test(fallback_verify, test_fallback_image_verification_rejects_corruption);
     tcase_add_test(fallback_verify, test_fallback_iv_image_roundtrips);
-    tcase_add_test(fallback_verify, test_final_swap_propagates_encrypt_key_read_failure);
-    tcase_add_test(fallback_verify, test_final_swap_propagates_encrypt_key_persist_failure);
+    tcase_add_test(fallback_verify, test_final_swap_custom_key_not_staged);
     tcase_add_test(fallback_verify, test_enc_handoff_wipes_cipher_context);
 #ifdef CUSTOM_ENCRYPT_KEY
     tcase_add_test(fallback_verify, test_boot_success_erases_encrypt_key);
@@ -3730,8 +3723,7 @@ Suite *wolfboot_suite(void)
 #ifdef EXT_ENCRYPTED
     tcase_add_test(fallback_verify, test_fallback_image_verification_rejects_corruption);
     tcase_add_test(fallback_verify, test_fallback_iv_image_roundtrips);
-    tcase_add_test(fallback_verify, test_final_swap_propagates_encrypt_key_read_failure);
-    tcase_add_test(fallback_verify, test_final_swap_propagates_encrypt_key_persist_failure);
+    tcase_add_test(fallback_verify, test_final_swap_custom_key_not_staged);
     tcase_add_test(fallback_verify, test_enc_handoff_wipes_cipher_context);
 #ifdef CUSTOM_ENCRYPT_KEY
     tcase_add_test(fallback_verify, test_boot_success_erases_encrypt_key);
