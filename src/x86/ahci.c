@@ -219,12 +219,22 @@ uint32_t ahci_enable(uint32_t bus, uint32_t dev, uint32_t fun)
 static int sata_get_unlock_secret(uint8_t *secret, int *secret_size)
 {
     int password_len;
+    int capacity;
 
+    capacity = *secret_size;
     password_len = strlen(WOLFBOOT_ATA_DISK_LOCK_PASSWORD);
-    if (*secret_size < password_len)
+    if (capacity < password_len)
         return -1;
+    /* The ATA passphrase path (security_command_passphrase) scans this
+     * buffer as a NUL-terminated string bounded at ATA_SECURITY_PASSWORD_LEN,
+     * and the caller's buffer is uninitialized.  Zero-fill it first: otherwise
+     * stack residue after the password is programmed as part of the drive
+     * password, and a differing residue on a later boot makes SECURITY UNLOCK
+     * fail, leaving the drive locked and disk_init() panicking on every boot.
+     * The TPM variant terminates its output in sata_get_random_base64(). */
+    memset(secret, 0, capacity);
+    memcpy(secret, (uint8_t*)WOLFBOOT_ATA_DISK_LOCK_PASSWORD, password_len);
     *secret_size = password_len;
-    memcpy(secret, (uint8_t*)WOLFBOOT_ATA_DISK_LOCK_PASSWORD, *secret_size);
     return 0;
 }
 #endif /* WOLFBOOT_ATA_DISK_LOCK_PASSWORD */

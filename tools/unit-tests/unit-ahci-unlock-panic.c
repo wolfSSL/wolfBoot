@@ -133,11 +133,36 @@ START_TEST(test_unlock_zeroizes_secret_before_state_mismatch_panic)
 }
 END_TEST
 
+/* F-19551: the password variant of sata_get_unlock_secret() must NUL-terminate
+ * the secret within the caller's buffer.  The ATA passphrase path scans it as
+ * a C string and the caller's buffer is uninitialized, so stack residue after
+ * the password would otherwise be programmed as part of the drive password.
+ * Pattern the buffer first so a missing terminator is unambiguous. */
+START_TEST(test_unlock_secret_password_is_nul_terminated)
+{
+    uint8_t buf[ATA_UNLOCK_DISK_KEY_SZ];
+    int size = (int)sizeof(buf);
+    int password_len = (int)strlen(WOLFBOOT_ATA_DISK_LOCK_PASSWORD);
+    int off;
+
+    memset(buf, 0xAA, sizeof(buf));
+    ck_assert_int_eq(sata_get_unlock_secret(buf, &size), 0);
+    ck_assert_int_eq(size, password_len);
+    ck_assert_mem_eq(buf, WOLFBOOT_ATA_DISK_LOCK_PASSWORD, password_len);
+    for (off = password_len; off < (int)sizeof(buf); off++) {
+        ck_assert_msg(buf[off] == 0,
+            "byte %d after password is 0x%02x, expected NUL terminator",
+            off, buf[off]);
+    }
+}
+END_TEST
+
 static Suite *ahci_unlock_panic_suite(void)
 {
     Suite *s = suite_create("ahci_unlock_panic");
     TCase *tc = tcase_create("state_mismatch_zeroize");
     tcase_add_test(tc, test_unlock_zeroizes_secret_before_state_mismatch_panic);
+    tcase_add_test(tc, test_unlock_secret_password_is_nul_terminated);
     suite_add_tcase(s, tc);
     return s;
 }
