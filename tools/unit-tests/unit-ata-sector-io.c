@@ -206,6 +206,38 @@ START_TEST(test_whole_sector_write_invalidates_covered_cache)
 }
 END_TEST
 
+/* F-19554: one PRDT entry describes at most 4 MiB (its dbc field is 22
+ * bits), so an 8 MiB whole-sector request must be split into two commands
+ * instead of being handed to the drive as one truncated transfer. */
+START_TEST(test_large_aligned_read_is_chunked)
+{
+    uint32_t size = 8 * 1024 * 1024; /* 16384 sectors */
+    uint8_t *buf = mmap(NULL, size, PROT_READ | PROT_WRITE,
+            MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0);
+    ck_assert_ptr_ne(buf, MAP_FAILED);
+
+    ck_assert_int_eq(ata_drive_read(0, 0, size, buf), (int)size);
+    /* 16384 sectors at the 8192-sector (4 MiB) per-command limit = 2. */
+    ck_assert_int_eq(mock_issues, 2);
+
+    munmap(buf, size);
+}
+END_TEST
+
+START_TEST(test_large_aligned_write_is_chunked)
+{
+    uint32_t size = 8 * 1024 * 1024;
+    uint8_t *buf = mmap(NULL, size, PROT_READ | PROT_WRITE,
+            MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0);
+    ck_assert_ptr_ne(buf, MAP_FAILED);
+
+    ck_assert_int_eq(ata_drive_write(0, 0, size, buf), (int)size);
+    ck_assert_int_eq(mock_issues, 2);
+
+    munmap(buf, size);
+}
+END_TEST
+
 static Suite *ata_sector_io_suite(void)
 {
     Suite *s = suite_create("ata-sector-io");
@@ -218,6 +250,8 @@ static Suite *ata_sector_io_suite(void)
     tcase_add_test(tc, test_partial_sector_write_error_is_reported);
     tcase_add_test(tc, test_partial_sector_read_error_is_reported);
     tcase_add_test(tc, test_whole_sector_write_invalidates_covered_cache);
+    tcase_add_test(tc, test_large_aligned_read_is_chunked);
+    tcase_add_test(tc, test_large_aligned_write_is_chunked);
     suite_add_tcase(s, tc);
     return s;
 }

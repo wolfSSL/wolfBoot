@@ -39,6 +39,12 @@
 #define MAX_ATA_DRIVES 4
 #define MAX_SECTOR_SIZE 512
 
+/* One AHCI command describes its buffer with a single PRDT entry whose dbc
+ * field is 22 bits, so one command covers at most 4 MiB, and the FIS
+ * sector-count field is 16 bits.  Larger whole-sector requests are split
+ * across commands in ata_drive_read()/ata_drive_write(). */
+#define ATA_MAX_XFER_SIZE 0x400000
+
 #define CACHE_INVALID 0xBADF00DBADC0FFEEULL
 
 #ifdef DEBUG_ATA
@@ -856,6 +862,7 @@ int ata_drive_read(int drv, uint64_t start, uint32_t size, uint8_t *buf)
 {
     uint64_t sect_start, sect_off;
     uint32_t count = 0;
+    uint32_t max_sect, chunk, done;
     struct ata_drive *ata = &ATA_Drv[drv];
     uint32_t buffer_off = 0;
     sect_start = start >> ata->sector_size_shift;
@@ -879,8 +886,19 @@ int ata_drive_read(int drv, uint64_t start, uint32_t size, uint8_t *buf)
     if (size > 0)
         count = size >> ata->sector_size_shift;
     if (count > 0) {
-        if (ata_drive_read_sector(drv, sect_start, count, buf + buffer_off) < 0)
-            return -1;
+        max_sect = ATA_MAX_XFER_SIZE >> ata->sector_size_shift;
+        if (max_sect > 0xFFFFu)
+            max_sect = 0xFFFFu;
+        done = 0;
+        while (done < count) {
+            chunk = count - done;
+            if (chunk > max_sect)
+                chunk = max_sect;
+            if (ata_drive_read_sector(drv, sect_start + done, chunk,
+                    buf + buffer_off + (done << ata->sector_size_shift)) < 0)
+                return -1;
+            done += chunk;
+        }
         size -= (count << ata->sector_size_shift);
         buffer_off += (count << ata->sector_size_shift);
         sect_start += count;
@@ -912,6 +930,7 @@ int ata_drive_write(int drv, uint64_t start, uint32_t size,
 {
     uint64_t sect_start, sect_off;
     uint32_t count;
+    uint32_t max_sect, chunk, done;
     struct ata_drive *ata = &ATA_Drv[drv];
     uint32_t buffer_off = 0;
     sect_start = start >> ata->sector_size_shift;
@@ -938,8 +957,19 @@ int ata_drive_write(int drv, uint64_t start, uint32_t size,
     if (size > 0)
         count = size >> ata->sector_size_shift;
     if (count > 0) {
-        if (ata_drive_write_sector(drv, sect_start, count, buf + buffer_off) < 0)
-            return -1;
+        max_sect = ATA_MAX_XFER_SIZE >> ata->sector_size_shift;
+        if (max_sect > 0xFFFFu)
+            max_sect = 0xFFFFu;
+        done = 0;
+        while (done < count) {
+            chunk = count - done;
+            if (chunk > max_sect)
+                chunk = max_sect;
+            if (ata_drive_write_sector(drv, sect_start + done, chunk,
+                    buf + buffer_off + (done << ata->sector_size_shift)) < 0)
+                return -1;
+            done += chunk;
+        }
         /* A whole-sector write bypasses the sector cache.  Drop the cached
          * tag when it falls inside the written range: ata_cache_pull() treats
          * a matching tag as proof that sector_cache mirrors the drive, so a
