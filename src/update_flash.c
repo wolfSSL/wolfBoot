@@ -774,6 +774,17 @@ static int RAMFUNCTION wolfBoot_swap_and_final_erase(int resume, int rollback)
     uint32_t tmpBuffer[TRAILER_OFFSET_WORDS + 1];
     int ret = 0;
 
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
+    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+    if (resume) {
+        trailer_read_unlock();
+        ret = wolfBoot_get_partition_state(PART_UPDATE, &updateState);
+        trailer_read_lock();
+        if ((ret != 0) || (updateState != IMG_STATE_FINAL_FLAGS))
+            return -1;
+    }
+#endif
+
     /* open partitions (ignore failure) */
     wolfBoot_open_image(boot, PART_BOOT);
     wolfBoot_open_image(update, PART_UPDATE);

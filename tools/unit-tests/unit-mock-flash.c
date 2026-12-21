@@ -333,8 +333,12 @@ int hal_flash_write(haladdr_t address, const uint8_t *data, int len)
     mock_powercut_finish();
     return 0;
 }
-/* Internal flash erases to FLASH_BYTE_ERASED, external flash to 0xFF */
-#ifdef PART_UPDATE_EXT
+/* Internal flash erases to FLASH_BYTE_ERASED, external flash to 0xFF or, with
+ * PARTITION_FLAGS_HOME, to the configured external erase value */
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
+    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+#define MOCK_UPDATE_ERASED WOLFBOOT_EXT_FLAGS_ERASED
+#elif defined(PART_UPDATE_EXT)
 #define MOCK_UPDATE_ERASED 0xFF
 #else
 #define MOCK_UPDATE_ERASED FLASH_BYTE_ERASED
@@ -468,7 +472,11 @@ int ext_flash_erase(uintptr_t address, int len)
     if ((address >= WOLFBOOT_PARTITION_UPDATE_ADDRESS) &&
             (address < WOLFBOOT_PARTITION_UPDATE_ADDRESS + WOLFBOOT_PARTITION_SIZE)) {
         erased_update++;
+#ifdef PART_UPDATE_EXT
+        memset((void *)(uintptr_t)address, MOCK_UPDATE_ERASED, len);
+#else
         memset((void *)(uintptr_t)address, 0xFF, len);
+#endif
         if (address >= WOLFBOOT_PARTITION_UPDATE_ADDRESS + WOLFBOOT_PARTITION_SIZE - WOLFBOOT_SECTOR_SIZE) {
             erased_nvm_bank0++;
         } else if (address >= WOLFBOOT_PARTITION_UPDATE_ADDRESS + WOLFBOOT_PARTITION_SIZE - 2 * WOLFBOOT_SECTOR_SIZE) {

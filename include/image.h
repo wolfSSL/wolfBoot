@@ -1742,7 +1742,7 @@ int wolfBoot_set_update_sector_flag(uint16_t sector, uint8_t newflag);
 int wolfBoot_image_compression(struct wolfBoot_image *img,
     uint32_t *uncompressed_sz, uint32_t *window_bits);
 #endif
-#if defined(FLAGS_HOME) && defined(NVM_FLASH_WRITEONCE) && \
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && defined(NVM_FLASH_WRITEONCE) && \
     !defined(EXT_ENCRYPTED) && !defined(PART_BOOT_EXT)
 /* The UPDATE flags share the BOOT trailer: a swap ends in one trailer write */
 #define WOLFBOOT_SHARED_TRAILER

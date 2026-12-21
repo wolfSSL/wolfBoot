@@ -716,13 +716,23 @@ extern "C" {
   #error "DELTA_UPDATES requires swap partition (incompatible with DISABLE_BACKUP)"
 #endif
 
+/* Where the UPDATE flags live. FLAGS_HOME keeps the UPDATE state, magic and
+ * sector flags in the BOOT trailer. PARTITION_FLAGS_HOME keeps only the
+ * UPDATE state and magic there; the sector flags stay in the UPDATE trailer. */
+#if defined(FLAGS_HOME) || defined(PARTITION_FLAGS_HOME)
+#define WOLFBOOT_PARTITION_FLAGS_HOME 1
+#endif
+#ifdef FLAGS_HOME
+#define WOLFBOOT_SECTOR_FLAGS_HOME 1
+#endif
+
 #if defined(NVM_FLASH_JOURNAL) && defined(NVM_FLASH_WRITEONCE)
   #error "NVM_FLASH_JOURNAL and NVM_FLASH_WRITEONCE are mutually exclusive"
 #endif
 #if defined(NVM_FLASH_JOURNAL) && (defined(EXT_ENCRYPTED) || \
-    defined(FLAGS_HOME) || defined(CUSTOM_PARTITION_TRAILER) || \
-    defined(PULL_LINKER_DEFINES))
-  #error "NVM_FLASH_JOURNAL does not support EXT_ENCRYPTED, FLAGS_HOME, CUSTOM_PARTITION_TRAILER or PULL_LINKER_DEFINES"
+    defined(WOLFBOOT_PARTITION_FLAGS_HOME) || \
+    defined(CUSTOM_PARTITION_TRAILER) || defined(PULL_LINKER_DEFINES))
+  #error "NVM_FLASH_JOURNAL does not support EXT_ENCRYPTED, FLAGS_HOME, PARTITION_FLAGS_HOME, CUSTOM_PARTITION_TRAILER or PULL_LINKER_DEFINES"
 #endif
 #if defined(NVM_FLASH_ECC) && !defined(NVM_FLASH_JOURNAL)
   #error "NVM_FLASH_ECC needs NVM_FLASH_JOURNAL"
@@ -732,6 +742,27 @@ extern "C" {
 #endif
 #if defined(NVM_FLASH_JOURNAL_DUAL) && !defined(NVM_FLASH_JOURNAL)
   #error "NVM_FLASH_JOURNAL_DUAL needs NVM_FLASH_JOURNAL"
+#endif
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
+    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+#if !defined(EXT_FLASH) || !defined(PART_UPDATE_EXT) || defined(PART_BOOT_EXT)
+  #error "PARTITION_FLAGS_HOME requires BOOT in internal flash and UPDATE in external flash"
+#endif
+#ifdef CUSTOM_PARTITION_TRAILER
+  #error "PARTITION_FLAGS_HOME does not support CUSTOM_PARTITION_TRAILER"
+#endif
+/* Erased value of the external flash that holds the UPDATE sector flags */
+#ifdef WOLFBOOT_EXT_FLAGS_INVERT
+#define WOLFBOOT_EXT_FLAGS_ERASED 0x00
+#else
+#define WOLFBOOT_EXT_FLAGS_ERASED 0xFF
+#endif
+#if (defined(WOLFBOOT_FLAGS_INVERT) ? 1 : 0) != \
+    (defined(WOLFBOOT_EXT_FLAGS_INVERT) ? 1 : 0)
+#define WOLFBOOT_SECTOR_FLAGS_CONVERT 1
+#endif
+#elif defined(WOLFBOOT_EXT_FLAGS_INVERT)
+  #error "EXT_FLAGS_INVERT is only supported with PARTITION_FLAGS_HOME"
 #endif
 
 /* Sectors at the end of each partition that hold its trailer. A custom
