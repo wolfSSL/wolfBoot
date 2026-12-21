@@ -726,6 +726,28 @@ jobs:
       config-file: ./config/examples/mcxe31b.config
       make-args: DEBUG_UART=0
 
+  # ENABLE_WOLFIP=1 builds against the lib/wolfip submodule
+  nxp_mcxe247_wolfip_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/mcxe247.config
+      make-args: ENABLE_WOLFIP=1
+
+  nxp_mcxe31b_wolfip_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/mcxe31b.config
+      make-args: ENABLE_WOLFIP=1
+
+  nxp_mcxe31b_wolfip_polled_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/mcxe31b.config
+      make-args: ENABLE_WOLFIP=1 NXP_MCXE_EMAC_IRQ=0 WOLFIP_SPEED_TEST=0
+
   max32666_test:
     uses: ./.github/workflows/test-build.yml
     with:

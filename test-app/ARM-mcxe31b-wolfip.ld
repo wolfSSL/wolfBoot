@@ -51,14 +51,15 @@ SECTIONS
         *wolfip.o(.text.fifo_pop .text.fifo_can_push_len)
         *wolfip.o(.text.tcp_snd_nxt .text.tcp_calc_win .text.wolfIP_sock_send)
         *wolfip.o(.text.wolfIP_route_lookup_internal .text.arp_neighbor_index)
-        /* With NXP_MCXE_EMAC_STATS, eth_poll and eth_send may be inlined
-         * into their _stats wrappers: each pair counts as one */
+        /* The EMAC poll, send and interrupt handler are in wolfIP's DWC
+         * EQoS core. With NXP_MCXE_EMAC_STATS, eth_poll and eth_send may
+         * be inlined into their _stats wrappers: each pair counts as one */
         _start_ramcode_itcm_eth_poll = .;
-        *nxp_mcxe_emac.o(.text.eth_poll .text.eth_poll_stats)
+        *dwc_eqos.o(.text.eth_poll .text.eth_poll_stats)
         _start_ramcode_itcm_eth_send = .;
-        *nxp_mcxe_emac.o(.text.eth_send .text.eth_send_stats)
+        *dwc_eqos.o(.text.eth_send .text.eth_send_stats)
         _end_ramcode_itcm_eth_send = .;
-        *nxp_mcxe_emac.o(.text.nxp_mcxe_emac_irq_handler)
+        *dwc_eqos.o(.text.nxp_mcxe_emac_irq_handler)
         _end_ramcode_itcm_eth_irq = .;
         . = ALIGN(8);
         _end_ramcode_itcm = .;

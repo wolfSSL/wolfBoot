@@ -75,9 +75,11 @@
 #define WOLFIP_NETDEV_STOP      nxp_mcxe_emac_stop
 #define WOLFIP_NETDEV_NAME      "MCXE31B EMAC"
 #if NXP_MCXE_EMAC_STATS
-#define WOLFIP_NETDEV_STATS     struct nxp_mcxe_emac_stats
-#define WOLFIP_NETDEV_STATS_GET nxp_mcxe_emac_stats_get
-#define WOLFIP_NETDEV_STATS_RESET nxp_mcxe_emac_stats_reset
+/* The counters are kept by wolfIP's DWC EQoS driver core */
+#include "dwc_eqos.h"
+#define WOLFIP_NETDEV_STATS     struct dwc_eqos_stats
+#define WOLFIP_NETDEV_STATS_GET dwc_eqos_stats_get
+#define WOLFIP_NETDEV_STATS_RESET dwc_eqos_stats_reset
 #endif
 #else
 #include "nxp_fman.h"

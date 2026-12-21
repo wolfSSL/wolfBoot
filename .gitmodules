@@ -22,3 +22,6 @@
 [submodule "lib/wolfsm"]
 	path = lib/wolfsm
 	url = https://github.com/wolfSSL/wolfsm.git
+[submodule "lib/wolfip"]
+	path = lib/wolfip
+	url = https://github.com/wolfSSL/wolfip.git
