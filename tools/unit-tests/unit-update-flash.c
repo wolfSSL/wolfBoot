@@ -213,6 +213,7 @@ static void ext_flash_write_le32(uintptr_t addr, uint32_t val)
 static int mock_wb_patch_init_calls = 0;
 static uint8_t *mock_wb_patch_init_patch = NULL;
 static uint32_t mock_wb_patch_init_psz = 0;
+static int mock_wb_patch_ret = 0;
 
 int unit_test_wb_patch_init(WB_PATCH_CTX *bm, uint8_t *src, uint32_t ssz,
     uint8_t *patch, uint32_t psz)
@@ -231,7 +232,7 @@ int unit_test_wb_patch(WB_PATCH_CTX *ctx, uint8_t *dst, uint32_t len)
     (void)ctx;
     (void)dst;
     (void)len;
-    return 0;
+    return mock_wb_patch_ret;
 }
 #endif
 
@@ -387,6 +388,7 @@ static void reset_mock_stats(void)
     mock_wb_patch_init_calls = 0;
     mock_wb_patch_init_patch = NULL;
     mock_wb_patch_init_psz = 0;
+    mock_wb_patch_ret = 0;
 #endif
 #ifdef WOLFBOOT_HOOK_BOOT
     mock_hook_corrupt_signature = 0;
@@ -3112,6 +3114,119 @@ START_TEST (test_delta_base_version_match_accepts)
 }
 END_TEST
 
+/* A failed SWAP staging erase must abort the delta update before the sector
+ * flag advances and before SWAP is copied over the BOOT sector: the patch
+ * base is destroyed in place, so copying an unverified SWAP would corrupt
+ * the firmware with no recovery path. */
+START_TEST (test_delta_swap_erase_failure_aborts_before_boot_copy)
+{
+    struct wolfBoot_image boot, update, swap;
+    uint8_t boot_snapshot[WOLFBOOT_SECTOR_SIZE];
+    uint32_t word;
+    uint32_t delta_sz = 0x00001020;
+    uint32_t delta_base = 1;
+    int ret;
+
+    reset_mock_stats();
+    prepare_flash();
+
+    add_payload(PART_BOOT, 1, TEST_SIZE_SMALL);
+    add_payload(PART_UPDATE, 2, TEST_SIZE_SMALL);
+
+    ext_flash_unlock();
+    word = (4u << 16) | HDR_IMG_DELTA_SIZE;
+    ext_flash_write(WOLFBOOT_PARTITION_UPDATE_ADDRESS + 64,
+        (const uint8_t *)&word, sizeof(word));
+    word = host_to_img_u32(delta_sz);
+    ext_flash_write(WOLFBOOT_PARTITION_UPDATE_ADDRESS + 68,
+        (const uint8_t *)&word, sizeof(word));
+    word = (4u << 16) | HDR_IMG_DELTA_BASE;
+    ext_flash_write(WOLFBOOT_PARTITION_UPDATE_ADDRESS + 72,
+        (const uint8_t *)&word, sizeof(word));
+    word = host_to_img_u32(delta_base);
+    ext_flash_write(WOLFBOOT_PARTITION_UPDATE_ADDRESS + 76,
+        (const uint8_t *)&word, sizeof(word));
+    ext_flash_lock();
+
+    ck_assert_int_eq(wolfBoot_open_image(&boot, PART_BOOT), 0);
+    ck_assert_int_eq(wolfBoot_open_image(&update, PART_UPDATE), 0);
+    memset(&swap, 0, sizeof(swap));
+    swap.part = PART_SWAP;
+    swap.hdr = (void *)(uintptr_t)WOLFBOOT_PARTITION_SWAP_ADDRESS;
+
+    memcpy(boot_snapshot,
+        (void *)(uintptr_t)WOLFBOOT_PARTITION_BOOT_ADDRESS,
+        sizeof(boot_snapshot));
+
+    mock_wb_patch_ret = 64;
+    ext_flash_erase_fail = 1;
+
+    ret = wolfBoot_delta_update(&boot, &update, &swap, 0, 0);
+    ck_assert_int_lt(ret, 0);
+    ck_assert_mem_eq(boot_snapshot,
+        (void *)(uintptr_t)WOLFBOOT_PARTITION_BOOT_ADDRESS,
+        sizeof(boot_snapshot));
+
+    cleanup_flash();
+}
+END_TEST
+
+/* Same contract for the staging write on the non-encrypted path: a failed
+ * program of the SWAP sector must abort before the flag advances and before
+ * SWAP is copied over the BOOT sector. */
+START_TEST (test_delta_swap_write_failure_aborts_before_boot_copy)
+{
+    struct wolfBoot_image boot, update, swap;
+    uint8_t boot_snapshot[WOLFBOOT_SECTOR_SIZE];
+    uint32_t word;
+    uint32_t delta_sz = 0x00001020;
+    uint32_t delta_base = 1;
+    int ret;
+
+    reset_mock_stats();
+    prepare_flash();
+
+    add_payload(PART_BOOT, 1, TEST_SIZE_SMALL);
+    add_payload(PART_UPDATE, 2, TEST_SIZE_SMALL);
+
+    ext_flash_unlock();
+    word = (4u << 16) | HDR_IMG_DELTA_SIZE;
+    ext_flash_write(WOLFBOOT_PARTITION_UPDATE_ADDRESS + 64,
+        (const uint8_t *)&word, sizeof(word));
+    word = host_to_img_u32(delta_sz);
+    ext_flash_write(WOLFBOOT_PARTITION_UPDATE_ADDRESS + 68,
+        (const uint8_t *)&word, sizeof(word));
+    word = (4u << 16) | HDR_IMG_DELTA_BASE;
+    ext_flash_write(WOLFBOOT_PARTITION_UPDATE_ADDRESS + 72,
+        (const uint8_t *)&word, sizeof(word));
+    word = host_to_img_u32(delta_base);
+    ext_flash_write(WOLFBOOT_PARTITION_UPDATE_ADDRESS + 76,
+        (const uint8_t *)&word, sizeof(word));
+    ext_flash_lock();
+
+    ck_assert_int_eq(wolfBoot_open_image(&boot, PART_BOOT), 0);
+    ck_assert_int_eq(wolfBoot_open_image(&update, PART_UPDATE), 0);
+    memset(&swap, 0, sizeof(swap));
+    swap.part = PART_SWAP;
+    swap.hdr = (void *)(uintptr_t)WOLFBOOT_PARTITION_SWAP_ADDRESS;
+
+    memcpy(boot_snapshot,
+        (void *)(uintptr_t)WOLFBOOT_PARTITION_BOOT_ADDRESS,
+        sizeof(boot_snapshot));
+
+    mock_wb_patch_ret = 64;
+    ext_flash_write_fail = 1;
+
+    ret = wolfBoot_delta_update(&boot, &update, &swap, 0, 0);
+    ck_assert_int_lt(ret, 0);
+    ck_assert_mem_eq(boot_snapshot,
+        (void *)(uintptr_t)WOLFBOOT_PARTITION_BOOT_ADDRESS,
+        sizeof(boot_snapshot));
+
+    cleanup_flash();
+}
+END_TEST
+
 START_TEST (test_delta_base_hash_missing_in_boot_header_rejected)
 {
     struct wolfBoot_image boot, update, swap;
@@ -3355,6 +3470,7 @@ Suite *wolfboot_suite(void)
 #ifdef DELTA_UPDATES
     TCase *delta_zero_size = tcase_create("Delta zero size");
     TCase *delta_base_version = tcase_create("Delta base version check");
+    TCase *delta_staging_failure = tcase_create("Delta staging failure");
 #endif
 #ifdef RAM_CODE
     TCase *self_update_sameversion = tcase_create("Self update same version erased");
@@ -3500,6 +3616,8 @@ Suite *wolfboot_suite(void)
     tcase_add_test(delta_base_version, test_delta_inverse_accepts_when_current_matches_delta_base);
     tcase_add_test(delta_base_version, test_delta_inverse_rejects_when_delta_base_is_newer_than_current);
     tcase_add_test(delta_base_version, test_delta_inverse_rejects_when_versions_do_not_match_any_arm);
+    tcase_add_test(delta_staging_failure, test_delta_swap_erase_failure_aborts_before_boot_copy);
+    tcase_add_test(delta_staging_failure, test_delta_swap_write_failure_aborts_before_boot_copy);
 #endif
 #ifdef RAM_CODE
     tcase_add_test(self_update_sameversion, test_self_update_sameversion_erased);
@@ -3551,6 +3669,7 @@ Suite *wolfboot_suite(void)
 #ifdef DELTA_UPDATES
     suite_add_tcase(s, delta_zero_size);
     suite_add_tcase(s, delta_base_version);
+    suite_add_tcase(s, delta_staging_failure);
 #endif
 #ifdef RAM_CODE
     suite_add_tcase(s, self_update_sameversion);

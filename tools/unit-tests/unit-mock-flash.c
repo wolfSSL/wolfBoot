@@ -28,6 +28,7 @@ static int ext_locked = 1;
 /* When set, the next ext_flash_write() fails and the hook clears itself,
  * so a test can target one specific write in a multi-write sequence. */
 static int ext_flash_write_fail = 0;
+static int ext_flash_erase_fail = 0;
 static int erased_boot = 0;
 static int erased_update = 0;
 static int erased_swap = 0;
@@ -453,6 +454,11 @@ int ext_flash_erase(uintptr_t address, int len)
     int skip;
     len = mock_powercut_len((uintptr_t)address, len, &skip);
     address += skip;
+    /* ext_flash_erase_fail fails one erase from now */
+    if (ext_flash_erase_fail) {
+        ext_flash_erase_fail = 0;
+        return -1;
+    }
 #ifdef PART_BOOT_EXT
     if ((address >= WOLFBOOT_PARTITION_BOOT_ADDRESS) &&
             (address < WOLFBOOT_PARTITION_BOOT_ADDRESS + WOLFBOOT_PARTITION_SIZE)) {

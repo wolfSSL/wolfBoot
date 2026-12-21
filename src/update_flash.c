@@ -1167,7 +1167,10 @@ static int wolfBoot_delta_update(struct wolfBoot_image *boot,
         if ((wolfBoot_get_update_sector_flag(sector, &flag) != 0) ||
                 (flag == SECT_FLAG_NEW)) {
             uint32_t len = 0;
-            wb_flash_erase(swap, 0, WOLFBOOT_SECTOR_SIZE);
+            if (wb_flash_erase(swap, 0, WOLFBOOT_SECTOR_SIZE) < 0) {
+                ret = -1;
+                goto out;
+            }
             while (len < WOLFBOOT_SECTOR_SIZE) {
                 ret = wb_patch(&ctx, delta_blk, DELTA_BLOCK_SIZE);
                 if (ret > 0) {
@@ -1190,7 +1193,12 @@ static int wolfBoot_delta_update(struct wolfBoot_image *boot,
                         goto out;
                     }
 #else
-                    wb_flash_write(swap, len, delta_blk, ret);
+                    int wr_ret;
+                    wr_ret = wb_flash_write(swap, len, delta_blk, ret);
+                    if (wr_ret < 0) {
+                        ret = wr_ret;
+                        goto out;
+                    }
 #endif
                     len += ret;
                 } else if (ret == 0) {
