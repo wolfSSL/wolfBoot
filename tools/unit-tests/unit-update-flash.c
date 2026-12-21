@@ -453,9 +453,19 @@ static void prepare_flash(void)
     ret = mmap_file("/tmp/wolfboot-unit-swap.bin", (void *)MOCK_ADDRESS_SWAP,
             WOLFBOOT_SECTOR_SIZE, NULL);
     ck_assert(ret >= 0);
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+    ret = mmap_file("/tmp/wolfboot-unit-diag.bin",
+            (void *)(uintptr_t)WOLFBOOT_DIAGNOSTICS_ADDRESS,
+            WOLFBOOT_DIAGNOSTICS_SECTORS * WOLFBOOT_SECTOR_SIZE, NULL);
+    ck_assert(ret >= 0);
+#endif
     hal_flash_unlock();
     hal_flash_erase(WOLFBOOT_PARTITION_BOOT_ADDRESS, WOLFBOOT_PARTITION_SIZE);
     hal_flash_erase(WOLFBOOT_PARTITION_UPDATE_ADDRESS, WOLFBOOT_PARTITION_SIZE);
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+    hal_flash_erase(WOLFBOOT_DIAGNOSTICS_ADDRESS,
+        WOLFBOOT_DIAGNOSTICS_SECTORS * WOLFBOOT_SECTOR_SIZE);
+#endif
     hal_flash_lock();
 #ifdef CUSTOM_PARTITION_TRAILER
     memset(mock_trailer, 0xFF, sizeof(mock_trailer));
@@ -467,6 +477,10 @@ static void cleanup_flash(void)
     munmap((void *)MOCK_ADDRESS_UPDATE, WOLFBOOT_PARTITION_SIZE);
     munmap((void *)MOCK_ADDRESS_BOOT, WOLFBOOT_PARTITION_SIZE);
     munmap((void *)MOCK_ADDRESS_SWAP, WOLFBOOT_SECTOR_SIZE);
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+    munmap((void *)(uintptr_t)WOLFBOOT_DIAGNOSTICS_ADDRESS,
+        WOLFBOOT_DIAGNOSTICS_SECTORS * WOLFBOOT_SECTOR_SIZE);
+#endif
 }
 
 /* Write the boot trailer: state byte followed by the 4-byte magic */
@@ -1181,6 +1195,9 @@ START_TEST (test_fallback_iv_image_roundtrips)
 }
 END_TEST
 
+/* These tests call wolfBoot_swap_and_final_erase(), which only the standard
+ * trailer uses */
+#ifndef CUSTOM_PARTITION_TRAILER
 #ifdef CUSTOM_ENCRYPT_KEY
 /* The final swap must not stage the custom-provider key in plaintext in
  * the BOOT staging sector: the provider holds the key across the trailer
@@ -1255,6 +1272,7 @@ START_TEST (test_final_swap_key_persist_failure)
 }
 END_TEST
 #endif
+#endif /* !CUSTOM_PARTITION_TRAILER */
 
 static int buf_is_zero(const uint8_t *buf, size_t len)
 {
@@ -1584,6 +1602,11 @@ START_TEST (test_custom_trailer_rollback_power_cut)
     int cut;
     int done = 0;
     uint8_t st;
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+    struct wolfBoot_failure_record rec;
+    int final_step_started;
+    int swap_cuts = 0;
+#endif
 
     for (cut = 1; !done; cut++) {
         reset_mock_stats();
@@ -1603,6 +1626,18 @@ START_TEST (test_custom_trailer_rollback_power_cut)
             locked = ext_locked = 1;
         }
         trailer_cut_countdown = 0;
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+        /* The final step first sets UPDATE to FINAL_ROLLBACK, then BOOT to
+         * SUCCESS. If the trailers have neither state after the power cut,
+         * the final step has written nothing yet. */
+        final_step_started = !done &&
+            (((wolfBoot_get_partition_state(PART_UPDATE, &st) == 0) &&
+              (st == IMG_STATE_FINAL_ROLLBACK)) ||
+             ((wolfBoot_get_partition_state(PART_BOOT, &st) == 0) &&
+              (st == IMG_STATE_SUCCESS)));
+        if (!done && !final_step_started)
+            swap_cuts++;
+#endif
         if (!done)
             wolfBoot_start();
         ck_assert_msg(!wolfBoot_panicked, "cut %d: panic", cut);
@@ -1614,9 +1649,36 @@ START_TEST (test_custom_trailer_rollback_power_cut)
         wolfBoot_start();
         ck_assert_msg(wolfBoot_current_firmware_version() == 1,
             "cut %d: rejected image reinstalled", cut);
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+        /* When the final step has written something, the next boot only
+         * completes the final step and does not write the record: there can
+         * be no record. Otherwise the next boot restarts or resumes the swap
+         * and writes the record. Without a power cut, the rollback writes
+         * it. */
+        if (final_step_started) {
+            ck_assert_msg(wolfBoot_get_failure_count() <= 1,
+                "cut %d: %d records", cut, wolfBoot_get_failure_count());
+        }
+        else {
+            ck_assert_msg(wolfBoot_get_failure_count() == 1,
+                "cut %d: %d records", cut, wolfBoot_get_failure_count());
+        }
+        /* The record has the version of the image that failed, not of the
+         * image restored to BOOT */
+        if (wolfBoot_get_failure_count() == 1) {
+            ck_assert_int_eq(wolfBoot_get_failure(0, &rec), 0);
+            ck_assert_uint_eq(rec.phase, WOLFBOOT_FAILURE_PHASE_ROLLBACK);
+            ck_assert_msg(rec.fw_version == 2, "cut %d: recorded version %u",
+                cut, rec.fw_version);
+        }
+#endif
         cleanup_flash();
     }
     ck_assert_int_gt(cut, 2);
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+    /* Some power cuts came before the final step wrote anything */
+    ck_assert_int_gt(swap_cuts, 0);
+#endif
 }
 END_TEST
 #endif
@@ -2048,6 +2110,41 @@ START_TEST (test_update_then_rollback_smaller)
     roundtrip_run(TEST_SIZE_SMALL / 2);
 }
 END_TEST
+
+#if !defined(DISABLE_BACKUP) && defined(WOLFBOOT_PERSIST_FAILURE_STATUS)
+/* The rollback of an image that never confirmed is recorded once, with the
+ * version of that image */
+START_TEST (test_rollback_records_failure)
+{
+    struct wolfBoot_failure_record rec;
+
+    reset_mock_stats();
+    prepare_flash();
+    add_payload(PART_BOOT, 1, TEST_SIZE_SMALL);
+    add_payload(PART_UPDATE, 2, TEST_SIZE_SMALL);
+    wolfBoot_update_trigger();
+    wolfBoot_start();
+    ck_assert(!wolfBoot_panicked);
+    ck_assert_uint_eq(wolfBoot_current_firmware_version(), 2);
+    ck_assert_int_eq(wolfBoot_get_failure_count(), 0);
+    /* v2 not confirmed: this boot rolls back */
+    wolfBoot_start();
+    ck_assert(!wolfBoot_panicked);
+    ck_assert_uint_eq(wolfBoot_current_firmware_version(), 1);
+    ck_assert_int_eq(wolfBoot_get_failure_count(), 1);
+    ck_assert_int_eq(wolfBoot_get_failure(0, &rec), 0);
+    ck_assert_uint_eq(rec.phase, WOLFBOOT_FAILURE_PHASE_ROLLBACK);
+    ck_assert_uint_eq(rec.cause, WOLFBOOT_FAILURE_CAUSE_NOT_CONFIRMED);
+    ck_assert_uint_eq(rec.partition, PART_BOOT);
+    ck_assert_uint_eq(rec.fw_version, 2);
+    /* The restored image is confirmed: nothing more to record */
+    wolfBoot_start();
+    ck_assert_uint_eq(wolfBoot_current_firmware_version(), 1);
+    ck_assert_int_eq(wolfBoot_get_failure_count(), 1);
+    cleanup_flash();
+}
+END_TEST
+#endif
 
 #if !defined(DISABLE_BACKUP) && !defined(DELTA_UPDATES) && \
     !defined(EXT_ENCRYPTED) && !defined(CUSTOM_PARTITION_TRAILER)
@@ -3714,11 +3811,13 @@ Suite *wolfboot_suite(void)
 #ifdef EXT_ENCRYPTED
     tcase_add_test(fallback_verify, test_fallback_image_verification_rejects_corruption);
     tcase_add_test(fallback_verify, test_fallback_iv_image_roundtrips);
+#ifndef CUSTOM_PARTITION_TRAILER
 #ifdef CUSTOM_ENCRYPT_KEY
     tcase_add_test(fallback_verify, test_final_swap_custom_key_not_staged);
 #else
     tcase_add_test(fallback_verify, test_final_swap_key_read_failure);
     tcase_add_test(fallback_verify, test_final_swap_key_persist_failure);
+#endif
 #endif
     tcase_add_test(fallback_verify, test_enc_handoff_wipes_cipher_context);
 #ifdef CUSTOM_ENCRYPT_KEY
@@ -3806,6 +3905,9 @@ Suite *wolfboot_suite(void)
     tcase_add_test(emergency_rollback, test_update_then_rollback_larger);
     tcase_add_test(emergency_rollback, test_update_then_rollback_smaller);
 #endif
+#if !defined(DISABLE_BACKUP) && defined(WOLFBOOT_PERSIST_FAILURE_STATUS)
+    tcase_add_test(emergency_rollback, test_rollback_records_failure);
+#endif
 #if !defined(DISABLE_BACKUP) && !defined(DELTA_UPDATES) && \
     !defined(EXT_ENCRYPTED) && !defined(CUSTOM_PARTITION_TRAILER)
     tcase_add_test(power_cut, test_update_power_cut_rolls_back);
@@ -3859,11 +3961,13 @@ Suite *wolfboot_suite(void)
 #ifdef EXT_ENCRYPTED
     tcase_add_test(fallback_verify, test_fallback_image_verification_rejects_corruption);
     tcase_add_test(fallback_verify, test_fallback_iv_image_roundtrips);
+#ifndef CUSTOM_PARTITION_TRAILER
 #ifdef CUSTOM_ENCRYPT_KEY
     tcase_add_test(fallback_verify, test_final_swap_custom_key_not_staged);
 #else
     tcase_add_test(fallback_verify, test_final_swap_key_read_failure);
     tcase_add_test(fallback_verify, test_final_swap_key_persist_failure);
+#endif
 #endif
     tcase_add_test(fallback_verify, test_enc_handoff_wipes_cipher_context);
 #ifdef CUSTOM_ENCRYPT_KEY
