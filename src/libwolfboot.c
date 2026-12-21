@@ -1462,9 +1462,13 @@ static uint8_t* RAMFUNCTION get_trailer_at(uint8_t part, uint32_t at)
 #if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
     !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
     if ((part == PART_UPDATE) && (at >= 2) && FLAGS_UPDATE_SECTOR_EXT()) {
-        ext_flash_check_read(PART_UPDATE_SECTOR_ENDFLAGS -
-            (sizeof(uint32_t) + at), (void *)&ext_cache,
-            sizeof(uint32_t));
+        /* A stale ext_cache would report another sector's progress, so a
+         * short or failed read must surface as an error. */
+        if (ext_flash_check_read(PART_UPDATE_SECTOR_ENDFLAGS -
+                (sizeof(uint32_t) + at), (void *)&ext_cache,
+                sizeof(uint32_t)) != (int)sizeof(uint32_t)) {
+            return NULL;
+        }
         return (uint8_t *)&ext_cache;
     }
 #endif
@@ -1517,16 +1521,37 @@ static uint8_t* RAMFUNCTION get_trailer_at(uint8_t part, uint32_t at)
  * @param[in] at Address offset.
  * @param[in] val New value to set in the trailer.
  */
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
+    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+/**
+ * @brief Write an UPDATE sector-flag byte kept in external flash.
+ *
+ * Uses ext_cache and a 32-bit write, like the other external trailer writes,
+ * but reports the result so a failed flag write can abort the update.
+ *
+ * @param[in] at Trailer offset (>= 2).
+ * @param[in] val New value of the flag byte.
+ * @return 0 on success, -1 on failure.
+ */
+static int RAMFUNCTION set_update_sector_trailer_ext(uint32_t at, uint8_t val)
+{
+    ext_cache &= ~0xFF;
+    ext_cache |= val;
+    if (ext_flash_check_write(PART_UPDATE_SECTOR_ENDFLAGS -
+            (sizeof(uint32_t) + at), (void *)&ext_cache,
+            sizeof(uint32_t)) < 0) {
+        return -1;
+    }
+    return 0;
+}
+#endif
+
 static void RAMFUNCTION set_trailer_at(uint8_t part, uint32_t at, uint8_t val)
 {
 #if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
     !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
     if ((part == PART_UPDATE) && (at >= 2) && FLAGS_UPDATE_SECTOR_EXT()) {
-        ext_cache &= ~0xFF;
-        ext_cache |= val;
-        ext_flash_check_write(PART_UPDATE_SECTOR_ENDFLAGS -
-            (sizeof(uint32_t) + at), (void *)&ext_cache,
-            sizeof(uint32_t));
+        (void)set_update_sector_trailer_ext(at, val);
         return;
     }
 #endif
@@ -1646,10 +1671,17 @@ static void RAMFUNCTION set_partition_state(uint8_t part, uint8_t val)
  *
  * @param[in] pos Update sector position.
  * @param[in] val New flags value to set.
+ * @return 0 on success, -1 on failure.
  */
-static void RAMFUNCTION set_update_sector_flags(uint32_t pos, uint8_t val)
+static int RAMFUNCTION set_update_sector_flags(uint32_t pos, uint8_t val)
 {
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
+    !defined(WOLFBOOT_SECTOR_FLAGS_HOME) && !defined(MOCK_PARTITION_TRAILER)
+    if (FLAGS_UPDATE_SECTOR_EXT())
+        return set_update_sector_trailer_ext(2 + pos, val);
+#endif
     set_trailer_at(PART_UPDATE, 2 + pos, val);
+    return 0;
 }
 
 /**
@@ -1658,7 +1690,8 @@ static void RAMFUNCTION set_update_sector_flags(uint32_t pos, uint8_t val)
  * This function retrieves the flags of an update sector in a fixed partition.
  *
  * @param[in] pos Update sector position.
- * @return Pointer to the flags of the update sector.
+ * @return Pointer to the flags of the update sector, or NULL if they could
+ *         not be read.
  */
 static uint8_t* RAMFUNCTION get_update_sector_flags(uint32_t pos)
 {
@@ -1717,12 +1750,14 @@ int RAMFUNCTION wolfBoot_set_update_sector_flag(uint16_t sector,
         set_partition_magic(PART_UPDATE);
 
     flags = get_update_sector_flags(pos);
+    if (flags == NULL)
+        return -1;
     if (sector == (pos << 1))
         fl_value = (*flags & 0xF0) | (newflag & 0x0F);
     else
         fl_value = ((newflag & 0x0F) << 4) | (*flags & 0x0F);
-    if (fl_value != *flags)
-        set_update_sector_flags(pos, fl_value);
+    if ((fl_value != *flags) && (set_update_sector_flags(pos, fl_value) < 0))
+        return -1;
     return 0;
 }
 #endif /* WOLFBOOT_FIXED_PARTITIONS */
@@ -1761,7 +1796,8 @@ int RAMFUNCTION wolfBoot_get_partition_state(uint8_t part, uint8_t *st)
  *
  * @param[in] sector Sector number.
  * @param[out] flag Nibble (4-bits) for sector flags
- * @return 0 on success, -1 on failure.
+ * @return 0 on success, -1 if the UPDATE partition has no trailer magic,
+ *         WOLFBOOT_SECTOR_FLAG_EIO if the flags could not be read.
  */
 int wolfBoot_get_update_sector_flag(uint16_t sector, uint8_t *flag)
 {
@@ -1772,6 +1808,8 @@ int wolfBoot_get_update_sector_flag(uint16_t sector, uint8_t *flag)
     if (*magic != WOLFBOOT_MAGIC_TRAIL)
         return -1;
     flags = get_update_sector_flags(pos);
+    if (flags == NULL)
+        return WOLFBOOT_SECTOR_FLAG_EIO;
     if (sector == (pos << 1))
         *flag = *flags & 0x0F;
     else

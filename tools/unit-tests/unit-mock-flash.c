@@ -57,6 +57,9 @@ static jmp_buf mock_powercut_jmp;
 static int hal_flash_write_fail_ret = -1;
 static int hal_flash_erase_fail;
 static int hal_flash_erase_fail_ret = -1;
+/* When set, the next ext_flash_erase() at this address fails and the hook
+ * clears itself */
+static uintptr_t ext_flash_erase_fail_addr = 0;
 
 /* Returns how much of an operation of len bytes runs before the cut, from
  * *skip bytes into it */
@@ -455,6 +458,11 @@ void hal_prepare_boot(void)
 int ext_flash_erase(uintptr_t address, int len)
 {
     int skip;
+    if ((ext_flash_erase_fail_addr != 0) &&
+            (address == ext_flash_erase_fail_addr)) {
+        ext_flash_erase_fail_addr = 0;
+        return -1;
+    }
     len = mock_powercut_len((uintptr_t)address, len, &skip);
     address += skip;
 #ifdef PART_BOOT_EXT
@@ -544,12 +552,16 @@ uintptr_t mock_ext_flash_short_addr = 0;
 uintptr_t mock_max_read_addr = 0;
 int mock_max_read_len = 0;
 
+/* Number of ext_flash_read() calls */
+int mock_ext_flash_read_count = 0;
+
 int ext_flash_read(uintptr_t address, uint8_t *data, int len)
 {
     int i;
     int ret = len;
     uint8_t *a = (uint8_t *)address;
 
+    mock_ext_flash_read_count++;
     if (mock_ext_flash_short_len == len && mock_ext_flash_short_bytes > 0 &&
             (mock_ext_flash_short_addr == 0 ||
              mock_ext_flash_short_addr == address))
