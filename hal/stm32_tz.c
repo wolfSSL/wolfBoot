@@ -50,7 +50,7 @@
     #error "DUALBANK_SWAP with TrustZone is not supported on this target"
 #endif
 
-#if defined (__ARM_FEATURE_CMSE) && (__ARM_FEATURE_CMSE == 3U) && (!defined(FLAGS_HOME) || !defined(DISABLE_BACKUP))
+#if defined (__ARM_FEATURE_CMSE) && (__ARM_FEATURE_CMSE == 3U) && (!defined(WOLFBOOT_PARTITION_FLAGS_HOME) || !defined(DISABLE_BACKUP))
 
 
 static void RAMFUNCTION hal_flash_nonsecure_unlock(void)

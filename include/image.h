@@ -1736,13 +1736,16 @@ int wolfBoot_open_self_address(struct wolfBoot_image *img, uint8_t *hdr,
 int wolfBoot_verify_integrity(struct wolfBoot_image *img);
 int wolfBoot_verify_authenticity(struct wolfBoot_image *img);
 int wolfBoot_set_partition_state(uint8_t part, uint8_t newst);
+/* Returned by wolfBoot_get_update_sector_flag() when the sector flags could
+ * not be read. Unlike -1 (no UPDATE trailer), it must abort the update. */
+#define WOLFBOOT_SECTOR_FLAG_EIO (-2)
 int wolfBoot_get_update_sector_flag(uint16_t sector, uint8_t *flag);
 int wolfBoot_set_update_sector_flag(uint16_t sector, uint8_t newflag);
 #ifdef WOLFBOOT_COMPRESSED_UPDATE
 int wolfBoot_image_compression(struct wolfBoot_image *img,
     uint32_t *uncompressed_sz, uint32_t *window_bits);
 #endif
-#if defined(FLAGS_HOME) && defined(NVM_FLASH_WRITEONCE) && \
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && defined(NVM_FLASH_WRITEONCE) && \
     !defined(EXT_ENCRYPTED) && !defined(PART_BOOT_EXT)
 /* The UPDATE flags share the BOOT trailer: a swap ends in one trailer write */
 #define WOLFBOOT_SHARED_TRAILER

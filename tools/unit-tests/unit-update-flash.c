@@ -165,10 +165,10 @@ static int update_part_write(uintptr_t addr, const void *buf, int len)
 }
 
 /* The UPDATE flags are in internal flash without EXT_FLASH, and with
- * FLAGS_HOME, which keeps them in the BOOT trailer */
+ * FLAGS_HOME or PARTITION_FLAGS_HOME, which keep them in the BOOT trailer */
 static void update_flags_unlock(void)
 {
-#if defined(FLAGS_HOME) || !defined(EXT_FLASH)
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) || !defined(EXT_FLASH)
     hal_flash_unlock();
 #else
     ext_flash_unlock();
@@ -177,14 +177,14 @@ static void update_flags_unlock(void)
 
 static void update_flags_lock(void)
 {
-#if defined(FLAGS_HOME) || !defined(EXT_FLASH)
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) || !defined(EXT_FLASH)
     hal_flash_lock();
 #else
     ext_flash_lock();
 #endif
 }
 
-#ifdef FLAGS_HOME
+#ifdef WOLFBOOT_PARTITION_FLAGS_HOME
 /* The BOOT trailer also holds the UPDATE flags, which a refused resume clears */
 #define BOOT_IMAGE_AREA (WOLFBOOT_PARTITION_SIZE - 2 * WOLFBOOT_SECTOR_SIZE)
 #else
@@ -240,6 +240,7 @@ static int mock_get_encrypt_key_ret = 0;
 static int mock_set_encrypt_key_ret = 0;
 static int mock_set_encrypt_key_calls = 0;
 static int mock_erase_encrypt_key_calls = 0;
+static uint8_t mock_set_encrypt_key_last[ENCRYPT_KEY_SIZE];
 
 int wolfBoot_get_encrypt_key(uint8_t *k, uint8_t *nonce)
 {
@@ -257,8 +258,9 @@ int wolfBoot_get_encrypt_key(uint8_t *k, uint8_t *nonce)
 
 int wolfBoot_set_encrypt_key(const uint8_t *key, const uint8_t *nonce)
 {
-    (void)key;
     (void)nonce;
+    if (key != NULL)
+        memcpy(mock_set_encrypt_key_last, key, ENCRYPT_KEY_SIZE);
     mock_set_encrypt_key_calls++;
     return mock_set_encrypt_key_ret;
 }
@@ -369,6 +371,7 @@ static void reset_mock_stats(void)
     mock_set_encrypt_key_ret = 0;
     mock_set_encrypt_key_calls = 0;
     mock_erase_encrypt_key_calls = 0;
+    memset(mock_set_encrypt_key_last, 0, sizeof(mock_set_encrypt_key_last));
 #endif
 #ifndef ARCH_SIM
     wolfBoot_panicked = 0;
@@ -1150,8 +1153,7 @@ END_TEST
 START_TEST (test_final_swap_propagates_encrypt_key_persist_failure)
 {
     int ret;
-    int erase_len = WOLFBOOT_SECTOR_SIZE;
-    uintptr_t tmp_boot_pos = WOLFBOOT_PARTITION_SIZE - erase_len -
+    uintptr_t tmp_boot_pos = WOLFBOOT_PARTITION_SIZE - TRAILER_LEN -
         WOLFBOOT_SECTOR_SIZE;
     uint32_t tmp_buffer[TRAILER_OFFSET_WORDS + 1];
 
@@ -1198,6 +1200,93 @@ START_TEST (test_final_swap_propagates_encrypt_key_read_failure)
     cleanup_flash();
 }
 END_TEST
+
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
+    !defined(WOLFBOOT_SECTOR_FLAGS_HOME) && defined(CUSTOM_ENCRYPT_KEY)
+/* A reset after the BOOT trailer clear erased FINAL_FLAGS, but before the
+ * key restore, leaves only the staging magic and key in internal flash.
+ * The resume must restore that key without redoing the backup to SWAP. */
+START_TEST (test_pfh_enc_resume_after_boot_trailer_clear)
+{
+    int ret;
+    int i;
+    uint8_t st = 0;
+    uintptr_t tmp_boot_pos = WOLFBOOT_PARTITION_SIZE - TRAILER_LEN -
+        WOLFBOOT_SECTOR_SIZE;
+    uint32_t tmp_buffer[TRAILER_OFFSET_WORDS + 1];
+    uint8_t *key_record = (uint8_t *)tmp_buffer;
+    uint8_t swap_pattern[WOLFBOOT_SECTOR_SIZE];
+    uint32_t staged_word;
+
+    reset_mock_stats();
+    prepare_flash();
+
+    add_payload(PART_BOOT, 1, TEST_SIZE_SMALL);
+    add_payload(PART_UPDATE, 2, TEST_SIZE_SMALL);
+
+    /* SWAP holds the backup of the last BOOT sector */
+    memset(swap_pattern, 0x5A, sizeof(swap_pattern));
+    hal_flash_unlock();
+    hal_flash_erase(WOLFBOOT_PARTITION_SWAP_ADDRESS, WOLFBOOT_SECTOR_SIZE);
+    hal_flash_write(WOLFBOOT_PARTITION_SWAP_ADDRESS, swap_pattern,
+        WOLFBOOT_SECTOR_SIZE);
+
+    for (i = 0; i < ENCRYPT_KEY_SIZE + ENCRYPT_NONCE_SIZE; i++)
+        key_record[i] = (uint8_t)(0x40 + i);
+    tmp_buffer[TRAILER_OFFSET_WORDS] = WOLFBOOT_MAGIC_TRAIL;
+    hal_flash_write(WOLFBOOT_PARTITION_BOOT_ADDRESS + tmp_boot_pos,
+        (const uint8_t *)tmp_buffer, sizeof(tmp_buffer));
+    hal_flash_lock();
+
+    /* BOOT trailer erased: no FINAL_FLAGS left */
+    if (wolfBoot_get_partition_state(PART_UPDATE, &st) == 0)
+        ck_assert_uint_ne(st, IMG_STATE_FINAL_FLAGS);
+
+    ret = wolfBoot_swap_and_final_erase(1, 0);
+
+    ck_assert_int_eq(ret, 0);
+    ck_assert_int_eq(mock_set_encrypt_key_calls, 1);
+    ck_assert_mem_eq(mock_set_encrypt_key_last, key_record, ENCRYPT_KEY_SIZE);
+    ck_assert_int_eq(wolfBoot_get_partition_state(PART_BOOT, &st), 0);
+    ck_assert_uint_eq(st, IMG_STATE_TESTING);
+    memcpy(&staged_word, (void *)(WOLFBOOT_PARTITION_BOOT_ADDRESS +
+        tmp_boot_pos + TRAILER_OFFSET_WORDS * sizeof(uint32_t)),
+        sizeof(staged_word));
+    ck_assert_uint_ne(staged_word, WOLFBOOT_MAGIC_TRAIL);
+    ck_assert_mem_eq((void *)WOLFBOOT_PARTITION_SWAP_ADDRESS, swap_pattern,
+        WOLFBOOT_SECTOR_SIZE);
+
+    cleanup_flash();
+}
+END_TEST
+
+/* Without FINAL_FLAGS or a staging magic, the resume check on an ordinary
+ * boot must not touch external flash or the partitions. */
+START_TEST (test_pfh_enc_ordinary_boot_skips_ext_flash)
+{
+    int ret;
+    int erased_before;
+
+    reset_mock_stats();
+    prepare_flash();
+
+    add_payload(PART_BOOT, 1, TEST_SIZE_SMALL);
+    add_payload(PART_UPDATE, 2, TEST_SIZE_SMALL);
+
+    erased_before = erased_boot + erased_update + erased_swap;
+    mock_ext_flash_read_count = 0;
+    ret = wolfBoot_swap_and_final_erase(1, 0);
+
+    ck_assert_int_eq(ret, -1);
+    ck_assert_int_eq(mock_ext_flash_read_count, 0);
+    ck_assert_int_eq(mock_set_encrypt_key_calls, 0);
+    ck_assert_int_eq(erased_boot + erased_update + erased_swap,
+        erased_before);
+
+    cleanup_flash();
+}
+END_TEST
+#endif
 #endif
 
 /* A failed backup copy must abort the final swap before the update
@@ -1532,10 +1621,19 @@ START_TEST (test_sunnyday_noupdate)
     reset_mock_stats();
     prepare_flash();
     add_payload(PART_BOOT, 1, TEST_SIZE_SMALL);
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
+    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+    mock_max_read_len = 0;
+    mock_max_read_addr = 0;
+#endif
     wolfBoot_start();
     ck_assert(!wolfBoot_panicked);
     ck_assert(wolfBoot_staged_ok);
     ck_assert(wolfBoot_current_firmware_version() == 1);
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
+    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+    ck_assert_int_eq(mock_max_read_len, 0);
+#endif
 #ifndef TZEN
     ck_assert_int_eq(mock_flash_protect_called, 1);
     ck_assert_uint_eq((uintptr_t)mock_flash_protect_addr,
@@ -1546,6 +1644,97 @@ START_TEST (test_sunnyday_noupdate)
 
 }
 END_TEST
+
+/* The application-side update trigger must only record the pending state.
+ * It must not depend on reading or erasing the per-sector progress flags,
+ * wherever they are stored: an application without a working external
+ * flash driver must still be able to request an update. */
+START_TEST (test_update_trigger_ignores_external_flags)
+{
+    uint8_t state;
+    uintptr_t sector_flag_addr = PART_UPDATE_SECTOR_ENDFLAGS -
+        (sizeof(uint32_t) + 2);
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
+    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+    uint8_t stale_flag = (uint8_t)~WOLFBOOT_EXT_FLAGS_ERASED;
+#endif
+
+    reset_mock_stats();
+    prepare_flash();
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
+    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+    *(volatile uint8_t *)sector_flag_addr = stale_flag;
+#endif
+    /* Sector-flag reads are 4 bytes wide */
+    mock_ext_flash_short_len = (int)sizeof(uint32_t);
+    mock_ext_flash_short_bytes = 1;
+    mock_ext_flash_short_addr = sector_flag_addr;
+    mock_ext_flash_read_count = 0;
+
+    wolfBoot_update_trigger();
+
+    mock_ext_flash_short_len = 0;
+    mock_ext_flash_short_bytes = 0;
+    mock_ext_flash_short_addr = 0;
+#ifdef WOLFBOOT_PARTITION_FLAGS_HOME
+    /* The partition state is internal, so external flash is not read */
+    ck_assert_int_eq(mock_ext_flash_read_count, 0);
+#endif
+    ck_assert_int_eq(wolfBoot_get_partition_state(PART_UPDATE, &state), 0);
+    ck_assert_uint_eq(state, IMG_STATE_UPDATING);
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
+    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+    ck_assert_uint_eq(*(volatile uint8_t *)sector_flag_addr, stale_flag);
+#endif
+    cleanup_flash();
+}
+END_TEST
+
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
+    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+START_TEST (test_partition_flags_home_sector_flags_in_update_trailer)
+{
+    uint8_t flag;
+    uint8_t state;
+    uintptr_t external_flag_addr = PART_UPDATE_SECTOR_ENDFLAGS -
+        (sizeof(uint32_t) + 2);
+    uintptr_t internal_flag_addr;
+    uint8_t external_swapping = SECT_FLAG_SWAPPING;
+    uint8_t expected_byte;
+
+    reset_mock_stats();
+    prepare_flash();
+
+    wolfBoot_update_trigger();
+    ck_assert_int_eq(wolfBoot_get_partition_state(PART_UPDATE, &state), 0);
+    ck_assert_uint_eq(state, IMG_STATE_UPDATING);
+    ck_assert_int_eq(wolfBoot_get_update_sector_flag(0, &flag), 0);
+    ck_assert_uint_eq(flag, SECT_FLAG_NEW);
+
+#ifdef WOLFBOOT_SECTOR_FLAGS_CONVERT
+    external_swapping = (uint8_t)(~external_swapping) & 0x0F;
+#endif
+    expected_byte = (WOLFBOOT_EXT_FLAGS_ERASED & 0xF0) |
+        external_swapping;
+    ext_flash_unlock();
+    wolfBoot_set_update_sector_flag(0, SECT_FLAG_SWAPPING);
+    ext_flash_lock();
+    ck_assert_int_eq(wolfBoot_get_update_sector_flag(0, &flag), 0);
+    ck_assert_uint_eq(flag, SECT_FLAG_SWAPPING);
+    ck_assert_uint_eq(*(volatile uint8_t *)external_flag_addr, expected_byte);
+
+    internal_flag_addr = PART_UPDATE_ENDFLAGS - (sizeof(uint32_t) + 2);
+    ck_assert_uint_eq(*(volatile uint8_t *)internal_flag_addr,
+        FLASH_BYTE_ERASED);
+    ck_assert_uint_eq(*(volatile uint8_t *)(internal_flag_addr -
+        WOLFBOOT_SECTOR_SIZE), FLASH_BYTE_ERASED);
+    ck_assert_int_eq(wolfBoot_get_partition_state(PART_UPDATE, &state), 0);
+    ck_assert_uint_eq(state, IMG_STATE_UPDATING);
+
+    cleanup_flash();
+}
+END_TEST
+#endif
 
 #ifdef WOLFBOOT_HOOK_BOOT
 START_TEST (test_hook_mutation_triggers_final_sanity_check)
@@ -1693,6 +1882,98 @@ START_TEST (test_update_resume_from_backup_flag)
 }
 END_TEST
 #endif /* PART_SWAP_EXT */
+
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
+    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+/* Make the 4-byte external read of the sector-flag byte at trailer offset
+ * 'at' short, or restore full reads when 'at' is 0. */
+static void sector_flag_read_fail(uint32_t at)
+{
+    mock_ext_flash_short_len = (at != 0) ? (int)sizeof(uint32_t) : 0;
+    mock_ext_flash_short_bytes = (at != 0) ? 1 : 0;
+    mock_ext_flash_short_addr = (at != 0) ?
+        (uintptr_t)(PART_UPDATE_SECTOR_ENDFLAGS - (sizeof(uint32_t) + at)) : 0;
+}
+
+/* An unreadable external sector flag must abort the update instead of being
+ * taken from a stale cache: a stale NEW would redo a sector whose backup was
+ * already overwritten. The flag byte of sectors 0/1 is at trailer offset 2. */
+START_TEST (test_update_aborts_on_sector_flag_read_error)
+{
+    uint8_t flag = SECT_FLAG_NEW;
+    uint32_t total_size = TEST_SIZE_SMALL + IMAGE_HEADER_SIZE;
+
+    reset_mock_stats();
+    resume_setup();
+    sector_flag_read_fail(2);
+    ck_assert_int_eq(wolfBoot_get_update_sector_flag(0, &flag),
+        WOLFBOOT_SECTOR_FLAG_EIO);
+    ck_assert_int_lt(wolfBoot_update(0), 0);
+    ck_assert_int_eq(memcmp((const void *)(uintptr_t)
+        WOLFBOOT_PARTITION_BOOT_ADDRESS, resume_boot_snap, total_size), 0);
+    sector_flag_read_fail(0);
+    ck_assert_int_ge(wolfBoot_update(0), 0);
+    resume_verify();
+}
+END_TEST
+
+/* The same error in the middle of the swap stops before sector 2, whose flag
+ * byte is at trailer offset 3, and the swap resumes from there. */
+START_TEST (test_update_resumes_after_sector_flag_read_error)
+{
+    uint8_t flag = SECT_FLAG_NEW;
+
+    reset_mock_stats();
+    resume_setup();
+    sector_flag_read_fail(3);
+    ck_assert_int_lt(wolfBoot_update(0), 0);
+    sector_flag_read_fail(0);
+    ck_assert_int_eq(wolfBoot_get_update_sector_flag(1, &flag), 0);
+    ck_assert_int_eq(flag, SECT_FLAG_UPDATED);
+    ck_assert_int_eq(wolfBoot_get_update_sector_flag(2, &flag), 0);
+    ck_assert_int_eq(flag, SECT_FLAG_NEW);
+    ck_assert_int_ge(wolfBoot_update(0), 0);
+    resume_verify();
+}
+END_TEST
+
+/* The external sector flags are erased while FINAL_FLAGS still records the
+ * final phase. If that erase fails, BOOT is not committed and the next boot
+ * resumes the final erase instead of keeping stale flags. */
+START_TEST (test_final_flags_kept_on_sector_flags_erase_error)
+{
+    uint8_t state = 0;
+    uint8_t trailer[TRAILER_LEN];
+    uint8_t erased[TRAILER_LEN];
+
+    reset_mock_stats();
+    resume_setup();
+    ext_flash_erase_fail_addr = WOLFBOOT_PARTITION_UPDATE_ADDRESS +
+        WOLFBOOT_PARTITION_UPDATE_SIZE - TRAILER_LEN;
+    ck_assert_int_lt(wolfBoot_update(0), 0);
+    ck_assert_uint_eq(ext_flash_erase_fail_addr, 0);
+    ck_assert_int_eq(wolfBoot_get_partition_state(PART_UPDATE, &state), 0);
+    ck_assert_int_eq(state, IMG_STATE_FINAL_FLAGS);
+    ck_assert((wolfBoot_get_partition_state(PART_BOOT, &state) != 0) ||
+        (state != IMG_STATE_TESTING));
+
+    /* The next boot resumes the final erase */
+    ck_assert_int_eq(wolfBoot_swap_and_final_erase(1, 0), 0);
+    ck_assert_int_eq(wolfBoot_get_partition_state(PART_BOOT, &state), 0);
+    ck_assert_int_eq(state, IMG_STATE_TESTING);
+    ck_assert((wolfBoot_get_partition_state(PART_UPDATE, &state) != 0) ||
+        (state != IMG_STATE_FINAL_FLAGS));
+    /* The external sector flags are fully erased (raw read: with
+     * EXT_ENCRYPTED the check read would decrypt the erased bytes) */
+    memset(erased, WOLFBOOT_EXT_FLAGS_ERASED, sizeof(erased));
+    ck_assert_int_eq(ext_flash_read(WOLFBOOT_PARTITION_UPDATE_ADDRESS +
+        WOLFBOOT_PARTITION_UPDATE_SIZE - TRAILER_LEN, trailer, TRAILER_LEN),
+        TRAILER_LEN);
+    ck_assert_int_eq(memcmp(trailer, erased, TRAILER_LEN), 0);
+    resume_verify();
+}
+END_TEST
+#endif /* WOLFBOOT_PARTITION_FLAGS_HOME && !WOLFBOOT_SECTOR_FLAGS_HOME */
 
 #if !defined(DELTA_UPDATES) && !defined(WOLFBOOT_SKIP_BOOT_VERIFY)
 /* State after a reset right after the erase of UPDATE sector 0 in its backup
@@ -2353,7 +2634,7 @@ START_TEST (test_rollback_erase_failure_keeps_original)
 END_TEST
 
 
-#if defined(FLAGS_HOME) && defined(NVM_FLASH_WRITEONCE)
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && defined(NVM_FLASH_WRITEONCE)
 /* A power cut while the update trigger rewrites the shared trailer must not
  * lose the BOOT state held in the same trailer */
 START_TEST (test_flags_home_trigger_power_cut_keeps_boot_state)
@@ -3324,6 +3605,10 @@ Suite *wolfboot_suite(void)
     TCase *empty_panic = tcase_create("Empty partition panic test");
     TCase *sunnyday_noupdate =
         tcase_create("Sunny day test with no update available");
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
+    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+    TCase *split_flags = tcase_create("PARTITION_FLAGS_HOME storage");
+#endif
     TCase *forward_update_samesize =
         tcase_create("Forward update with same size");
     TCase *forward_update_tolarger =
@@ -3398,6 +3683,13 @@ Suite *wolfboot_suite(void)
     tcase_add_test(empty_panic, test_hook_mutation_triggers_final_sanity_check);
 #endif
     tcase_add_test(sunnyday_noupdate, test_sunnyday_noupdate);
+    tcase_add_test(sunnyday_noupdate, test_update_trigger_ignores_external_flags);
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
+    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+    tcase_add_test(split_flags,
+        test_partition_flags_home_sector_flags_in_update_trailer);
+    suite_add_tcase(s, split_flags);
+#endif
     tcase_add_test(forward_update_samesize, test_forward_update_samesize);
     tcase_add_test(forward_update_samesize, test_update_aborts_on_sector_copy_failure);
 #if !defined(DISABLE_BACKUP) && !defined(CUSTOM_PARTITION_TRAILER) && \
@@ -3422,6 +3714,15 @@ Suite *wolfboot_suite(void)
 #endif
 #if defined(PART_SWAP_EXT) && !defined(DISABLE_BACKUP)
     tcase_add_test(forward_update_samesize, test_update_resume_from_backup_flag);
+#endif
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
+    !defined(WOLFBOOT_SECTOR_FLAGS_HOME) && !defined(DISABLE_BACKUP)
+    tcase_add_test(forward_update_samesize,
+        test_update_aborts_on_sector_flag_read_error);
+    tcase_add_test(forward_update_samesize,
+        test_update_resumes_after_sector_flag_read_error);
+    tcase_add_test(forward_update_samesize,
+        test_final_flags_kept_on_sector_flags_erase_error);
 #endif
 #if !defined(DISABLE_BACKUP) && !defined(DELTA_UPDATES) && \
     !defined(WOLFBOOT_SKIP_BOOT_VERIFY)
@@ -3469,7 +3770,7 @@ Suite *wolfboot_suite(void)
     tcase_add_test(power_cut, test_rollback_power_cut_keeps_original);
     tcase_add_test(power_cut, test_rollback_to_version_zero_stays);
     tcase_add_test(power_cut, test_rollback_erase_failure_keeps_original);
-#if defined(FLAGS_HOME) && defined(NVM_FLASH_WRITEONCE)
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && defined(NVM_FLASH_WRITEONCE)
     tcase_add_test(power_cut, test_flags_home_trigger_power_cut_keeps_boot_state);
 #endif
 #ifdef WOLFBOOT_SHARED_TRAILER
@@ -3514,6 +3815,11 @@ Suite *wolfboot_suite(void)
     tcase_add_test(fallback_verify, test_final_swap_propagates_encrypt_key_persist_failure);
 #ifdef CUSTOM_ENCRYPT_KEY
     tcase_add_test(fallback_verify, test_boot_success_erases_encrypt_key);
+#endif
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
+    !defined(WOLFBOOT_SECTOR_FLAGS_HOME) && defined(CUSTOM_ENCRYPT_KEY)
+    tcase_add_test(fallback_verify, test_pfh_enc_resume_after_boot_trailer_clear);
+    tcase_add_test(fallback_verify, test_pfh_enc_ordinary_boot_skips_ext_flash);
 #endif
     tcase_add_test(encrypt_write_bounds,
         test_encrypt_write_keeps_trailing_partial_block);
