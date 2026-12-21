@@ -941,6 +941,14 @@ static void uninstall(const char *dev, const char *save, int test)
     disk_attach(dev, !test);
     if (disk_read(0, 0, sizeof(mbr), mbr) != 0)
         die("%s: cannot read the MBR", dev);
+    /* The partition layout may have changed since the backup. Check
+     * the entire restore before writing even the MBR boot code. */
+    if (mbr[510] != 0x55 || mbr[511] != 0xAA)
+        die("%s: no partition table", dev);
+    if (len / LILO_SECTOR_SIZE > first_part_lba(mbr))
+        die("%s: backup overlaps the first partition", dev);
+    if (len > disk_size)
+        die("%s: backup exceeds the device size", dev);
     memcpy(mbr, old, LILO_MBR_SIG_OFFSET);
     if (!test)
         disk_write_exact(0, mbr, sizeof(mbr));

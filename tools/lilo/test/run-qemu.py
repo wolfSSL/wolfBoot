@@ -164,6 +164,36 @@ other=/dev/sda2
     return conf
 
 
+def test_restore(lilo, backup, out):
+    with open(backup, "rb") as f:
+        saved = f.read()
+    sectors = len(saved) // 512
+    disk = os.path.join(out, "restore.img")
+    for kind, first in ((0xEE, 1), (0x83, sectors - 1), (0x83, sectors)):
+        # Change the partition layout since the backup. The final case
+        # leaves exactly enough space for the saved sectors.
+        before = bytearray(b"X" * (len(saved) + 512))
+        before[446:510] = bytes(64)
+        before[450] = kind
+        struct.pack_into("<II", before, 454, first, sectors + 1 - first)
+        before[510:512] = b"\x55\xaa"
+        for dry_run in (True, False):
+            with open(disk, "wb") as f:
+                f.write(before)
+            cmd = [lilo, "-b", disk, "-u", backup]
+            result = subprocess.run(cmd + (["-t"] if dry_run else []))
+            allowed = kind != 0xEE and first >= sectors
+            if (result.returncode == 0) != allowed:
+                raise RuntimeError("unexpected restore result for LBA %d" % first)
+            expected = before[:]
+            if allowed and not dry_run:
+                expected[:440] = saved[:440]
+                expected[512:len(saved)] = saved[512:]
+            with open(disk, "rb") as f:
+                if f.read() != expected:
+                    raise RuntimeError("restore changed unexpected disk sectors")
+
+
 class Qemu:
     accel = None
 
@@ -317,6 +347,7 @@ def main():
     conf = write_conf(args.out, disk)
     run([lilo, "-C", conf, "-v", "-s", os.path.join(args.out, "boot.save")])
     run([lilo, "-C", conf, "-q", "-v"])
+    test_restore(lilo, os.path.join(args.out, "boot.save"), args.out)
 
     for name, fn in (("default boot after timeout", scenario_default),
                      ("label typed at the prompt", scenario_typed),
