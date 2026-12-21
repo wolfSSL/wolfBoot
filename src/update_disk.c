@@ -414,6 +414,17 @@ static void disk_decrypted_header_clear(uint8_t *hdr)
     wc_ForceZero(hdr, IMAGE_HEADER_SIZE);
 }
 
+/* Wipe all disk key material: the decrypted manifest, the raw key/nonce
+ * copies, and the expanded cipher context (whose first round-key words are
+ * the key itself).  wolfBoot_panic() never returns, so a fatal exit that
+ * skips this leaves key-equivalent material in RAM until power removal. */
+static void disk_crypto_wipe_all(uint8_t *hdr)
+{
+    disk_decrypted_header_clear(hdr);
+    disk_crypto_clear();
+    disk_crypto_clear_ctx();
+}
+
 #endif /* DISK_ENCRYPT */
 
 extern int wolfBoot_get_dts_size(void *dts_addr, uint32_t capacity);
@@ -990,8 +1001,7 @@ void RAMFUNCTION wolfBoot_start(void)
 #ifdef DISK_ENCRYPT
     /* Initialize encryption - this sets up the cipher with key from storage */
     if (wolfBoot_initialize_encryption() != 0) {
-        disk_decrypted_header_clear(dec_hdr);
-        disk_crypto_clear();
+        disk_crypto_wipe_all(dec_hdr);
         wolfBoot_printf("Error initializing encryption\r\n");
 #ifdef DISK_FAILOVER_ZEROIZE
         disk_key_ok = 0;
@@ -1002,8 +1012,7 @@ void RAMFUNCTION wolfBoot_start(void)
     }
     /* Retrieve encryption key and nonce for disk decryption */
     if (wolfBoot_get_encrypt_key(disk_encrypt_key, disk_encrypt_nonce) != 0) {
-        disk_decrypted_header_clear(dec_hdr);
-        disk_crypto_clear();
+        disk_crypto_wipe_all(dec_hdr);
         wolfBoot_printf("Error getting encryption key\r\n");
 #ifdef DISK_FAILOVER_ZEROIZE
         /* The key is gone (a previous failover zeroized it): the encrypted
@@ -1022,8 +1031,7 @@ void RAMFUNCTION wolfBoot_start(void)
     ret = disk_init(BOOT_DISK);
     if (ret != 0) {
 #ifdef DISK_ENCRYPT
-        disk_decrypted_header_clear(dec_hdr);
-        disk_crypto_clear();
+        disk_crypto_wipe_all(dec_hdr);
 #endif
         wolfBoot_panic();
     }
@@ -1036,8 +1044,7 @@ void RAMFUNCTION wolfBoot_start(void)
 
     if (disk_open(BOOT_DISK) < 0) {
 #ifdef DISK_ENCRYPT
-        disk_decrypted_header_clear(dec_hdr);
-        disk_crypto_clear();
+        disk_crypto_wipe_all(dec_hdr);
 #endif
         wolfBoot_printf("Error opening disk %d\r\n", BOOT_DISK);
         wolfBoot_panic();
@@ -1133,8 +1140,7 @@ void RAMFUNCTION wolfBoot_start(void)
         failures = MAX_FAILURES;
 #else
 #ifdef DISK_ENCRYPT
-        disk_decrypted_header_clear(dec_hdr);
-        disk_crypto_clear();
+        disk_crypto_wipe_all(dec_hdr);
 #endif
 #if defined(WOLFBOOT_ANTI_ROLLBACK) && defined(WOLFBOOT_FSP)
         boot_state_on_failure(BOOT_FAIL_NO_IMAGE);
@@ -1245,8 +1251,7 @@ void RAMFUNCTION wolfBoot_start(void)
                 continue;
 #else
 #ifdef DISK_ENCRYPT
-                disk_decrypted_header_clear(dec_hdr);
-                disk_crypto_clear();
+                disk_crypto_wipe_all(dec_hdr);
 #endif
 #if defined(WOLFBOOT_ANTI_ROLLBACK) && defined(WOLFBOOT_FSP)
                 boot_state_on_failure(BOOT_FAIL_ROLLBACK);
@@ -1422,8 +1427,7 @@ void RAMFUNCTION wolfBoot_start(void)
             wolfBoot_printf("Decrypting image...");
             BENCHMARK_START();
             if ((IMAGE_HEADER_SIZE % ENCRYPT_BLOCK_SIZE) != 0) {
-                disk_decrypted_header_clear(dec_hdr);
-                disk_crypto_clear();
+                disk_crypto_wipe_all(dec_hdr);
                 wolfBoot_printf("Encrypted disk images require aligned header size\r\n");
                 wolfBoot_panic();
             }
@@ -1478,8 +1482,7 @@ void RAMFUNCTION wolfBoot_start(void)
             if ((commit_slot >= 0) && (selected == commit_slot)) {
                 if (wolfBoot_apply_confirmed_image(&os_image, 1) != 0) {
 #ifdef DISK_ENCRYPT
-                    disk_decrypted_header_clear(dec_hdr);
-                    disk_crypto_clear();
+                    disk_crypto_wipe_all(dec_hdr);
 #endif
                     wolfBoot_panic();
                     return;
@@ -1501,8 +1504,7 @@ void RAMFUNCTION wolfBoot_start(void)
 
     if (failures) {
 #ifdef DISK_ENCRYPT
-        disk_decrypted_header_clear(dec_hdr);
-        disk_crypto_clear();
+        disk_crypto_wipe_all(dec_hdr);
 #endif
         wolfBoot_printf("Unable to find a valid partition!\r\n");
 #if defined(WOLFBOOT_ANTI_ROLLBACK) && defined(WOLFBOOT_FSP)
@@ -1535,8 +1537,7 @@ void RAMFUNCTION wolfBoot_start(void)
     #endif
         if (wolfBoot_apply_confirmed_image(&os_image, confirmed) != 0) {
 #ifdef DISK_ENCRYPT
-            disk_decrypted_header_clear(dec_hdr);
-            disk_crypto_clear();
+            disk_crypto_wipe_all(dec_hdr);
 #endif
             wolfBoot_panic();
             return;
@@ -1575,6 +1576,9 @@ void RAMFUNCTION wolfBoot_start(void)
      * WOLFBOOT_SKIP_BOOT_VERIFY. Fail-secure rather than dereference it. */
     if (os_image.sha_hash == NULL) {
         wolfBoot_printf("No OS digest available to measure\r\n");
+#ifdef DISK_ENCRYPT
+        disk_crypto_wipe_all(dec_hdr);
+#endif
         wolfBoot_panic();
     }
     if (wc_InitSha256(&os_sha) != 0 ||
@@ -1582,6 +1586,9 @@ void RAMFUNCTION wolfBoot_start(void)
                         WOLFBOOT_SHA_DIGEST_SIZE) != 0 ||
         wc_Sha256Final(&os_sha, os_pcr) != 0) {
         wolfBoot_printf("Failed to re-hash the OS digest\r\n");
+#ifdef DISK_ENCRYPT
+        disk_crypto_wipe_all(dec_hdr);
+#endif
         wolfBoot_panic();
     }
     measure_ret = wolfBoot_tpm2_extend(WOLFBOOT_MEASURED_PCR_OS, os_pcr,
@@ -1590,6 +1597,9 @@ void RAMFUNCTION wolfBoot_start(void)
         /* Fail-secure, as stage1 does for its own measurement: a working
          * TPM that cannot record the OS measurement must not boot it. */
         wolfBoot_printf("Failed to measure the OS image into its PCR\r\n");
+#ifdef DISK_ENCRYPT
+        disk_crypto_wipe_all(dec_hdr);
+#endif
         wolfBoot_panic();
     }
 #endif /* WOLFBOOT_MEASURED_BOOT && WOLFBOOT_MEASURED_PCR_OS */
@@ -1620,8 +1630,7 @@ void RAMFUNCTION wolfBoot_start(void)
             if (fit_load_fpga(fit, fpga) != 0) {
                 wolfBoot_printf("FIT: FPGA load failed\r\n");
 #ifdef DISK_ENCRYPT
-                disk_decrypted_header_clear(dec_hdr);
-                disk_crypto_clear();
+                disk_crypto_wipe_all(dec_hdr);
 #endif
                 wolfBoot_panic();
             }
@@ -1635,8 +1644,7 @@ void RAMFUNCTION wolfBoot_start(void)
                 wolfBoot_printf("FIT: failed to load kernel '%s'\r\n",
                     kernel);
 #ifdef DISK_ENCRYPT
-                disk_decrypted_header_clear(dec_hdr);
-                disk_crypto_clear();
+                disk_crypto_wipe_all(dec_hdr);
 #endif
                 wolfBoot_panic();
             }
@@ -1646,8 +1654,7 @@ void RAMFUNCTION wolfBoot_start(void)
         /* The AMP hart's image comes from the same verified FIT. */
         if (mpfs_amp_load(fit) != 0) {
 #ifdef DISK_ENCRYPT
-            disk_decrypted_header_clear(dec_hdr);
-            disk_crypto_clear();
+            disk_crypto_wipe_all(dec_hdr);
 #endif
             wolfBoot_panic();
         }
@@ -1685,8 +1692,7 @@ void RAMFUNCTION wolfBoot_start(void)
                 if (wolfBoot_fit_memcpy(dts_addr, dts_ptr, dts_size) != 0) {
                     wolfBoot_printf("FIT: failed to load DTS\r\n");
 #ifdef DISK_ENCRYPT
-                    disk_decrypted_header_clear(dec_hdr);
-                    disk_crypto_clear();
+                    disk_crypto_wipe_all(dec_hdr);
 #endif
                     wolfBoot_panic();
                 }
@@ -1714,8 +1720,7 @@ void RAMFUNCTION wolfBoot_start(void)
     if (memcmp((void*)load_address, ELF_IDENT_STR, 4) == 0) {
         wolfBoot_printf("ELF payload not supported with AMP memory\r\n");
 #ifdef DISK_ENCRYPT
-        disk_decrypted_header_clear(dec_hdr);
-        disk_crypto_clear();
+        disk_crypto_wipe_all(dec_hdr);
 #endif
         wolfBoot_panic();
     }
@@ -1743,8 +1748,7 @@ void RAMFUNCTION wolfBoot_start(void)
     if (hal_flash_protect(WOLFBOOT_ORIGIN, BOOTLOADER_PARTITION_SIZE) < 0) {
         wolfBoot_printf("Error protecting bootloader flash region\r\n");
 #ifdef DISK_ENCRYPT
-        disk_decrypted_header_clear(dec_hdr);
-        disk_crypto_clear();
+        disk_crypto_wipe_all(dec_hdr);
 #endif
         wolfBoot_panic();
     }
@@ -1811,8 +1815,7 @@ void RAMFUNCTION wolfBoot_start(void)
             /* The initramfs is the only root filesystem this image has. */
             wolfBoot_printf("FIT: the required initrd did not load\n");
 #ifdef DISK_ENCRYPT
-            disk_decrypted_header_clear(dec_hdr);
-            disk_crypto_clear();
+            disk_crypto_wipe_all(dec_hdr);
 #endif
             wolfBoot_panic();
 #else

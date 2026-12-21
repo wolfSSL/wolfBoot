@@ -454,6 +454,27 @@ START_TEST(test_update_disk_decrypt_failures_fail_closed)
 }
 END_TEST
 
+/* The terminal "no valid partition" exit is a fatal path that never reaches
+ * the pre-handoff scrub.  Force every header IV to fail so no slot can be
+ * decrypted; the loader then exits there and the expanded cipher context
+ * (whose round keys are the key) must already be wiped (F-20346 / F-18426). */
+START_TEST(test_update_disk_wipes_cipher_context_when_no_partition_is_bootable)
+{
+    size_t i;
+
+    reset_mocks();
+    mock_fail_header_iv = 1000;
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(mock_do_boot_called, 0);
+    ck_assert_int_ne(wolfBoot_panicked, 0);
+    for (i = 0; i < sizeof(chacha); i++) {
+        ck_assert_uint_eq(((const uint8_t *)&chacha)[i], 0);
+    }
+}
+END_TEST
+
 START_TEST(test_update_disk_prefers_primary_partition_when_versions_equal)
 {
     reset_mocks();
@@ -691,6 +712,7 @@ Suite *wolfboot_suite(void)
     tcase_add_test(tc, test_update_disk_payload_decrypt_failure_skips_the_slot);
     tcase_add_test(tc, test_update_disk_header_decrypt_failure_skips_the_slot);
     tcase_add_test(tc, test_update_disk_decrypt_failures_fail_closed);
+    tcase_add_test(tc, test_update_disk_wipes_cipher_context_when_no_partition_is_bootable);
     tcase_add_test(tc, test_update_disk_prefers_primary_partition_when_versions_equal);
     tcase_add_test(tc, test_update_disk_boots_from_A_when_B_is_blank);
     tcase_add_test(tc, test_update_disk_boots_from_B_when_A_is_blank);
