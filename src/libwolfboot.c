@@ -3905,6 +3905,36 @@ void pkcs11_crypto_deinit(void)
 
 #endif
 
+#if defined(EXT_ENCRYPTED) && (defined(__WOLFBOOT) || defined(UNIT_TEST) || defined(MMU))
+/* Wipe the expanded firmware encryption key material out of the global
+ * cipher contexts and the key buffer.  The RAM-boot handoff gives the
+ * booted OS ownership of all of DDR, including wolfBoot's .bss: an
+ * expanded AES schedule or ChaCha state is key-equivalent, so it must
+ * not survive into the OS.  Call once after the last decryption and
+ * before hal_prepare_boot()/do_boot(). */
+void wolfBoot_encrypt_deinit(void)
+{
+#if defined(ENCRYPT_WITH_CHACHA)
+    ForceZero(&chacha, sizeof(chacha));
+#elif defined(ENCRYPT_WITH_SM4)
+    wc_Sm4Free(&sm4_enc);
+    wc_Sm4Free(&sm4_dec);
+    ForceZero(&sm4_enc, sizeof(sm4_enc));
+    ForceZero(&sm4_dec, sizeof(sm4_dec));
+#elif defined(ENCRYPT_WITH_AES128) || defined(ENCRYPT_WITH_AES256)
+    wc_AesFree(&aes_enc);
+    wc_AesFree(&aes_dec);
+    ForceZero(&aes_enc, sizeof(aes_enc));
+    ForceZero(&aes_dec, sizeof(aes_dec));
+#endif
+    ForceZero(encrypt_iv_nonce, sizeof(encrypt_iv_nonce));
+#if defined(MMU) && !defined(CUSTOM_ENCRYPT_KEY)
+    ForceZero(ENCRYPT_KEY, sizeof(ENCRYPT_KEY));
+#endif
+    encrypt_initialized = 0;
+}
+#endif /* EXT_ENCRYPTED && (__WOLFBOOT || UNIT_TEST || MMU) */
+
 /**
  * @brief Determine the partition address type.
  *

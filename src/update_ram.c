@@ -944,6 +944,12 @@ backup_on_failure:
 #ifdef ENCRYPT_PKCS11
     pkcs11_crypto_deinit();
 #endif
+#ifdef EXT_ENCRYPTED
+    /* The booted OS takes ownership of all of DDR at handoff, including
+     * wolfBoot's .bss: wipe the expanded key material out of the cipher
+     * contexts before it does. */
+    wolfBoot_encrypt_deinit();
+#endif
 
 #ifndef TZEN
     if (hal_flash_protect(WOLFBOOT_ORIGIN, BOOTLOADER_PARTITION_SIZE) < 0) {
