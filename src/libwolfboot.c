@@ -4067,7 +4067,9 @@ int RAMFUNCTION ext_flash_encrypt_write(uintptr_t address, const uint8_t *data,
          * can be patched as plaintext and re-encrypted. Re-encrypting the
          * ciphertext as-is would double-XOR the untouched bytes and store
          * them in plaintext. */
-        crypto_decrypt(enc_block, block, ENCRYPT_BLOCK_SIZE);
+        ret = crypto_decrypt(enc_block, block, ENCRYPT_BLOCK_SIZE);
+        if (ret < 0)
+            goto exit;
         XMEMCPY(block, enc_block, ENCRYPT_BLOCK_SIZE);
         XMEMCPY(block + row_offset, data, step);
         /* The decrypt above consumed keystream on backends that share one
@@ -4075,7 +4077,9 @@ int RAMFUNCTION ext_flash_encrypt_write(uintptr_t address, const uint8_t *data,
          * this block before re-encrypting. */
         encrypt_iv_offset = iv_offset_at_entry;
         wolfBoot_crypto_set_iv(encrypt_iv_nonce, iv_counter);
-        crypto_encrypt(enc_block, block, ENCRYPT_BLOCK_SIZE);
+        ret = crypto_encrypt(enc_block, block, ENCRYPT_BLOCK_SIZE);
+        if (ret < 0)
+            goto exit;
         ret = ext_flash_write(row_address, enc_block, ENCRYPT_BLOCK_SIZE);
         if (ret < 0)
             goto exit;
@@ -4096,8 +4100,10 @@ int RAMFUNCTION ext_flash_encrypt_write(uintptr_t address, const uint8_t *data,
             chunk = (int)ENCRYPT_STAGE_SIZE;
         for (i = 0; i < chunk / ENCRYPT_BLOCK_SIZE; i++) {
             XMEMCPY(block, data + (ENCRYPT_BLOCK_SIZE * i), ENCRYPT_BLOCK_SIZE);
-            crypto_encrypt(ENCRYPT_CACHE + (ENCRYPT_BLOCK_SIZE * i), block,
-                ENCRYPT_BLOCK_SIZE);
+            ret = crypto_encrypt(ENCRYPT_CACHE + (ENCRYPT_BLOCK_SIZE * i),
+                block, ENCRYPT_BLOCK_SIZE);
+            if (ret < 0)
+                goto exit;
         }
         ret = ext_flash_write(address, ENCRYPT_CACHE, chunk);
         if (ret < 0)
@@ -4126,12 +4132,16 @@ int RAMFUNCTION ext_flash_encrypt_write(uintptr_t address, const uint8_t *data,
          * tail bytes survive the re-encryption. */
         encrypt_iv_offset = iv_offset_at_entry;
         wolfBoot_crypto_set_iv(encrypt_iv_nonce, tail_iv_counter);
-        crypto_decrypt(enc_block, block, ENCRYPT_BLOCK_SIZE);
+        ret = crypto_decrypt(enc_block, block, ENCRYPT_BLOCK_SIZE);
+        if (ret < 0)
+            goto exit;
         XMEMCPY(block, enc_block, ENCRYPT_BLOCK_SIZE);
         XMEMCPY(block, data, step);
         encrypt_iv_offset = iv_offset_at_entry;
         wolfBoot_crypto_set_iv(encrypt_iv_nonce, tail_iv_counter);
-        crypto_encrypt(enc_block, block, ENCRYPT_BLOCK_SIZE);
+        ret = crypto_encrypt(enc_block, block, ENCRYPT_BLOCK_SIZE);
+        if (ret < 0)
+            goto exit;
         ret = ext_flash_write(address, enc_block, ENCRYPT_BLOCK_SIZE);
     }
 
