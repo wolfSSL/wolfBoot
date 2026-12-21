@@ -87,7 +87,7 @@ int main(void)
     printf("WOLFBOOT_PARTITION_UPDATE_ADDRESS   : %08X\n", WOLFBOOT_PARTITION_UPDATE_ADDRESS);
     printf("PART_BOOT_ENDFLAGS                  : %08X\n", PART_BOOT_ENDFLAGS);
     printf("PART_UPDATE_ENDFLAGS                : %08X\n", PART_UPDATE_ENDFLAGS);
-#if !defined(EXT_FLASH) || defined(FLAGS_HOME)
+#if !defined(EXT_FLASH) || defined(WOLFBOOT_PARTITION_FLAGS_HOME)
     printf("Max firmware size                   : %u\n",  (Min(PART_BOOT_ENDFLAGS, PART_UPDATE_ENDFLAGS) - WOLFBOOT_PARTITION_BOOT_ADDRESS)
 #if defined(EXT_ENCRYPTED)
            - TRAILER_OVERHEAD

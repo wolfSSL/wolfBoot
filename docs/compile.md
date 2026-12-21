@@ -783,6 +783,13 @@ associated to the UPDATE partition are stored in the BOOT partition itself.
 While on one hand this option slightly reduces the space available in the BOOT partition to store the firmware image, it keeps all the flags in
 the BOOT partition.
 
+`PARTITION_FLAGS_HOME=1` moves only the UPDATE partition state and magic to the BOOT partition. The UPDATE sector flags, which record
+the progress of an update, stay at the end of the UPDATE partition. This is useful when the BOOT partition is in internal flash that is
+slow to rewrite (e.g. with `NVM_FLASH_WRITEONCE`) and the UPDATE partition is in external flash that is costly to access: a boot without a
+pending update reads only internal flash, while each sector of an update records its progress in external flash. It requires
+`EXT_FLASH=1`, a BOOT partition in internal flash and an UPDATE partition in external flash (`PART_UPDATE_EXT`), and it does not
+support `CUSTOM_PARTITION_TRAILER` or `NVM_FLASH_JOURNAL`. `FLAGS_HOME=1` takes precedence if both are set.
+
 ### Flash Erase value / Flag logic inversion
 
 By default, most NVMs set the content of erased pages to `0xFF` (all ones).
@@ -794,6 +801,16 @@ For these special cases, the option `FLAGS_INVERT = 1` can be used to modify the
 You can also manually override the fill bytes using `FILL_BYTE=` at build-time. It default to `0xFF`, but will use `0x00` if `FLAGS_INVERT` is set.
 
 Note: if you are using an external FLASH (e.g. SPI) in combination with a flash with inverted logic, ensure that you store all the flags in one partition, by using the `FLAGS_HOME=1` option described above.
+
+`FLAGS_INVERT` describes the internal flash. With `PARTITION_FLAGS_HOME=1` the UPDATE sector flags are in external flash, whose erase
+value is set separately: by default it erases to `0xFF`, and `EXT_FLAGS_INVERT=1` selects `0x00`. wolfBoot converts the sector flags
+when the two differ. `EXT_FLAGS_INVERT` is only supported with `PARTITION_FLAGS_HOME`.
+
+With `PARTITION_FLAGS_HOME=1`, `wolfBoot_update_trigger()` writes only the UPDATE partition state and magic in the BOOT partition. It
+does not erase or read the sector flags in the UPDATE partition, so an application does not need access to them and can be built with
+either `FLAGS_HOME=1` or `PARTITION_FLAGS_HOME=1`, as long as its BOOT partition end and `FLAGS_INVERT` match the bootloader. The
+bootloader clears the sector flags at the end of each update or rollback. Whatever stores a new image in the UPDATE partition must
+erase the whole partition, including its trailer, before writing the image. Do not erase it when an interrupted update is resuming.
 
 ### Using One-time programmable (OTP) flash as keystore
 
