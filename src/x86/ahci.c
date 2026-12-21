@@ -379,10 +379,17 @@ static int sata_get_unlock_secret(uint8_t *secret, int *secret_size)
     ret = wolfBoot_unseal(pubkey_hint, policy, policy_size,
                           ATA_UNLOCK_DISK_KEY_NV_INDEX,
                           secret, secret_size);
-    if (ret != 0 && ((ret & RC_MAX_FMT1) == TPM_RC_HANDLE)) {
+    if (ret != 0) {
+        /* Only a confirmed-absent NV index justifies creating a new
+         * sealed secret. The unseal return code alone cannot decide
+         * this: a handle-class error from any command in the unseal
+         * sequence would otherwise trigger the destructive re-seal
+         * below. */
+        if (wolfBoot_seal_index_present(ATA_UNLOCK_DISK_KEY_NV_INDEX) == 0) {
             wolfBoot_printf("Sealed secret does not exist!\r\n");
             ret = sata_create_and_seal_unlock_secret(pubkey_hint, policy, policy_size, secret,
                                                      secret_size);
+        }
     }
 #if defined(WOLFBOOT_DEBUG_REMOVE_SEALED_ON_ERROR)
     if (ret != 0) {

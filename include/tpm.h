@@ -190,6 +190,7 @@ int wolfBoot_unseal_blob(const uint8_t* pubkey_hint, const uint8_t* policy, uint
     WOLFTPM2_KEYBLOB* seal_blob, uint8_t* secret, int* secret_sz, const uint8_t* auth, int authSz);
 
 int wolfBoot_delete_seal(int index);
+int wolfBoot_seal_index_present(int index);
 int wolfBoot_read_blob(uint32_t nvIndex, WOLFTPM2_KEYBLOB* blob,
     const uint8_t* auth, uint32_t authSz);
 int wolfBoot_store_blob(TPMI_RH_NV_AUTH authHandle, uint32_t nvIndex,

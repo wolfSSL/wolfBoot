@@ -34,6 +34,9 @@ static int nvread_calls;
 static int unexpected_nvcreate_calls;
 static int unexpected_nvwrite_calls;
 static int unexpected_nvopen_calls;
+static int nvopen_ret;
+static int nvopen_ret_set;
+static word32 nvopen_last_index;
 static int unexpected_nvdelete_calls;
 static int oversized_pub_read_attempted;
 static int oversized_priv_read_attempted;
@@ -433,10 +436,13 @@ int wolfTPM2_NVOpen(WOLFTPM2_DEV* dev, WOLFTPM2_NV* nv,
 {
     (void)dev;
     (void)nv;
-    (void)nvIndex;
     (void)auth;
     (void)authSz;
+    nvopen_last_index = nvIndex;
     unexpected_nvopen_calls++;
+    if (nvopen_ret_set) {
+        return nvopen_ret;
+    }
     ck_abort_msg("Unexpected wolfTPM2_NVOpen call");
     return -1;
 }
@@ -510,6 +516,7 @@ static void setup(void)
     unexpected_nvcreate_calls = 0;
     unexpected_nvwrite_calls = 0;
     unexpected_nvopen_calls = 0;
+    nvopen_ret_set = 0;
     unexpected_nvdelete_calls = 0;
     oversized_pub_read_attempted = 0;
     oversized_priv_read_attempted = 0;
@@ -795,6 +802,34 @@ START_TEST(test_tpm2_deinit_clears_device_object)
 }
 END_TEST
 
+START_TEST(test_seal_index_present_reports_absent)
+{
+    /* A format-1 TPM_RC_HANDLE from the NV open means the index is absent;
+     * this is the only result that may trigger a destructive re-seal. */
+    nvopen_ret = TPM_RC_HANDLE;
+    nvopen_ret_set = 1;
+    ck_assert_int_eq(wolfBoot_seal_index_present(0), 0);
+    ck_assert_uint_eq(nvopen_last_index, WOLFBOOT_TPM_SEAL_NV_BASE);
+}
+END_TEST
+
+START_TEST(test_seal_index_present_reports_present)
+{
+    nvopen_ret = 0;
+    nvopen_ret_set = 1;
+    ck_assert_int_eq(wolfBoot_seal_index_present(0), 1);
+}
+END_TEST
+
+START_TEST(test_seal_index_present_propagates_error)
+{
+    /* Any other error must be passed through, not mistaken for "absent" */
+    nvopen_ret = TPM_RC_FAILURE;
+    nvopen_ret_set = 1;
+    ck_assert_int_eq(wolfBoot_seal_index_present(0), TPM_RC_FAILURE);
+}
+END_TEST
+
 static Suite *tpm_blob_suite(void)
 {
     Suite *s;
@@ -816,6 +851,9 @@ static Suite *tpm_blob_suite(void)
     tcase_add_test(tc, test_wolfBoot_unseal_blob_rejects_short_policy);
     tcase_add_test(tc, test_wolfBoot_unseal_blob_rejects_output_larger_than_capacity);
     tcase_add_test(tc, test_tpm2_deinit_clears_device_object);
+    tcase_add_test(tc, test_seal_index_present_reports_absent);
+    tcase_add_test(tc, test_seal_index_present_reports_present);
+    tcase_add_test(tc, test_seal_index_present_propagates_error);
     suite_add_tcase(s, tc);
     return s;
 }

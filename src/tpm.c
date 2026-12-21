@@ -1095,6 +1095,31 @@ int wolfBoot_delete_seal(int index)
             WOLFBOOT_TPM_SEAL_NV_BASE + index, NULL, 0);
 }
 
+/* Probe whether a seal NV index is provisioned. Returns 1 when the index
+ * exists, 0 when it is absent (a format-1 TPM_RC_HANDLE from the open), or
+ * the underlying negative error otherwise. The destructive re-seal decision
+ * in sata_get_unlock_secret() must key off this probe and not off the return
+ * code of the whole unseal sequence: a handle-class error from any command in
+ * that sequence (policy session, PolicyPCR, blob load, unseal) is
+ * indistinguishable from a missing index at the caller, and re-sealing on it
+ * would delete a secret the drive is already locked with. */
+int wolfBoot_seal_index_present(int index)
+{
+    WOLFTPM2_NV nv;
+    int rc;
+
+    memset(&nv, 0, sizeof(nv));
+    rc = wolfTPM2_NVOpen(&wolftpm_dev, &nv,
+            WOLFBOOT_TPM_SEAL_NV_BASE + index, NULL, 0);
+    if (rc == 0) {
+        return 1;
+    }
+    if ((rc & RC_FMT1) && ((rc & RC_MAX_FMT1) == TPM_RC_HANDLE)) {
+        return 0;
+    }
+    return rc;
+}
+
 /* Index (0-X) determines location in NV from WOLFBOOT_TPM_SEAL_NV_BASE to
  * store sealed blob */
 int wolfBoot_seal_auth(const uint8_t* pubkey_hint,
