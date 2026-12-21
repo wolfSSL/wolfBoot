@@ -650,6 +650,17 @@ extern int tolower(int c);
 #   define HAVE_PWDBASED
 #endif
 
+/* Secure-mode vault builds (PKCS#11, fwTPM, wolfHSM) run software AES with
+ * a key the non-secure side can drive with chosen plaintext; wolfCrypt's
+ * table-based C AES needs touch-lines to keep key bits out of the cache
+ * timing. PSA already sets this in options.mk; guard the rest so the
+ * hardening cannot regress silently. */
+#if defined(WOLFCRYPT_SECURE_MODE) || defined(SECURE_PKCS11)
+#   ifndef WOLFSSL_AES_TOUCH_LINES
+#       define WOLFSSL_AES_TOUCH_LINES
+#   endif
+#endif
+
 #if defined(SECURE_PKCS11)
 #   include <time.h>
 #   define HAVE_PWDBASED
