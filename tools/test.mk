@@ -1361,8 +1361,8 @@ test-size-all:
 	# Re-measured 2026-12-08: LMS +8B (8456) from the sector-end clamp in
 	# wolfBoot_copy_sector(); its 5288-byte header does not divide the sector.
 	# Raised 2026-12-22 for the lib/wolfssl bump to be2f94409 (NXP CSEc port):
-	# ECC/SP math hardening adds up to 216B. ECC256 through ECC384 are CI
-	# sizes; the later limits are estimates until CI reports exact sizes.
+	# ECC/SP math hardening adds up to 216B; the raised limits are the CI
+	# sizes.
 	make test-size SIGN=NONE LIMIT=5436 NO_ARM_ASM=1
 	make keysclean
 	make test-size SIGN=ED25519 LIMIT=12836 NO_ARM_ASM=1
@@ -1381,25 +1381,25 @@ test-size-all:
 	make keysclean
 	make test-size SIGN=ECC384 LIMIT=20172 NO_ARM_ASM=1
 	make clean
-	make test-size SIGN=ECC384 NO_ASM=1 LIMIT=16092 NO_ARM_ASM=1
+	make test-size SIGN=ECC384 NO_ASM=1 LIMIT=16044 NO_ARM_ASM=1
 	make keysclean
 	make test-size SIGN=ED448 LIMIT=14768 NO_ARM_ASM=1
 	make keysclean
-	make test-size SIGN=RSA3072 LIMIT=12352 NO_ARM_ASM=1
+	make test-size SIGN=RSA3072 LIMIT=12312 NO_ARM_ASM=1
 	make clean
-	make test-size SIGN=RSA3072 NO_ASM=1 LIMIT=12860 NO_ARM_ASM=1
+	make test-size SIGN=RSA3072 NO_ASM=1 LIMIT=12832 NO_ARM_ASM=1
 	make keysclean
-	make test-size SIGN=RSAPSS2048 LIMIT=14256 NO_ARM_ASM=1
+	make test-size SIGN=RSAPSS2048 LIMIT=14216 NO_ARM_ASM=1
 	make clean
-	make test-size SIGN=RSAPSS2048 NO_ASM=1 LIMIT=14792 NO_ARM_ASM=1
+	make test-size SIGN=RSAPSS2048 NO_ASM=1 LIMIT=14760 NO_ARM_ASM=1
 	make keysclean
-	make test-size SIGN=RSAPSS3072 LIMIT=14420 NO_ARM_ASM=1
+	make test-size SIGN=RSAPSS3072 LIMIT=14380 NO_ARM_ASM=1
 	make clean
-	make test-size SIGN=RSAPSS3072 NO_ASM=1 LIMIT=14932 NO_ARM_ASM=1
+	make test-size SIGN=RSAPSS3072 NO_ASM=1 LIMIT=14904 NO_ARM_ASM=1
 	make keysclean
-	make test-size SIGN=RSAPSS4096 LIMIT=14596 NO_ARM_ASM=1
+	make test-size SIGN=RSAPSS4096 LIMIT=14552 NO_ARM_ASM=1
 	make clean
-	make test-size SIGN=RSAPSS4096 NO_ASM=1 LIMIT=15140 NO_ARM_ASM=1
+	make test-size SIGN=RSAPSS4096 NO_ASM=1 LIMIT=15104 NO_ARM_ASM=1
 	make keysclean
 	make test-size SIGN=LMS LMS_LEVELS=2 LMS_HEIGHT=5 LMS_WINTERNITZ=8 \
 		WOLFBOOT_SMALL_STACK=0 IMAGE_SIGNATURE_SIZE=2644 \
