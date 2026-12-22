@@ -909,6 +909,11 @@ factory_wstage1.bin: $(BINASSEMBLE) stage1/loader_stage1.bin wolfboot.bin $(BOOT
 wolfboot_stage1.bin: wolfboot.elf stage1/loader_stage1.bin
 	$(Q) cp stage1/loader_stage1.bin wolfboot_stage1.bin
 
+# The UBL key object embeds the key file with .incbin
+ifeq ($(MPFS_UBL_DECRYPT),1)
+hal/mpfs250_ubl_key.o: $(MPFS_UBL_AES_KEY)
+endif
+
 # PolarFire SoC boot mode 2: sign the eNVM wolfBoot for the UBL stub to verify.  The manifest
 # header goes into the placeholder MPFS_ENVM_MANIFEST=1 links in the last eNVM page, so one
 # mpfsBootmodeProgrammer run programs image and manifest.  See docs/PolarFire.md.
@@ -922,13 +927,53 @@ wolfboot_envm_signed.bin: wolfboot.elf $(MPFS_UBL_KEY) keytools_check
 		(echo "wolfboot_envm_signed.bin needs MPFS_ENVM_MANIFEST=1" && false)
 	$(Q)$(OBJCOPY) -O binary --gap-fill 0x00 -R .envm_manifest wolfboot.elf \
 		wolfboot_envm.bin
+	$(if $(filter 1,$(MPFS_ENVM_ENCRYPT)),$(Q)head -c 16 /dev/urandom \
+		> wolfboot_envm_nonce.bin)
 	$(Q)$(SIGN_ENV) IMAGE_HEADER_SIZE=$(MPFS_ENVM_MANIFEST_SIZE) \
-		$(SIGN_TOOL) --ecc384 --sha384 wolfboot_envm.bin \
-		$(MPFS_UBL_KEY) $(MPFS_ENVM_VERSION)
+		$(SIGN_TOOL) --ecc384 --sha384 \
+		$(if $(filter 1,$(MPFS_ENVM_ENCRYPT)),--custom-tlv 0x0050 4 \
+		$$(($(call MPFS_ENVM_SYM,_stored_text) - \
+		    $(call MPFS_ENVM_SYM,_reset))) \
+		--custom-tlv-buffer 0x0051 \
+		$$(od -An -tx1 -v wolfboot_envm_nonce.bin | tr -d ' \n')) \
+		wolfboot_envm.bin $(MPFS_UBL_KEY) $(MPFS_ENVM_VERSION)
 	$(Q)mv wolfboot_envm_v$(MPFS_ENVM_VERSION)_signed.bin $@
 	$(Q)head -c $(MPFS_ENVM_MANIFEST_SIZE) $@ > wolfboot_envm_manifest.bin
 	$(Q)$(OBJCOPY) --update-section .envm_manifest=wolfboot_envm_manifest.bin \
 		wolfboot.elf wolfboot_envm_signed.elf
+
+# Boot mode 2 with an encrypted eNVM image: the signed manifest covers the
+# plaintext (the UBL verifies what it decrypted); .text/.data are then
+# replaced by AES-256-CTR ciphertext under MPFS_UBL_AES_KEY (32 bytes) and the
+# random nonce signed into the manifest, counting from the start of .text.
+# .init stays plaintext.
+MPFS_ENVM_SYM=0x$$($(CROSS_COMPILE)nm wolfboot.elf | awk '$$3 == "$(1)" { print $$1 }')
+wolfboot_envm_encrypted.elf: wolfboot_envm_signed.bin
+	@echo "\t[ENCRYPT] $@"
+	$(Q)(test "$(MPFS_ENVM_ENCRYPT)" = "1") || \
+		(echo "$@ needs MPFS_ENVM_ENCRYPT=1" && false)
+	$(Q)(test "$$(wc -c < $(MPFS_UBL_AES_KEY))" = "32") || \
+		(echo "MPFS_UBL_AES_KEY must be a 32-byte AES-256 key file" && false)
+	$(Q)off=$$(($(call MPFS_ENVM_SYM,_stored_text) - \
+		$(call MPFS_ENVM_SYM,_reset))); \
+	doff=$$(($(call MPFS_ENVM_SYM,_stored_data) - \
+		$(call MPFS_ENVM_SYM,_stored_text))); \
+	tsz=$$(($(call MPFS_ENVM_SYM,_end_text) - \
+		$(call MPFS_ENVM_SYM,_start_text_sram))); \
+	dsz=$$(($(call MPFS_ENVM_SYM,_end_data) - \
+		$(call MPFS_ENVM_SYM,_start_data))); \
+	key=$$(od -An -tx1 -v -N32 $(MPFS_UBL_AES_KEY) | tr -d ' \n'); \
+	iv=$$(od -An -tx1 -v wolfboot_envm_nonce.bin | tr -d ' \n'); \
+	tail -c +$$((off + 1)) wolfboot_envm.bin | \
+		openssl enc -aes-256-ctr -K $$key -iv $$iv > wolfboot_envm_ct.bin && \
+	head -c $$tsz wolfboot_envm_ct.bin > wolfboot_envm_ct_text.bin && \
+	tail -c +$$((doff + 1)) wolfboot_envm_ct.bin | head -c $$dsz \
+		> wolfboot_envm_ct_data.bin && \
+	$(OBJCOPY) --update-section .text=wolfboot_envm_ct_text.bin \
+		--update-section .data=wolfboot_envm_ct_data.bin \
+		wolfboot_envm_signed.elf $@
+	$(Q)rm -f wolfboot_envm_ct.bin wolfboot_envm_ct_text.bin \
+		wolfboot_envm_ct_data.bin
 
 wolfboot.elf: include/target.h $(LSCRIPT) $(OBJS) $(BINASSEMBLE) $(WOLFBOOT_SIGN_KEY_DEP) FORCE
 	$(Q)(test $(SIGN) = NONE) || (test $(FLASH_OTP_KEYSTORE) = 1) || (test "$(WOLFBOOT_NO_KEYSTORE)" = "1") || (test "$(SNVM_KEYSTORE)" = "1") || (grep -q $(SIGN_ALG) src/keystore.c) || \
