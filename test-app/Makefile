@@ -1260,7 +1260,7 @@ ifeq ($(TARGET),mcxn)
       $(MCUXPRESSO)/drivers/lpuart/fsl_lpuart.o \
       $(MCUXPRESSO_DRIVERS)/drivers/fsl_reset.o \
       $(MCUXPRESSO_DRIVERS)/drivers/fsl_clock.o \
-      $(MCUXPRESSO_DRIVERS)/drivers/romapi/flash/src/fsl_flash.o
+      $(MCUXPRESSO_ROMAPI)/flash/src/fsl_flash.o
     ifeq (,$(findstring nosys.specs,$(LDFLAGS)))
       LDFLAGS+=--specs=nosys.specs
     endif

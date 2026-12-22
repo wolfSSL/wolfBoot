@@ -7792,6 +7792,31 @@ We provide these configuration files:
   The partitions are at the secure flash alias (`0x10040000` boot, `0x10180000`
   update).
 
+The flash is erased in 8 KB sectors, so the partition addresses and
+`WOLFBOOT_PARTITION_SIZE` must be multiples of `WOLFBOOT_SECTOR_SIZE`.
+
+### MCX N: MCXN947T
+
+The MCXN947T uses the same configuration files with a different part number:
+
+```sh
+make MCUXPRESSO_CPU=MCXN947TVDF_cm33_core0
+```
+
+This selects the MCXN947T device headers and its ROM API, which is at a
+different address than on the MCXN947, so an image built for one part does not
+run on the other. It needs MCUXpresso SDK 26.09 or later (`west update_board
+--set board frdmmcxn947t`).
+
+On the MCXN947T wolfBoot raises the core from 1.0 V to 1.2 V before it selects
+the 150 MHz clock, because ROM API calls fault at the lower voltage, and leaves
+it there for the application.
+
+The MCXN947T boot ROM leaves the digital glitch detectors running. An
+application that changes the core voltage must tune them to the new level
+(`GDET_ReconfigureVoltageMode()`) with their reset response masked, or the chip
+resets.
+
 ### MCX N: Loading the firmware
 
 The NXP Freedom MCX N board debugger comes loaded with MCU Link, but it can be updated to JLink.
@@ -7822,7 +7847,7 @@ staged.
 1) Sign the test-app with version 2:
 
 ```sh
-./tools/keytools/sign --ecc256 test-app/image.bin wolfboot_signing_private_key.der 2
+./tools/keytools/sign --ecc384 --sha384 test-app/image.bin wolfboot_signing_private_key.der 2
 ```
 
 2) Create a bin footer with wolfBoot trailer "BOOT" and "p" (ASCII for 0x70 == IMG_STATE_UPDATING):
@@ -7831,18 +7856,18 @@ staged.
 echo -n "pBOOT" > trigger_magic.bin
 ```
 
-3) Assembly new factory update.bin (replace `0xAFFB` with the appropriate
+3) Assembly new factory update.bin (replace `0xBFFB` with the appropriate
 address, which should be your `.config`'s `WOLFBOOT_PARTITION_SIZE` minus `5`):
 
 ```sh
 ./tools/bin-assemble/bin-assemble \
   update.bin \
     0x0    test-app/image_v2_signed.bin \
-    0xAFFB trigger_magic.bin
+    0xBFFB trigger_magic.bin
 ```
 
 4) Flash update.bin to your `.config`'s `WOLFBOOT_PARTITION_UPDATE_ADDRESS`
-(e.g. `loadbin update.bin 0x15000`).
+(e.g. `loadbin update.bin 0x16000`).
 
 Once wolfBoot has performed validation of the partition and staged a firmware
 with version > 1, the RGB LED will light up green.

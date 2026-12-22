@@ -2093,11 +2093,24 @@ ifeq ($(TARGET),mcxn)
   ifneq ($(TZEN),1)
     $(call LSCRIPT_IN_DEFAULT,hal/$(TARGET)-ns.ld)
   endif
+  # The MCXN947T has its own device headers, shares the MCXN947 drivers, and
+  # has the MCXN556S ROM API (at a different address than the MCXN947 one).
+  ifneq ($(findstring MCXN947T,$(MCUXPRESSO_CPU)),)
+    MCUXPRESSO_DEVICE?=$(MCUXPRESSO)/devices/MCX/MCXN/MCXN947T
+    MCUXPRESSO_ROMAPI?=$(MCUXPRESSO)/devices/MCX/MCXN/MCXN556S/drivers/romapi
+    CFLAGS+=-DMCXN_CORE_OVERDRIVE -I$(MCUXPRESSO)/drivers/gdet \
+        -I$(MCUXPRESSO)/drivers/mcx_spc
+    OBJS+=$(MCUXPRESSO)/drivers/gdet/fsl_gdet.o \
+        $(MCUXPRESSO)/drivers/mcx_spc/fsl_spc.o
+  else
+    MCUXPRESSO_DEVICE?=$(MCUXPRESSO_DRIVERS)
+    MCUXPRESSO_ROMAPI?=$(MCUXPRESSO_DRIVERS)/drivers/romapi
+  endif
   CFLAGS+=\
-      -I$(MCUXPRESSO_DRIVERS) \
+      -I$(MCUXPRESSO_DEVICE) \
       -I$(MCUXPRESSO_DRIVERS)/drivers \
-      -I$(MCUXPRESSO_DRIVERS)/drivers/romapi/flash \
-      -I$(MCUXPRESSO_DRIVERS)/../periph \
+      -I$(MCUXPRESSO_ROMAPI)/flash \
+      -I$(MCUXPRESSO_DEVICE)/../periph \
       -I$(MCUXPRESSO) \
       -I$(MCUXPRESSO)/drivers \
       -I$(MCUXPRESSO)/drivers/gpio \
@@ -2115,7 +2128,7 @@ ifeq ($(TARGET),mcxn)
   OBJS+=\
       $(MCUXPRESSO_DRIVERS)/drivers/fsl_clock.o \
       $(MCUXPRESSO_PROJECT_TEMPLATE)/clock_config.o \
-      $(MCUXPRESSO_DRIVERS)/drivers/romapi/flash/src/fsl_flash.o
+      $(MCUXPRESSO_ROMAPI)/flash/src/fsl_flash.o
 
   ifeq ($(DEBUG_UART),1)
     OBJS+=\
