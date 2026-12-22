@@ -1361,8 +1361,8 @@ test-size-all:
 	# Re-measured 2026-12-08: LMS +8B (8456) from the sector-end clamp in
 	# wolfBoot_copy_sector(); its 5288-byte header does not divide the sector.
 	# Raised 2026-12-22 for the lib/wolfssl bump to be2f94409 (NXP CSEc port):
-	# ECC/SP math hardening adds up to 168B. ECC256 NO_ASM is the CI size;
-	# the others are estimates plus 32B until CI reports exact sizes.
+	# ECC/SP math hardening adds up to 216B. ECC256 through ECC384 are CI
+	# sizes; the later limits are estimates until CI reports exact sizes.
 	make test-size SIGN=NONE LIMIT=5436 NO_ARM_ASM=1
 	make keysclean
 	make test-size SIGN=ED25519 LIMIT=12836 NO_ARM_ASM=1
@@ -1371,17 +1371,17 @@ test-size-all:
 	make clean
 	make test-size SIGN=ECC256 NO_ASM=1 LIMIT=14592 NO_ARM_ASM=1
 	make keysclean
-	make test-size SIGN=RSA2048 LIMIT=12212 NO_ARM_ASM=1
+	make test-size SIGN=RSA2048 LIMIT=12172 NO_ARM_ASM=1
 	make clean
-	make test-size SIGN=RSA2048 NO_ASM=1 LIMIT=12748 NO_ARM_ASM=1
+	make test-size SIGN=RSA2048 NO_ASM=1 LIMIT=12716 NO_ARM_ASM=1
 	make keysclean
-	make test-size SIGN=RSA4096 LIMIT=12512 NO_ARM_ASM=1
+	make test-size SIGN=RSA4096 LIMIT=12472 NO_ARM_ASM=1
 	make clean
-	make test-size SIGN=RSA4096 NO_ASM=1 LIMIT=13060 NO_ARM_ASM=1
+	make test-size SIGN=RSA4096 NO_ASM=1 LIMIT=13024 NO_ARM_ASM=1
 	make keysclean
-	make test-size SIGN=ECC384 LIMIT=20156 NO_ARM_ASM=1
+	make test-size SIGN=ECC384 LIMIT=20172 NO_ARM_ASM=1
 	make clean
-	make test-size SIGN=ECC384 NO_ASM=1 LIMIT=16060 NO_ARM_ASM=1
+	make test-size SIGN=ECC384 NO_ASM=1 LIMIT=16092 NO_ARM_ASM=1
 	make keysclean
 	make test-size SIGN=ED448 LIMIT=14768 NO_ARM_ASM=1
 	make keysclean
