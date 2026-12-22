@@ -309,6 +309,7 @@ MCUXSDK?=
 MCXA_SDK=$(MCUXSDK)/devices/MCX/MCXA/MCXA153
 RW612_SDK=$(MCUXSDK)/devices/Wireless/RW/RW612
 MCXW_SDK=$(MCUXSDK)/devices/MCX/MCXW/MCXW716C
+MCXN_SDK=$(MCUXSDK)/devices/MCX/MCXN/MCXN947
 LPC55S69_SDK=$(MCUXSDK)/devices/LPC/LPC5500/LPC55S69
 ifneq ($(wildcard $(MCXA_SDK)/MCXA153.h),)
 TESTS+=unit-flash-write-mcxa
@@ -327,6 +328,11 @@ TESTS+=unit-mcxw-flash
 TESTS+=unit-mcxw-tz
 else
 $(info Skipping MCX W unit tests: set MCUXSDK (see tools/ci/fetch-mcuxsdk-headers.sh))
+endif
+ifneq ($(wildcard $(MCXN_SDK)/MCXN947_cm33_core0.h),)
+TESTS+=unit-mcxn-flash
+else
+$(info Skipping MCX N unit test: set MCUXSDK (see tools/ci/fetch-mcuxsdk-headers.sh))
 endif
 ifneq ($(wildcard $(LPC55S69_SDK)/LPC55S69_cm33_core0.h),)
 TESTS+=unit-lpc55s69-flash
@@ -3254,6 +3260,20 @@ unit-mcxw-flash: unit-mcxw-flash.c ../../hal/mcxw.c ../../hal/mcxw.h
 unit-mcxw-tz: unit-mcxw-tz.c unit-mmio.h ../../hal/mcxw.c ../../hal/mcxw.h
 	gcc -o $@ unit-mcxw-tz.c $(MCXW_TEST_INC) -I../.. $(CFLAGS) $(LDFLAGS)
 
+MCXN_TEST_INC=-DCPU_MCXN947VDF_cm33_core0 $(MCUXSDK_TEST_INC) \
+	-isystem $(MCXN_SDK) -isystem $(MCXN_SDK)/../periph \
+	-isystem $(MCXN_SDK)/drivers -isystem $(MCXN_SDK)/drivers/romapi/flash \
+	-isystem $(MCUXSDK)/drivers/gdet -isystem $(MCUXSDK)/drivers/gpio \
+	-isystem $(MCUXSDK)/drivers/lpflexcomm -isystem $(MCUXSDK)/drivers/lpuart \
+	-isystem $(MCUXSDK)/drivers/mcx_spc -isystem $(MCUXSDK)/drivers/port \
+	-isystem $(MCUXSDK)/examples/_boards/frdmmcxn947/project_template
+
+unit-mcxn-flash: unit-mcxn-flash.c ../../hal/mcxn.c
+	gcc -o $@ unit-mcxn-flash.c -D__WOLFBOOT -DMCXN_CORE_OVERDRIVE \
+		-DWOLFBOOT_HASH_SHA384 -DWOLFBOOT_SIGN_ECC384 \
+		$(MCXN_TEST_INC) -I../.. -ffunction-sections \
+		$(CFLAGS) $(LDFLAGS) -Wl,--gc-sections
+
 LPC55S69_TEST_INC=-DCPU_LPC55S69JBD100_cm33_core0 $(MCUXSDK_TEST_INC) \
 	-isystem $(LPC55S69_SDK) -isystem $(LPC55S69_SDK)/../periph \
 	-isystem $(LPC55S69_SDK)/drivers -isystem $(MCUXSDK)/drivers/iap1 \
@@ -3396,6 +3416,7 @@ GENERATED_SRC:=aurix_erased_extract.h elf_store_extract.h \
 CONDITIONAL_TESTS:=unit-efi-x86-open-image unit-linux-loader-e820 \
 	unit-linux-loader-syssize unit-flash-write-mcxa unit-rw612-flash \
 	unit-rw612-tz unit-rw612-uart unit-mcxw-flash unit-mcxw-tz \
+	unit-mcxn-flash \
 	unit-lpc55s69-flash unit-lpc55s69-tz unit-lpc55s69-uart unit-lpc55s69-puf \
 	unit-psoc6-flash unit-psoc6-flash-s4 unit-psoc6-qspi unit-psoc6-boot \
 	unit-xmc5200-flash
