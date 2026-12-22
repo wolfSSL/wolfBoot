@@ -1360,43 +1360,46 @@ test-size-all:
 	# configuration grew 84-328B from SHA-2 scratch wiping and Ed25519 key checks.
 	# Re-measured 2026-12-08: LMS +8B (8456) from the sector-end clamp in
 	# wolfBoot_copy_sector(); its 5288-byte header does not divide the sector.
+	# Raised 2026-12-22 for the lib/wolfssl bump to be2f94409 (NXP CSEc port):
+	# ECC/SP math hardening adds up to 168B. ECC256 NO_ASM is the CI size;
+	# the others are estimates plus 32B until CI reports exact sizes.
 	make test-size SIGN=NONE LIMIT=5436 NO_ARM_ASM=1
 	make keysclean
 	make test-size SIGN=ED25519 LIMIT=12836 NO_ARM_ASM=1
 	make keysclean
 	make test-size SIGN=ECC256  LIMIT=19348 NO_ARM_ASM=1
 	make clean
-	make test-size SIGN=ECC256 NO_ASM=1 LIMIT=14488 NO_ARM_ASM=1
+	make test-size SIGN=ECC256 NO_ASM=1 LIMIT=14592 NO_ARM_ASM=1
 	make keysclean
-	make test-size SIGN=RSA2048 LIMIT=12188 NO_ARM_ASM=1
+	make test-size SIGN=RSA2048 LIMIT=12212 NO_ARM_ASM=1
 	make clean
-	make test-size SIGN=RSA2048 NO_ASM=1 LIMIT=12744 NO_ARM_ASM=1
+	make test-size SIGN=RSA2048 NO_ASM=1 LIMIT=12748 NO_ARM_ASM=1
 	make keysclean
-	make test-size SIGN=RSA4096 LIMIT=12488 NO_ARM_ASM=1
+	make test-size SIGN=RSA4096 LIMIT=12512 NO_ARM_ASM=1
 	make clean
-	make test-size SIGN=RSA4096 NO_ASM=1 LIMIT=13036 NO_ARM_ASM=1
+	make test-size SIGN=RSA4096 NO_ASM=1 LIMIT=13060 NO_ARM_ASM=1
 	make keysclean
-	make test-size SIGN=ECC384 LIMIT=20036 NO_ARM_ASM=1
+	make test-size SIGN=ECC384 LIMIT=20156 NO_ARM_ASM=1
 	make clean
-	make test-size SIGN=ECC384 NO_ASM=1 LIMIT=15896 NO_ARM_ASM=1
+	make test-size SIGN=ECC384 NO_ASM=1 LIMIT=16060 NO_ARM_ASM=1
 	make keysclean
 	make test-size SIGN=ED448 LIMIT=14768 NO_ARM_ASM=1
 	make keysclean
-	make test-size SIGN=RSA3072 LIMIT=12328 NO_ARM_ASM=1
+	make test-size SIGN=RSA3072 LIMIT=12352 NO_ARM_ASM=1
 	make clean
-	make test-size SIGN=RSA3072 NO_ASM=1 LIMIT=12856 NO_ARM_ASM=1
+	make test-size SIGN=RSA3072 NO_ASM=1 LIMIT=12860 NO_ARM_ASM=1
 	make keysclean
-	make test-size SIGN=RSAPSS2048 LIMIT=14228 NO_ARM_ASM=1
+	make test-size SIGN=RSAPSS2048 LIMIT=14256 NO_ARM_ASM=1
 	make clean
-	make test-size SIGN=RSAPSS2048 NO_ASM=1 LIMIT=14784 NO_ARM_ASM=1
+	make test-size SIGN=RSAPSS2048 NO_ASM=1 LIMIT=14792 NO_ARM_ASM=1
 	make keysclean
-	make test-size SIGN=RSAPSS3072 LIMIT=14392 NO_ARM_ASM=1
+	make test-size SIGN=RSAPSS3072 LIMIT=14420 NO_ARM_ASM=1
 	make clean
-	make test-size SIGN=RSAPSS3072 NO_ASM=1 LIMIT=14920 NO_ARM_ASM=1
+	make test-size SIGN=RSAPSS3072 NO_ASM=1 LIMIT=14932 NO_ARM_ASM=1
 	make keysclean
-	make test-size SIGN=RSAPSS4096 LIMIT=14564 NO_ARM_ASM=1
+	make test-size SIGN=RSAPSS4096 LIMIT=14596 NO_ARM_ASM=1
 	make clean
-	make test-size SIGN=RSAPSS4096 NO_ASM=1 LIMIT=15112 NO_ARM_ASM=1
+	make test-size SIGN=RSAPSS4096 NO_ASM=1 LIMIT=15140 NO_ARM_ASM=1
 	make keysclean
 	make test-size SIGN=LMS LMS_LEVELS=2 LMS_HEIGHT=5 LMS_WINTERNITZ=8 \
 		WOLFBOOT_SMALL_STACK=0 IMAGE_SIGNATURE_SIZE=2644 \

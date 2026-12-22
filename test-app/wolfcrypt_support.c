@@ -352,8 +352,7 @@ unsigned long my_time(unsigned long* timer)
         return t;
     }
 #elif defined(TARGET_mpfs250)
-    unsigned long t = (unsigned long)(mpfs_get_tick
-s() / RISCV_SMODE_TIMER_FREQ);
+    unsigned long t = (unsigned long)(mpfs_get_ticks() / RISCV_SMODE_TIMER_FREQ);
     if (timer) *timer = t;
     return t;
 #elif defined(TARGET_ti_am64x_r5)

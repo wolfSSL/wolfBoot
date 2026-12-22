@@ -2913,7 +2913,7 @@ the non-secure SAU regions and is not linked into the non-secure test-app).
 
 #### Flash layout
 
-`lpc55s69.config` and `lpc55s69-benchmark.config`:
+`lpc55s69.config`:
 
 | Region | Address | Size |
 | --- | --- | --- |
@@ -2921,6 +2921,17 @@ the non-secure SAU regions and is not linked into the non-secure test-app).
 | Boot partition | `0x10000` | 192KB |
 | Update partition | `0x40000` | 192KB |
 | Swap sector | `0x70000` | 512B |
+| HWPUF provisioning record | `0x80000` | 4KB |
+
+`lpc55s69-benchmark.config` uses 208KB partitions to fit the wolfCrypt test
+and benchmark:
+
+| Region | Address | Size |
+| --- | --- | --- |
+| wolfBoot | `0x00000` | 64KB |
+| Boot partition | `0x10000` | 208KB |
+| Update partition | `0x44000` | 208KB |
+| Swap sector | `0x78000` | 512B |
 | HWPUF provisioning record | `0x80000` | 4KB |
 
 `lpc55s69-tz.config` and `lpc55s69-tz-psa.config`:
