@@ -266,6 +266,12 @@
         }
         return h7_time_ms;
     }
+#elif defined(TARGET_s32k1xx)
+    /* SysTick millisecond count from app_s32k1xx.c */
+    extern uint32_t s32k1xx_time_ms(void);
+    #ifdef WOLFCRYPT_BENCHMARK
+    static uint32_t s32k1xx_start_ms = 0;
+    #endif
 #elif defined(WOLFHAL_DWT_TIME)
     #define WH_DEMCR      (*(volatile uint32_t *)0xE000EDFCUL)
     #define WH_DWT_CTRL   (*(volatile uint32_t *)0xE0001000UL)
@@ -357,6 +363,10 @@ unsigned long my_time(unsigned long* timer)
     unsigned long t = (unsigned long)(h7_get_ms() / 1000);
     if (timer) *timer = t;
     return t;
+#elif defined(TARGET_s32k1xx)
+    unsigned long t = (unsigned long)(s32k1xx_time_ms() / 1000U);
+    if (timer) *timer = t;
+    return t;
 #elif defined(WOLFHAL_DWT_TIME)
     unsigned long t = (unsigned long)(wh_get_ticks() / BOARD_CPU_HZ);
     if (timer) *timer = t;
@@ -425,6 +435,11 @@ double current_time(int reset)
     if (reset)
         h7_start_ms = ms;
     return (double)(ms - h7_start_ms) / 1000.0;
+#elif defined(TARGET_s32k1xx)
+    /* A new origin per reset; the unsigned difference survives the wrap */
+    if (reset)
+        s32k1xx_start_ms = s32k1xx_time_ms();
+    return (double)(uint32_t)(s32k1xx_time_ms() - s32k1xx_start_ms) / 1000.0;
 #elif defined(WOLFHAL_DWT_TIME)
     if (reset)
         wh_start_ticks = wh_get_ticks();
