@@ -1177,10 +1177,6 @@ END_TEST
 START_TEST (test_final_swap_custom_key_not_staged)
 {
     int ret;
-    int off;
-    uint8_t key[ENCRYPT_KEY_SIZE];
-    const uint8_t *staging;
-
     reset_mock_stats();
     prepare_flash();
 
@@ -1189,27 +1185,15 @@ START_TEST (test_final_swap_custom_key_not_staged)
 
     /* Read-only provider: the swap must succeed without the round-trip */
     mock_set_encrypt_key_ret = -1;
+    mock_staging_writes = 0;
 
     ret = wolfBoot_swap_and_final_erase(0, 0);
     ck_assert_int_eq(ret, 0);
     ck_assert_int_eq(mock_set_encrypt_key_calls, 0);
 
-    /* The staging sector holds neither the resume magic nor the key
-     * pattern the mock provider hands out (k[i] = i + 1) */
-    staging = (const uint8_t *)(uintptr_t)
-        (WOLFBOOT_PARTITION_BOOT_ADDRESS + WOLFBOOT_PARTITION_SIZE -
-            TRAILER_LEN - WOLFBOOT_SECTOR_SIZE);
-    ck_assert_uint_ne(*(const uint32_t *)(staging +
-            TRAILER_OFFSET_WORDS * sizeof(uint32_t)), WOLFBOOT_MAGIC_TRAIL);
-    for (off = 0; off < ENCRYPT_KEY_SIZE; off++) {
-        key[off] = (uint8_t)(off + 1);
-    }
-    for (off = 0; off + ENCRYPT_KEY_SIZE <= (int)WOLFBOOT_SECTOR_SIZE;
-            off++) {
-        ck_assert_msg(memcmp(staging + off, key, ENCRYPT_KEY_SIZE) != 0,
-            "key pattern at staging offset %d", off);
-    }
-
+    /* The small BOOT image ends before staging, so even a temporary
+     * write here is unexpected. Final cleanup erases the evidence. */
+    ck_assert_int_eq(mock_staging_writes, 0);
     cleanup_flash();
 }
 END_TEST

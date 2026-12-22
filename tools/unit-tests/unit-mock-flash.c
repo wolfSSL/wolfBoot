@@ -257,6 +257,10 @@ static void vault_flash_torn_abort(void)
 void hal_init(void)
 {
 }
+#if defined(EXT_ENCRYPTED) && defined(CUSTOM_ENCRYPT_KEY) && defined(TRAILER_LEN)
+static int mock_staging_writes;
+#endif
+
 int hal_flash_write(haladdr_t address, const uint8_t *data, int len)
 {
     int i;
@@ -267,6 +271,15 @@ int hal_flash_write(haladdr_t address, const uint8_t *data, int len)
     address += skip;
     data += skip;
     a += skip;
+#if defined(EXT_ENCRYPTED) && defined(CUSTOM_ENCRYPT_KEY) && defined(TRAILER_LEN)
+    {
+        uintptr_t end = WOLFBOOT_PARTITION_BOOT_ADDRESS +
+            WOLFBOOT_PARTITION_SIZE - TRAILER_LEN;
+        if (len > 0 && address < end &&
+                address + len > end - WOLFBOOT_SECTOR_SIZE)
+            mock_staging_writes++;
+    }
+#endif
     /* hal_flash_write_fail = n fails the n-th write from now */
     if ((hal_flash_write_fail > 0) && (--hal_flash_write_fail == 0)) {
 #ifdef MOCK_KEYVAULT
