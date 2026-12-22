@@ -827,6 +827,10 @@ START_TEST(test_seal_index_present_propagates_error)
     nvopen_ret = TPM_RC_FAILURE;
     nvopen_ret_set = 1;
     ck_assert_int_eq(wolfBoot_seal_index_present(0), TPM_RC_FAILURE);
+
+    /* Local errors are negative, even when their low bits match a TPM code. */
+    nvopen_ret = (int)TPM_RC_HANDLE - 0x100;
+    ck_assert_int_eq(wolfBoot_seal_index_present(0), nvopen_ret);
 }
 END_TEST
 

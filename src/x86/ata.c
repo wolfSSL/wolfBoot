@@ -965,19 +965,17 @@ int ata_drive_write(int drv, uint64_t start, uint32_t size,
             chunk = count - done;
             if (chunk > max_sect)
                 chunk = max_sect;
+            /* A failed command may still have changed a covered sector. */
+            if (ata->cached != CACHE_INVALID &&
+                    ata->cached >= sect_start + done &&
+                    ata->cached - (sect_start + done) < chunk) {
+                ata_invalidate_cache(drv);
+            }
             if (ata_drive_write_sector(drv, sect_start + done, chunk,
-                    buf + buffer_off + (done << ata->sector_size_shift)) < 0)
+                    buf + buffer_off + (done << ata->sector_size_shift)) < 0) {
                 return -1;
+            }
             done += chunk;
-        }
-        /* A whole-sector write bypasses the sector cache.  Drop the cached
-         * tag when it falls inside the written range: ata_cache_pull() treats
-         * a matching tag as proof that sector_cache mirrors the drive, so a
-         * stale tag would serve pre-write bytes to a later partial I/O. */
-        if (ata->cached != CACHE_INVALID &&
-            ata->cached >= sect_start &&
-            ata->cached < sect_start + count) {
-            ata_invalidate_cache(drv);
         }
         size -= (count << ata->sector_size_shift);
         buffer_off += (count << ata->sector_size_shift);

@@ -328,11 +328,17 @@ START_TEST(test_enc_ext_start_tampered_rejected)
     add_enc_payload(PART_BOOT, 1);
     tamper_flash(PART_BOOT, IMAGE_HEADER_SIZE + 100);
 
+    ck_assert_int_eq(encrypt_initialized, 1);
+    ck_assert(!buf_is_zero((const uint8_t *)&chacha, sizeof(chacha)));
     wolfBoot_start();
 
     ck_assert_int_eq(wolfBoot_staged_ok, 0);
     ck_assert_int_ne(wolfBoot_panicked, 0);
     ck_assert_int_eq(mock_bad_reads, 0);
+    ck_assert_int_eq(encrypt_initialized, 0);
+    ck_assert(buf_is_zero((const uint8_t *)&chacha, sizeof(chacha)));
+    ck_assert(buf_is_zero(encrypt_iv_nonce, sizeof(encrypt_iv_nonce)));
+    ck_assert(buf_is_zero(ENCRYPT_KEY, sizeof(ENCRYPT_KEY)));
     cleanup_flash();
 }
 END_TEST
@@ -440,7 +446,7 @@ int main(int argc, char *argv[])
     s = wolfboot_suite();
     sr = srunner_create(s);
     srunner_set_fork_status(sr, CK_NOFORK);
-    srunner_run_all(sr, CK_NORMAL);
+    srunner_run_all(sr, CK_ENV);
     fails = srunner_ntests_failed(sr);
     srunner_free(sr);
     return fails;

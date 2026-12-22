@@ -23,6 +23,10 @@
 
 #include <x86/fsp/FspCommon.h>
 
+#ifndef FSP_S_PARAM_SIZE
+#define FSP_S_PARAM_SIZE 0xee0
+#endif
+
 int fsp_info_header_is_ok(struct fsp_info_header *hdr);
 int fsp_get_image_revision(struct fsp_info_header *h, int *build,
                                   int *rev, int *maj, int *min);

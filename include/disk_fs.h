@@ -146,9 +146,8 @@ struct fs_volume {
  * metadata walk rather than one walk per read. */
 struct fs_file {
     struct fs_volume *vol;
-    uint64_t size;        /* <= partition size; FAT32/ext4 also <= max_size.
-                             FS_TYPE_RAW skips max_size (whole partition), so
-                             callers must bound RAW payloads themselves. */
+    uint64_t size;        /* RAW uses the partition size. FAT32 and ext4
+                             check the logical file size against max_size. */
     uint64_t cur_off;     /* file offset at which the cursor position begins */
     uint32_t first_clus;  /* FAT32: first cluster of the file */
     uint32_t cur_clus;    /* FAT32: cluster covering cur_off */

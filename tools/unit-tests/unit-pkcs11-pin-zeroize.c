@@ -140,6 +140,57 @@ static CK_RV stub_C_FindObjectsFinal(CK_SESSION_HANDLE hSession)
     return CKR_OK;
 }
 
+static int stub_final_calls;
+static int stub_encrypt_update_calls;
+static int stub_flash_write_calls;
+
+static CK_RV stub_C_CipherFinal(CK_SESSION_HANDLE session, CK_BYTE_PTR out,
+    CK_ULONG_PTR out_len)
+{
+    (void)session;
+    (void)out;
+    (void)out_len;
+    stub_final_calls++;
+    return CKR_DEVICE_ERROR;
+}
+
+static CK_RV stub_C_EncryptInit(CK_SESSION_HANDLE session,
+    CK_MECHANISM_PTR mechanism, CK_OBJECT_HANDLE key)
+{
+    (void)session;
+    (void)mechanism;
+    (void)key;
+    return CKR_OK;
+}
+
+static CK_RV stub_C_EncryptUpdate(CK_SESSION_HANDLE session, CK_BYTE_PTR in,
+    CK_ULONG in_len, CK_BYTE_PTR out, CK_ULONG_PTR out_len)
+{
+    (void)session;
+    (void)in;
+    (void)in_len;
+    (void)out;
+    (void)out_len;
+    stub_encrypt_update_calls++;
+    return CKR_DEVICE_ERROR;
+}
+
+int ext_flash_read(uintptr_t address, uint8_t *data, int len)
+{
+    (void)address;
+    memset(data, 0, len);
+    return len;
+}
+
+int ext_flash_write(uintptr_t address, const uint8_t *data, int len)
+{
+    (void)address;
+    (void)data;
+    (void)len;
+    stub_flash_write_calls++;
+    return 0;
+}
+
 static CK_FUNCTION_LIST stub_function_list;
 
 static void init_stub_function_list(void)
@@ -147,6 +198,10 @@ static void init_stub_function_list(void)
     memset(&stub_function_list, 0, sizeof(stub_function_list));
     stub_function_list.C_Initialize = stub_C_Initialize;
     stub_function_list.C_Finalize = stub_C_Finalize;
+    stub_function_list.C_EncryptInit = stub_C_EncryptInit;
+    stub_function_list.C_EncryptUpdate = stub_C_EncryptUpdate;
+    stub_function_list.C_EncryptFinal = stub_C_CipherFinal;
+    stub_function_list.C_DecryptFinal = stub_C_CipherFinal;
     stub_function_list.C_OpenSession = stub_C_OpenSession;
     stub_function_list.C_CloseSession = stub_C_CloseSession;
     stub_function_list.C_Login = stub_C_Login;
@@ -255,6 +310,48 @@ START_TEST(test_pkcs11_pin_wiped_on_init_failure)
 }
 END_TEST
 
+START_TEST(test_pkcs11_set_iv_rebuilds_counter_after_final_failure)
+{
+    uint8_t nonce[ENCRYPT_NONCE_SIZE] = {0};
+    uint8_t expected[ENCRYPT_NONCE_SIZE] = {0};
+
+    stub_final_calls = 0;
+    pkcs11_function_list = &stub_function_list;
+    pkcs11_enc_initialized = 1;
+    pkcs11_crypto_set_iv(nonce, 3);
+
+    ck_assert_int_eq(stub_final_calls, 1);
+    ck_assert_int_eq(pkcs11_enc_initialized, 0);
+    expected[sizeof(expected) - 1] = 3;
+    ck_assert_mem_eq(pkcs11_params.cb, expected, sizeof(expected));
+
+    pkcs11_dec_initialized = 1;
+    pkcs11_crypto_set_iv(nonce, 4);
+
+    ck_assert_int_eq(stub_final_calls, 2);
+    ck_assert_int_eq(pkcs11_dec_initialized, 0);
+    expected[sizeof(expected) - 1] = 4;
+    ck_assert_mem_eq(pkcs11_params.cb, expected, sizeof(expected));
+}
+END_TEST
+
+START_TEST(test_pkcs11_failed_encrypt_update_skips_flash_write)
+{
+    uint8_t block[ENCRYPT_BLOCK_SIZE] = {0};
+
+    stub_encrypt_update_calls = 0;
+    stub_flash_write_calls = 0;
+    ck_assert_int_eq(pkcs11_crypto_init(), 0);
+
+    ck_assert_int_eq(ext_flash_encrypt_write(WOLFBOOT_PARTITION_UPDATE_ADDRESS,
+        block, sizeof(block)), -1);
+    ck_assert_int_eq(stub_encrypt_update_calls, 1);
+    ck_assert_int_eq(stub_flash_write_calls, 0);
+
+    pkcs11_crypto_deinit();
+}
+END_TEST
+
 Suite *wolfboot_suite(void)
 {
     Suite *s = suite_create("wolfboot-pkcs11-pin");
@@ -263,6 +360,8 @@ Suite *wolfboot_suite(void)
     tcase_add_test(tc, test_pkcs11_pin_wiped_on_deinit);
     tcase_add_test(tc, test_pkcs11_deinit_no_session);
     tcase_add_test(tc, test_pkcs11_pin_wiped_on_init_failure);
+    tcase_add_test(tc, test_pkcs11_set_iv_rebuilds_counter_after_final_failure);
+    tcase_add_test(tc, test_pkcs11_failed_encrypt_update_skips_flash_write);
     suite_add_tcase(s, tc);
     return s;
 }
@@ -276,7 +375,7 @@ int main(void)
     init_stub_function_list();
     s = wolfboot_suite();
     sr = srunner_create(s);
-    srunner_run_all(sr, CK_NORMAL);
+    srunner_run_all(sr, CK_ENV);
     fails = srunner_ntests_failed(sr);
     srunner_free(sr);
     return fails;

@@ -1097,7 +1097,7 @@ int wolfBoot_delete_seal(int index)
 
 /* Probe whether a seal NV index is provisioned. Returns 1 when the index
  * exists, 0 when it is absent (a format-1 TPM_RC_HANDLE from the open), or
- * the underlying negative error otherwise. The destructive re-seal decision
+ * the underlying error otherwise. The destructive re-seal decision
  * in sata_get_unlock_secret() must key off this probe and not off the return
  * code of the whole unseal sequence: a handle-class error from any command in
  * that sequence (policy session, PolicyPCR, blob load, unseal) is
@@ -1114,7 +1114,7 @@ int wolfBoot_seal_index_present(int index)
     if (rc == 0) {
         return 1;
     }
-    if ((rc & RC_FMT1) && ((rc & RC_MAX_FMT1) == TPM_RC_HANDLE)) {
+    if (rc > 0 && ((rc & RC_MAX_FMT1) == TPM_RC_HANDLE)) {
         return 0;
     }
     return rc;

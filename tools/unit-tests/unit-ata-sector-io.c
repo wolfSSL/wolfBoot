@@ -238,6 +238,25 @@ START_TEST(test_large_aligned_write_is_chunked)
 }
 END_TEST
 
+START_TEST(test_failed_second_write_chunk_invalidates_cache)
+{
+    uint32_t size = 8 * 1024 * 1024;
+    uint8_t *buf = mmap(NULL, size, PROT_READ | PROT_WRITE,
+            MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0);
+
+    ck_assert_ptr_ne(buf, MAP_FAILED);
+    ck_assert_int_eq(ata_drive_read(0, 512 * 100 + 16, 32, sector), 32);
+    ck_assert_uint_eq(ATA_Drv[0].cached, 100);
+
+    mock_fail_issue = mock_issues + 2;
+    ck_assert_int_eq(ata_drive_write(0, 0, size, buf), -1);
+    ck_assert_int_eq(mock_issues, mock_fail_issue);
+    ck_assert(ATA_Drv[0].cached == CACHE_INVALID);
+
+    munmap(buf, size);
+}
+END_TEST
+
 static Suite *ata_sector_io_suite(void)
 {
     Suite *s = suite_create("ata-sector-io");
@@ -252,6 +271,7 @@ static Suite *ata_sector_io_suite(void)
     tcase_add_test(tc, test_whole_sector_write_invalidates_covered_cache);
     tcase_add_test(tc, test_large_aligned_read_is_chunked);
     tcase_add_test(tc, test_large_aligned_write_is_chunked);
+    tcase_add_test(tc, test_failed_second_write_chunk_invalidates_cache);
     suite_add_tcase(s, tc);
     return s;
 }
@@ -262,7 +282,7 @@ int main(void)
     Suite *s = ata_sector_io_suite();
     SRunner *sr = srunner_create(s);
 
-    srunner_run_all(sr, CK_NORMAL);
+    srunner_run_all(sr, CK_ENV);
     fails = srunner_ntests_failed(sr);
     srunner_free(sr);
     return fails;
