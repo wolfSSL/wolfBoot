@@ -1367,6 +1367,12 @@ int wolfBoot_gunzip(const uint8_t *in, uint32_t in_len,
         crc = gz_crc32(out, produced);
 #endif
         ret = gz_parse_trailer(&s, crc, produced);
+#ifdef WOLFBOOT_GZIP_SINGLE_MEMBER
+        /* The decoded member must consume the entire input. */
+        if (ret == 0 && s.in != s.in_end) {
+            ret = WOLFBOOT_GZIP_E_FORMAT;
+        }
+#endif
     }
     *out_len = produced;
     return ret;

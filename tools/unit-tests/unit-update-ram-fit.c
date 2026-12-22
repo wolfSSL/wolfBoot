@@ -24,7 +24,9 @@
 #ifndef WOLFBOOT_HASH_SHA256
     #define WOLFBOOT_HASH_SHA256
 #endif
-#define IMAGE_HEADER_SIZE 256
+#ifndef IMAGE_HEADER_SIZE
+    #define IMAGE_HEADER_SIZE 256
+#endif
 #define MOCK_ADDRESS_UPDATE 0xCC000000
 #define MOCK_ADDRESS_BOOT 0xCD000000
 #define MOCK_ADDRESS_SWAP 0xCE000000
@@ -48,15 +50,27 @@ static __thread unsigned char wolfboot_ram[2 * WOLFBOOT_PARTITION_SIZE + IMAGE_H
 static const char *mock_kernel = "kernel-1";
 static const char *mock_flat_dt;        /* NULL = kernel-only FIT */
 static const char *mock_ramdisk = "ramdisk-1";
+static int mock_fit_selections;
 static int mock_get_dts_calls;
 static int mock_ramdisk_calls;
 static int mock_ramdisk_ret;
+#ifdef WOLFBOOT_FIT_RAMDISK_REQUIRED
+enum linux_case {
+    VALID_UPDATE, MISSING_UPDATE_RD, MISSING_BOTH_RD, FAILED_RD_LOAD,
+    MISSING_UPDATE_NODE, KERNEL_AS_RD, WRONG_RD_TYPE, NO_RD_TYPE, LINUX_CASES
+};
+
+static enum linux_case update_case;
+#endif
 static int mock_ramdisk_saw_get_dts;
 static void *mock_ramdisk_dts;
 /* The device tree the boot firmware hands us, as a bootgen raw partition
  * would. Big enough for the staging copy update_ram.c makes. */
 #include "fdt.h"
 static uint8_t firmware_dtb[WOLFBOOT_DTS_MAX_SIZE];
+#ifdef WOLFBOOT_VERSAL2_EL3
+__attribute__((section(".mock_dtb")))
+#endif
 static uint8_t dts_stage[WOLFBOOT_DTS_MAX_SIZE];
 #define WOLFBOOT_LOAD_DTS_ADDRESS ((uintptr_t)dts_stage)
 /* What the HAL hands back, and a blob fdt_open() refuses, so the "present
@@ -117,12 +131,24 @@ const char* fit_find_images(fdt_ctx* ctx, const char** pkernel,
     const char** pflat_dt, const char** pramdisk, const char** pfpga)
 {
     (void)ctx;
+    mock_fit_selections++;
     if (pkernel != NULL)
         *pkernel = mock_kernel;
     if (pflat_dt != NULL)
         *pflat_dt = mock_flat_dt;
-    if (pramdisk != NULL)
+    if (pramdisk != NULL) {
         *pramdisk = mock_ramdisk;
+#ifdef WOLFBOOT_FIT_RAMDISK_REQUIRED
+        if (ctx->capacity == TEST_SIZE_LARGE) {
+            if (update_case == MISSING_UPDATE_RD) {
+                *pramdisk = NULL;
+            }
+            else if (update_case == KERNEL_AS_RD) {
+                *pramdisk = mock_kernel;
+            }
+        }
+#endif
+    }
     if (pfpga != NULL)
         *pfpga = NULL;
     return "conf-1";
@@ -154,6 +180,11 @@ int fit_load_ramdisk(fdt_ctx* ctx, const char* ramdisk_node, fdt_ctx* dts)
     mock_ramdisk_calls++;
     mock_ramdisk_saw_get_dts = mock_get_dts_calls;
     mock_ramdisk_dts = dts;
+#ifdef WOLFBOOT_FIT_RAMDISK_REQUIRED
+    if (ctx->capacity == TEST_SIZE_SMALL) {
+        return 0;
+    }
+#endif
     return mock_ramdisk_ret;
 }
 
@@ -354,9 +385,13 @@ static void reset_fit_mocks(void)
     mock_kernel = "kernel-1";
     mock_flat_dt = NULL;
     mock_ramdisk = "ramdisk-1";
+    mock_fit_selections = 0;
     mock_get_dts_calls = 0;
     mock_ramdisk_calls = 0;
     mock_ramdisk_ret = 0;
+#ifdef WOLFBOOT_FIT_RAMDISK_REQUIRED
+    update_case = VALID_UPDATE;
+#endif
     mock_ramdisk_saw_get_dts = 0;
     mock_ramdisk_dts = NULL;
     mock_hal_dts = firmware_dtb;
@@ -368,6 +403,399 @@ static void reset_fit_mocks(void)
     memset(dts_stage, 0, sizeof(dts_stage));
 }
 
+#ifdef WOLFBOOT_VERSAL2_EL3
+static uintptr_t mock_atf;
+static uintptr_t mock_app;
+static int mock_loads;
+static int mock_jumps;
+static int mock_missing;
+static int mock_update_missing_atf;
+static int mock_update_seen;
+static const char *mock_fail_member;
+static int mock_fail_both;
+static int mock_short_load;
+static int mock_boot_loads;
+
+int fdt_path_offset(const fdt_ctx *ctx, const char *path)
+{
+    if (strcmp(path, "/images") == 0) {
+        return 4;
+    }
+    if (strcmp(path, "/images/atf") == 0) {
+        /* The larger fixture is UPDATE. */
+        if (ctx->capacity == TEST_SIZE_LARGE) {
+            mock_update_seen++;
+            if (mock_update_missing_atf) {
+                return -1;
+            }
+        }
+        if (mock_missing) {
+            return -1;
+        }
+        return 1;
+    }
+    if (strcmp(path, "/images/fdt-1") == 0) {
+        return 3;
+    }
+    ck_assert_str_eq(path, "/images/kernel-1");
+    return 2;
+}
+
+#ifdef WOLFBOOT_FIT_RAMDISK_REQUIRED
+int fdt_subnode_offset(const fdt_ctx *ctx, int parent, const char *name)
+{
+    ck_assert_int_eq(parent, 4);
+    if (strcmp(name, mock_kernel) == 0) {
+        return 2;
+    }
+    ck_assert_str_eq(name, mock_ramdisk);
+    if (update_case == MISSING_UPDATE_NODE &&
+            ctx->capacity == TEST_SIZE_LARGE) {
+        return -1;
+    }
+    return 5;
+}
+#endif
+
+void *fdt_getprop_address(const fdt_ctx *ctx, int node, const char *name)
+{
+    (void)ctx;
+    (void)name;
+    if (node == 1) {
+        return (void*)mock_atf;
+    }
+    return (void*)mock_app;
+}
+
+const void *fdt_getprop(const fdt_ctx *ctx, int node, const char *name,
+    int *len)
+{
+#ifdef WOLFBOOT_FIT_RAMDISK_REQUIRED
+    if (node == 5 && strcmp(name, "type") == 0) {
+        if (ctx->capacity == TEST_SIZE_LARGE) {
+            if (update_case == WRONG_RD_TYPE) {
+                *len = sizeof("kernel");
+                return "kernel";
+            }
+            if (update_case == NO_RD_TYPE) {
+                *len = -1;
+                return NULL;
+            }
+        }
+        *len = sizeof("ramdisk");
+        return "ramdisk";
+    }
+#endif
+    if (node == 3 && strcmp(name, "entry") == 0) {
+        *len = -1;
+        return NULL;
+    }
+    if (strcmp(name, "data") == 0 || strcmp(name, "entry") == 0) {
+        *len = 64;
+        return ctx->blob;
+    }
+    *len = -1;
+    return NULL;
+}
+
+void *fit_load_image_to(fdt_ctx *ctx, const char *name, void *dst,
+    uint32_t limit, int *len)
+{
+    if (ctx->capacity == TEST_SIZE_SMALL) {
+        mock_boot_loads++;
+    }
+    else {
+        ck_assert_uint_eq(ctx->capacity, TEST_SIZE_LARGE);
+    }
+    ck_assert_uint_ge(limit, 64);
+    if (strcmp(name, "atf") == 0) {
+        ck_assert_uint_eq((uintptr_t)dst, mock_atf);
+    }
+    else {
+        ck_assert_str_eq(name, "kernel-1");
+        ck_assert_uint_eq((uintptr_t)dst, mock_app);
+    }
+    mock_loads++;
+    if (len != NULL) {
+        *len = 64;
+    }
+    if (mock_fail_member != NULL && strcmp(name, mock_fail_member) == 0 &&
+            (ctx->capacity == TEST_SIZE_LARGE || mock_fail_both)) {
+        if (!mock_short_load) {
+            return NULL;
+        }
+        if (len != NULL) {
+            *len = 60;
+        }
+    }
+    return dst;
+}
+
+static unsigned flushed;
+
+void flush_dcache_range(uintptr_t start, uintptr_t end)
+{
+    if (start == mock_atf || start == mock_app) {
+        ck_assert_uint_eq(end - start, 64);
+        if (start == mock_atf) {
+            flushed |= 1;
+        }
+        else {
+            flushed |= 2;
+        }
+    }
+    else {
+        ck_assert_uint_eq(start, (uintptr_t)wolfBoot_get_dts_address());
+        ck_assert_uint_gt(end, start);
+        ck_assert_uint_le(end - start, WOLFBOOT_DTS_MAX_SIZE);
+        flushed |= 4;
+    }
+}
+
+void versal2_bl31_handoff(uintptr_t atf, uintptr_t app)
+{
+    if (wolfBoot_get_dts_address() != NULL) {
+        ck_assert_uint_eq(flushed, 7);
+    }
+    else {
+        ck_assert_uint_eq(flushed, 3);
+    }
+    ck_assert_uint_eq(atf, mock_atf);
+    ck_assert_uint_eq(app, mock_app);
+    mock_jumps++;
+}
+
+static void prepare_el3(void)
+{
+    reset_fit_mocks();
+    mock_ramdisk = NULL;
+    mock_atf = 0x1600000;
+    mock_app = 0x30000000;
+    mock_loads = 0;
+    mock_jumps = 0;
+    flushed = 0;
+    mock_missing = 0;
+    mock_update_missing_atf = 0;
+    mock_update_seen = 0;
+    mock_fail_member = NULL;
+    mock_fail_both = 0;
+    mock_short_load = 0;
+    mock_boot_loads = 0;
+    prepare_flash();
+    ck_assert_int_eq(add_payload(PART_BOOT, 1, TEST_SIZE_SMALL), 0);
+}
+
+#ifdef WOLFBOOT_FIT_RAMDISK_REQUIRED
+START_TEST(test_el3_required_ramdisk)
+{
+    int fallback = _i != VALID_UPDATE && _i != FAILED_RD_LOAD;
+
+    prepare_el3();
+    mock_app = 0x24000000;
+    mock_flat_dt = "fdt-1";
+    update_case = _i;
+    if (_i != MISSING_BOTH_RD) {
+        mock_ramdisk = "ramdisk-1";
+    }
+    if (_i == FAILED_RD_LOAD) {
+        mock_ramdisk_ret = -1;
+    }
+    ck_assert_int_eq(add_payload(PART_UPDATE, 2, TEST_SIZE_LARGE), 0);
+    wolfBoot_start();
+    ck_assert_int_eq(mock_update_seen, 1);
+    if (fallback) {
+        ck_assert_int_eq(mock_fit_selections, 2);
+    }
+    else {
+        ck_assert_int_eq(mock_fit_selections, 1);
+    }
+    if (_i == MISSING_BOTH_RD) {
+        ck_assert_int_ne(wolfBoot_panicked, 0);
+        ck_assert_int_eq(mock_loads, 0);
+        ck_assert_int_eq(mock_ramdisk_calls, 0);
+        ck_assert_int_eq(mock_jumps, 0);
+    }
+    else {
+        ck_assert_int_eq(mock_loads, 2);
+        ck_assert_int_eq(mock_ramdisk_calls, 1);
+        ck_assert_ptr_nonnull(mock_ramdisk_dts);
+        if (fallback) {
+            ck_assert_int_eq(mock_boot_loads, 2);
+            ck_assert_int_eq(wolfBoot_ramboot_part(), PART_BOOT);
+        }
+        else {
+            ck_assert_int_eq(mock_boot_loads, 0);
+            ck_assert_int_eq(wolfBoot_ramboot_part(), PART_UPDATE);
+        }
+        if (_i == FAILED_RD_LOAD) {
+            /* The shared RAM loader panics after slot selection. */
+            ck_assert_int_ne(wolfBoot_panicked, 0);
+        }
+        else {
+            ck_assert_int_eq(wolfBoot_panicked, 0);
+            ck_assert_int_eq(mock_jumps, 1);
+        }
+    }
+    cleanup_flash();
+}
+END_TEST
+#else
+START_TEST(test_el3_boot)
+{
+    prepare_el3();
+    if (_i == 1) {
+        mock_update_missing_atf = 1;
+        ck_assert_int_eq(add_payload(PART_UPDATE, 2, TEST_SIZE_LARGE), 0);
+    }
+    if (_i == 2) {
+        mock_atf = WOLFBOOT_ORIGIN - VERSAL2_BL31_SIZE;
+    }
+    if (_i == 3) {
+        mock_atf = WOLFBOOT_LOAD_DTS_ADDRESS - VERSAL2_BL31_SIZE;
+    }
+    if (_i == 4) {
+        mock_atf = WOLFBOOT_LOAD_DTS_ADDRESS + WOLFBOOT_DTS_MAX_SIZE;
+    }
+    /* The last byte of the BL31 reservation may be the last DDR byte. */
+    if (_i == 5) {
+        mock_atf = VERSAL2_DDR_0_HIGH + 1 - VERSAL2_BL31_SIZE;
+    }
+    wolfBoot_start();
+    ck_assert_int_eq(wolfBoot_panicked, 0);
+    ck_assert_int_eq(mock_loads, 2);
+    ck_assert_int_eq(mock_jumps, 1);
+    ck_assert_int_eq(wolfBoot_staged_ok, 0);
+    ck_assert_int_eq(wolfBoot_ramboot_part(), PART_BOOT);
+    ck_assert_int_eq(mock_update_seen, _i == 1);
+#ifdef VERSAL2_EL2_RESUME
+    ck_assert_int_eq(mock_get_dts_calls, 1);
+    ck_assert_ptr_eq(wolfBoot_get_dts_address(), dts_stage);
+#else
+    ck_assert_int_eq(mock_get_dts_calls, 0);
+    ck_assert_ptr_null(wolfBoot_get_dts_address());
+#endif
+    cleanup_flash();
+}
+END_TEST
+
+START_TEST(test_el3_load_failure)
+{
+    int attempts = 2;
+
+    prepare_el3();
+    ck_assert_int_eq(add_payload(PART_UPDATE, 2, TEST_SIZE_LARGE), 0);
+    mock_fail_member = "atf";
+    if (_i & 1) {
+        mock_fail_member = "kernel-1";
+        attempts = 1;
+    }
+    /* Repeat the same slot cases with a short but successful copy. */
+    mock_fail_both = (_i & 2) != 0;
+    mock_short_load = (_i & 4) != 0;
+    wolfBoot_start();
+    ck_assert_int_eq(mock_update_seen, 1);
+    /* Select UPDATE once, then select BOOT afresh on fallback. */
+    ck_assert_int_eq(mock_fit_selections, 2);
+    ck_assert_int_eq(mock_loads - mock_boot_loads, attempts);
+    if (mock_fail_both) {
+        ck_assert_int_eq(mock_boot_loads, attempts);
+        ck_assert_int_ne(wolfBoot_panicked, 0);
+        ck_assert_int_eq(mock_jumps, 0);
+    }
+    else {
+        ck_assert_int_eq(mock_boot_loads, 2);
+        ck_assert_int_eq(wolfBoot_panicked, 0);
+        ck_assert_int_eq(mock_jumps, 1);
+        ck_assert_int_eq(wolfBoot_ramboot_part(), PART_BOOT);
+    }
+    cleanup_flash();
+}
+END_TEST
+
+START_TEST(test_el3_refuse_before_load)
+{
+    prepare_el3();
+    switch (_i) {
+        case 0: mock_missing = 1; break;
+        case 1: mock_app = WOLFBOOT_ORIGIN; break;
+        case 2: mock_atf = WOLFBOOT_ORIGIN - 4; break;
+        case 3: mock_atf = mock_app - 4; break;
+        case 4: mock_atf = mock_app + 4; break;
+        case 5: mock_kernel = NULL; break;
+        case 6: mock_atf = WOLFBOOT_LOAD_DTS_ADDRESS; break;
+        case 7: mock_atf = WOLFBOOT_LOAD_DTS_ADDRESS - 60; break;
+        case 8: mock_app = WOLFBOOT_LOAD_DTS_ADDRESS + 4; break;
+        case 9: mock_flat_dt = "unknown"; break;
+        case 10: mock_ramdisk = "ramdisk-1"; break;
+        case 11:
+            mock_flat_dt = "fdt-1";
+            mock_ramdisk = "ramdisk-1";
+            break;
+        case 12:
+#ifdef VERSAL2_EL2_RESUME
+            mock_flat_dt = "fdt-1";
+            mock_ramdisk = "ramdisk-1";
+            if (fit_ramdisk_address() != 0) {
+                mock_app = fit_ramdisk_address() - 60;
+            }
+#else
+            mock_app += 4096;
+#endif
+            break;
+        case 13: mock_atf += 2; break;
+        case 14: mock_app += 2; break;
+        /* The BL31 image fits but its runtime storage would overlap. */
+        case 15: mock_atf = mock_app - VERSAL2_BL31_SIZE / 2; break;
+        case 16:
+            mock_atf = WOLFBOOT_LOAD_DTS_ADDRESS - VERSAL2_BL31_SIZE + 4;
+            break;
+        case 17: mock_atf = WOLFBOOT_ORIGIN - VERSAL2_BL31_SIZE + 4; break;
+        case 18: mock_fdt_open_fail_blob = (void*)WOLFBOOT_LOAD_ADDRESS; break;
+        case 19:
+            mock_atf = VERSAL2_DDR_0_HIGH + 1 - VERSAL2_BL31_SIZE + 4;
+            break;
+#ifdef VERSAL2_EL2_RESUME
+        case 20: mock_app = VERSAL2_DDR_0_HIGH + 1; break;
+        /* The mock application is 64 bytes long. */
+        case 21: mock_app = VERSAL2_DDR_0_HIGH + 1 - 60; break;
+#endif
+    }
+    wolfBoot_start();
+    ck_assert_int_ne(wolfBoot_panicked, 0);
+    ck_assert_int_eq(mock_loads, 0);
+    ck_assert_int_eq(mock_jumps, 0);
+    ck_assert_int_eq(wolfBoot_staged_ok, 0);
+    cleanup_flash();
+}
+END_TEST
+#endif /* WOLFBOOT_FIT_RAMDISK_REQUIRED */
+#ifdef VERSAL2_EL2_RESUME
+START_TEST(test_el3_linux_fit)
+{
+    prepare_el3();
+    mock_app = 0x24000000;
+    mock_flat_dt = "fdt-1";
+    mock_ramdisk = "ramdisk-1";
+    wolfBoot_start();
+    ck_assert_int_eq(mock_fit_selections, 1);
+#if defined(WOLFBOOT_FIT_RAMDISK) && defined(WOLFBOOT_LOAD_RAMDISK_ADDRESS)
+    ck_assert_int_eq(wolfBoot_panicked, 0);
+    ck_assert_int_eq(mock_jumps, 1);
+    ck_assert_int_eq(mock_get_dts_calls, 0);
+    ck_assert_int_eq(mock_ramdisk_calls, 1);
+    ck_assert_ptr_nonnull(mock_ramdisk_dts);
+    ck_assert_ptr_eq(wolfBoot_get_dts_address(), dts_stage);
+#else
+    ck_assert_int_ne(wolfBoot_panicked, 0);
+    ck_assert_int_eq(mock_loads, 0);
+    ck_assert_int_eq(mock_ramdisk_calls, 0);
+    ck_assert_int_eq(mock_jumps, 0);
+#endif
+    cleanup_flash();
+}
+END_TEST
+#endif
+#else
 /* A kernel-only FIT falls back to the device tree the boot firmware left,
  * and the initrd fixup has to be applied to THAT tree. */
 START_TEST (test_ram_fit_kernel_only_uses_firmware_dtb_for_initrd)
@@ -547,12 +975,29 @@ START_TEST (test_ram_fit_signed_dts_digest_mismatch_panics)
     cleanup_flash();
 }
 END_TEST
+#endif /* WOLFBOOT_VERSAL2_EL3 */
 
 Suite *wolfboot_suite(void)
 {
     Suite *s = suite_create("wolfBoot");
     TCase *tc = tcase_create("update-ram-fit");
     tcase_set_timeout(tc, 20);
+#ifdef WOLFBOOT_VERSAL2_EL3
+#ifdef WOLFBOOT_FIT_RAMDISK_REQUIRED
+    tcase_add_loop_test(tc, test_el3_required_ramdisk, 0, LINUX_CASES);
+#else
+    tcase_add_loop_test(tc, test_el3_boot, 0, 6);
+    tcase_add_loop_test(tc, test_el3_load_failure, 0, 8);
+#ifdef VERSAL2_EL2_RESUME
+    tcase_add_loop_test(tc, test_el3_refuse_before_load, 0, 22);
+#else
+    tcase_add_loop_test(tc, test_el3_refuse_before_load, 0, 20);
+#endif
+#endif
+#ifdef VERSAL2_EL2_RESUME
+    tcase_add_test(tc, test_el3_linux_fit);
+#endif
+#else
 #ifndef WOLFBOOT_REQUIRE_SIGNED_DTB
     /* These boot a firmware DTB that has no digest */
     tcase_add_test(tc, test_ram_fit_kernel_only_uses_firmware_dtb_for_initrd);
@@ -564,6 +1009,7 @@ Suite *wolfboot_suite(void)
     tcase_add_test(tc, test_ram_fit_signed_dts_digest_authenticates);
     tcase_add_test(tc, test_ram_fit_unsigned_dts_digest_is_ignored);
     tcase_add_test(tc, test_ram_fit_signed_dts_digest_mismatch_panics);
+#endif /* WOLFBOOT_VERSAL2_EL3 */
     suite_add_tcase(s, tc);
     return s;
 }

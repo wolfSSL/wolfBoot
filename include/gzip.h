@@ -66,6 +66,9 @@
  * out_max  - maximum bytes that may be written to out
  * out_len  - on success, set to the number of bytes written
  *
+ * With WOLFBOOT_GZIP_SINGLE_MEMBER, trailing bytes after the first member
+ * return WOLFBOOT_GZIP_E_FORMAT. This does not affect wolfBoot_gunzip_sink().
+ *
  * Returns 0 on success, negative WOLFBOOT_GZIP_E_* on error.
  */
 int wolfBoot_gunzip(const uint8_t *in, uint32_t in_len,

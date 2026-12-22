@@ -1,0 +1,19 @@
+/* TF-A for the VEK385 EL3 FITs. Match MEM_BASE in the BL31 build. */
+/ {
+    images {
+        atf {
+            description = "TF-A BL31";
+            data = /incbin/("../bl31.bin");
+            type = "firmware";
+            arch = "arm64";
+            compression = "none";
+            load = <0x01600000>;
+            entry = <0x01600000>;
+        };
+    };
+    configurations {
+        conf1 {
+            loadables = "atf";
+        };
+    };
+};

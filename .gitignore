@@ -313,6 +313,11 @@ tools/unit-tests/unit-update-disk-fit-ramdisk
 tools/unit-tests/unit-update-disk-golden
 tools/unit-tests/unit-update-ram-fit
 tools/unit-tests/unit-update-ram-fit-signed-dtb
+tools/unit-tests/unit-update-ram-el3
+tools/unit-tests/unit-update-ram-resume
+tools/unit-tests/unit-update-ram-no-ramdisk
+tools/unit-tests/unit-update-ram-no-rd-address
+tools/unit-tests/unit-update-ram-linux
 tools/unit-tests/__pycache__/*
 
 
@@ -579,6 +584,11 @@ tools/unit-tests/unit-t2080-fman-loader
 tools/unit-tests/unit-ti-hercules-write
 tools/unit-tests/unit-versal-ext-write
 tools/unit-tests/unit-versal-qspi-dma
+tools/unit-tests/unit-versal2-el3
+tools/unit-tests/unit-versal2-resume
+tools/unit-tests/versal2_resume_extract.h
+tools/unit-tests/unit-versal2-fit
+tools/unit-tests/unit-versal2-fit-linux
 tools/unit-tests/unit-wolfhal-ext-flash
 tools/unit-tests/unit-wolfhal-ext-flash-intboot
 tools/unit-tests/unit-wolfhal-ext-flash-intswap

@@ -305,6 +305,9 @@ ifeq ($(ARCH),AARCH64)
     ifneq ($(WOLFHAL),1)
       $(error TARGET=versal2 needs WOLFHAL=1 and BOARD, e.g. BOARD=vek385)
     endif
+    ifeq ($(WOLFBOOT_OSPI_DMA),1)
+      CFLAGS+=-DWOLFBOOT_OSPI_DMA=1
+    endif
     # Support detection and skip of U-Boot legacy header
     CFLAGS+=-DWOLFBOOT_UBOOT_LEGACY
     # The PLM owns RVBAR on Versal Gen 2, so don't write it
@@ -313,6 +316,21 @@ ifeq ($(ARCH),AARCH64)
     # static image at a fixed address (WOLFBOOT_ORIGIN).
     CFLAGS+=-fno-pic -fno-pie
     LDFLAGS+=-static -no-pie -Wl,--build-id=none
+    # VERSAL2_EL3=1: wolfBoot starts at EL3, loads BL31 from the signed FIT
+    # ("atf") and jumps to it. VERSAL2_BL33_BASE is TF-A's BL33 address.
+    ifeq ($(VERSAL2_EL3),1)
+      ifeq ($(strip $(VERSAL2_BL33_BASE)),)
+        $(error Set VERSAL2_BL33_BASE to match TF-A PRELOADED_BL33_BASE)
+      endif
+      # FIT sizing reads ISIZE from the final gzip trailer.
+      CFLAGS+=-DWOLFBOOT_VERSAL2_EL3 -DWOLFBOOT_GZIP_SINGLE_MEMBER
+      CFLAGS+=-DVERSAL2_BL33_BASE=$(VERSAL2_BL33_BASE)
+      ifneq ($(strip $(VERSAL2_BL31_SIZE)),)
+        CFLAGS+=-DVERSAL2_BL31_SIZE=$(VERSAL2_BL31_SIZE)
+      endif
+    else ifneq ($(strip $(VERSAL2_BL33_BASE) $(VERSAL2_BL31_SIZE)),)
+      $(warning BL31/BL33 settings ignored without VERSAL2_EL3=1)
+    endif
   endif
 
   ifeq ($(TARGET),tegra234)
