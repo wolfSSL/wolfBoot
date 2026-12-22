@@ -40,6 +40,10 @@
 #ifdef WOLFBOOT_ENCRYPT_CACHE
 extern uint8_t unit_encrypt_cache[];
 #endif
+#if defined(EXT_ENCRYPTED) && !defined(CUSTOM_ENCRYPT_KEY)
+/* UNIT_TEST reads the cipher key from RAM while hal_set_key uses flash. */
+static uint8_t ENCRYPT_KEY[ENCRYPT_KEY_SIZE + ENCRYPT_NONCE_SIZE];
+#endif
 #include "libwolfboot.c"
 #ifdef WOLFBOOT_ENCRYPT_CACHE
 uint8_t unit_encrypt_cache[NVM_CACHE_SIZE];
@@ -253,11 +257,13 @@ int unit_test_wb_patch(WB_PATCH_CTX *ctx, uint8_t *dst, uint32_t len)
 }
 #endif
 
-#ifdef CUSTOM_ENCRYPT_KEY
+#ifdef EXT_ENCRYPTED
 static int mock_get_encrypt_key_ret = 0;
+#ifdef CUSTOM_ENCRYPT_KEY
 static int mock_set_encrypt_key_ret = 0;
 static int mock_set_encrypt_key_calls = 0;
 static int mock_erase_encrypt_key_calls = 0;
+#endif
 
 int wolfBoot_get_encrypt_key(uint8_t *k, uint8_t *nonce)
 {
@@ -273,6 +279,7 @@ int wolfBoot_get_encrypt_key(uint8_t *k, uint8_t *nonce)
     return 0;
 }
 
+#ifdef CUSTOM_ENCRYPT_KEY
 int wolfBoot_set_encrypt_key(const uint8_t *key, const uint8_t *nonce)
 {
     (void)key;
@@ -286,6 +293,7 @@ int wolfBoot_erase_encrypt_key(void)
     mock_erase_encrypt_key_calls++;
     return 0;
 }
+#endif
 #endif
 
 #ifndef UNIT_TEST_SELF_UPDATE_ONLY
@@ -382,8 +390,13 @@ void wolfBoot_hook_boot(struct wolfBoot_image *boot_img)
 static void reset_mock_stats(void)
 {
     wolfBoot_staged_ok = 0;
-#ifdef CUSTOM_ENCRYPT_KEY
+#ifdef EXT_ENCRYPTED
     mock_get_encrypt_key_ret = 0;
+#ifndef CUSTOM_ENCRYPT_KEY
+    wolfBoot_get_encrypt_key(ENCRYPT_KEY, ENCRYPT_KEY + ENCRYPT_KEY_SIZE);
+#endif
+#endif
+#ifdef CUSTOM_ENCRYPT_KEY
     mock_set_encrypt_key_ret = 0;
     mock_set_encrypt_key_calls = 0;
     mock_erase_encrypt_key_calls = 0;
@@ -1168,6 +1181,7 @@ START_TEST (test_fallback_iv_image_roundtrips)
 }
 END_TEST
 
+#ifdef CUSTOM_ENCRYPT_KEY
 /* The final swap must not stage the custom-provider key in plaintext in
  * the BOOT staging sector: the provider holds the key across the trailer
  * clear, so the backup/restore round-trip is not needed.  A read-only
@@ -1197,6 +1211,50 @@ START_TEST (test_final_swap_custom_key_not_staged)
     cleanup_flash();
 }
 END_TEST
+
+#else
+START_TEST (test_final_swap_key_read_failure)
+{
+    reset_mock_stats();
+    prepare_flash();
+    add_payload(PART_BOOT, 1, TEST_SIZE_SMALL);
+    add_payload(PART_UPDATE, 2, TEST_SIZE_SMALL);
+
+    mock_get_encrypt_key_ret = -7;
+    ck_assert_int_eq(wolfBoot_swap_and_final_erase(0, 0), -7);
+    ck_assert_int_eq(locked, 1);
+    ck_assert_int_eq(ext_locked, 1);
+    cleanup_flash();
+}
+END_TEST
+
+START_TEST (test_final_swap_key_persist_failure)
+{
+    uint32_t staged[TRAILER_OFFSET_WORDS + 1] = {0};
+    uintptr_t addr = WOLFBOOT_PARTITION_BOOT_ADDRESS +
+        WOLFBOOT_PARTITION_SIZE - TRAILER_LEN - WOLFBOOT_SECTOR_SIZE;
+
+    reset_mock_stats();
+    prepare_flash();
+    add_payload(PART_BOOT, 1, TEST_SIZE_SMALL);
+    add_payload(PART_UPDATE, 2, TEST_SIZE_SMALL);
+
+    /* Resume with the key already staged. The first internal write
+     * is the default backend restoring the key to the BOOT trailer. */
+    staged[TRAILER_OFFSET_WORDS] = WOLFBOOT_MAGIC_TRAIL;
+    hal_flash_unlock();
+    ck_assert_int_eq(hal_flash_write(addr, (const uint8_t *)staged,
+        sizeof(staged)), 0);
+    hal_flash_lock();
+    hal_flash_write_fail = 1;
+    hal_flash_write_fail_ret = -5;
+    ck_assert_int_eq(wolfBoot_swap_and_final_erase(1, 0), -5);
+    ck_assert_int_eq(locked, 1);
+    ck_assert_int_eq(ext_locked, 1);
+    cleanup_flash();
+}
+END_TEST
+#endif
 
 static int buf_is_zero(const uint8_t *buf, size_t len)
 {
@@ -3624,7 +3682,12 @@ Suite *wolfboot_suite(void)
 #ifdef EXT_ENCRYPTED
     tcase_add_test(fallback_verify, test_fallback_image_verification_rejects_corruption);
     tcase_add_test(fallback_verify, test_fallback_iv_image_roundtrips);
+#ifdef CUSTOM_ENCRYPT_KEY
     tcase_add_test(fallback_verify, test_final_swap_custom_key_not_staged);
+#else
+    tcase_add_test(fallback_verify, test_final_swap_key_read_failure);
+    tcase_add_test(fallback_verify, test_final_swap_key_persist_failure);
+#endif
     tcase_add_test(fallback_verify, test_enc_handoff_wipes_cipher_context);
 #ifdef CUSTOM_ENCRYPT_KEY
     tcase_add_test(fallback_verify, test_boot_success_erases_encrypt_key);
@@ -3763,7 +3826,12 @@ Suite *wolfboot_suite(void)
 #ifdef EXT_ENCRYPTED
     tcase_add_test(fallback_verify, test_fallback_image_verification_rejects_corruption);
     tcase_add_test(fallback_verify, test_fallback_iv_image_roundtrips);
+#ifdef CUSTOM_ENCRYPT_KEY
     tcase_add_test(fallback_verify, test_final_swap_custom_key_not_staged);
+#else
+    tcase_add_test(fallback_verify, test_final_swap_key_read_failure);
+    tcase_add_test(fallback_verify, test_final_swap_key_persist_failure);
+#endif
     tcase_add_test(fallback_verify, test_enc_handoff_wipes_cipher_context);
 #ifdef CUSTOM_ENCRYPT_KEY
     tcase_add_test(fallback_verify, test_boot_success_erases_encrypt_key);
