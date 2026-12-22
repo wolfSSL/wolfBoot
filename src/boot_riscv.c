@@ -265,8 +265,9 @@ unsigned long WEAKFUNCTION handle_trap_ex(unsigned long cause, unsigned long epc
         wolfBoot_printf("      sp=%lx\n", sp_now);
 #if defined(WOLFBOOT_RISCV_MMODE) && defined(TARGET_mpfs250)
         /* Detect stack overflow by comparing SP to linker-defined
-         * stack bottom. Trap entry pushes 128 bytes before calling
-         * here, so the trapping SP was slightly higher. */
+         * stack bottom. Trap entry pushes 32 * REGBYTES (256 bytes on
+         * RV64) before calling here, so the trapping SP was slightly
+         * higher. */
         extern uint8_t _main_hart_stack_bottom[];
         unsigned long bottom = (unsigned long)_main_hart_stack_bottom;
         if (sp_now < bottom) {

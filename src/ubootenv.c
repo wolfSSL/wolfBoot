@@ -107,8 +107,9 @@ static long env_atol(const char *s)
  * contract with the caller's buffer size: previously this assumed >= 16 bytes
  * and relied on env_atol()'s input having been clamped elsewhere, so a longer
  * value would have written one byte past the buffer. Digits that do not fit are
- * dropped from the most significant end, which cannot happen for any value
- * env_atol() accepts (ENV_DIGITS_MAX). */
+ * dropped from the least significant end (the output is the leading digits of
+ * the number), which cannot happen for any value env_atol() accepts
+ * (ENV_DIGITS_MAX). */
 static void env_ltoa(long v, char *out, size_t out_max)
 {
     char tmp[ENV_DIGITS_MAX + 1];

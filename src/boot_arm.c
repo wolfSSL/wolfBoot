@@ -169,7 +169,7 @@ static void mpu_init(void)
     mpu_setattr(5, MPUSIZE_512M | MPU_RASR_ENABLE | MPU_RASR_ATTR_S |
         MPU_RASR_ATTR_B | MPU_RASR_ATTR_AP_PRW_UNO | MPU_RASR_ATTR_XN);
 
-    /* External peripherals 0xA0000000:0xCFFFFFFF (1GB)*/
+    /* External peripherals 0xA0000000:0xDFFFFFFF (1GB)*/
     mpu_setaddr(6, 0xA0000000);
     mpu_setattr(6, MPUSIZE_1G | MPU_RASR_ENABLE | MPU_RASR_ATTR_S |
         MPU_RASR_ATTR_B | MPU_RASR_ATTR_AP_PRW_UNO | MPU_RASR_ATTR_XN);
@@ -698,7 +698,7 @@ void (* const IV[])(void) =
     isr_fault,                   // MemFault
     isr_fault,                   // BusFault
     isr_fault,                   // UsageFault
-    isr_securefault,             // SecureFault on M23/33, reserved otherwise (0)
+    isr_securefault,             // SecureFault (M33 CMSE+TZEN, not M23), else 0
     IV_IMAGE_LENGTH,             // reserved (ROM image header: length)
     0,                           // reserved
     0,                           // reserved

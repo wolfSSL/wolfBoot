@@ -3067,7 +3067,7 @@ int wolfBoot_load_flash_image_elf(int part, unsigned long* entry_out, int ext_fl
             filesz      = p64.file_size;
             ph_size     = sizeof(p64);
         }
-        /* Skip non-loadable segments */
+        /* Non-PT_LOAD segments are not supported: reject the image */
         if (!is_loadable) {
             wolfBoot_printf("ELF: [STORE] ERROR: non-loadable segment\n");
             return -1;
@@ -3078,9 +3078,11 @@ int wolfBoot_load_flash_image_elf(int part, unsigned long* entry_out, int ext_fl
          * destination (uintptr_t) width so the load_addr cast below
          * cannot wrap. The scatter destination is the exec region, which
          * sits outside the boot partition that stores the signed ELF, so
-         * it is not bounded here: the program-header paddr values are
-         * covered by the image signature verified before this restore
-         * path. Reject instead of writing. */
+         * it is not bounded here: when called from wolfBoot_start the
+         * program-header paddr values are covered by the image signature
+         * verified earlier; the DISABLE_BACKUP path in wolfBoot_update
+         * reaches this function without verifying BOOT. Reject instead of
+         * writing. */
         if (filesz > UINT32_MAX) {
             wolfBoot_printf("ELF: [STORE] ERROR: segment file_size "
                             "%lu does not fit a 32-bit length\n",
@@ -3137,13 +3139,13 @@ int wolfBoot_load_flash_image_elf(int part, unsigned long* entry_out, int ext_fl
 
 #ifdef WOLFBOOT_NO_SIGN
 /**
- * @brief Verify the authenticity of the image using a digital signature.
+ * @brief WOLFBOOT_NO_SIGN stub: performs no cryptographic verification.
  *
- * This function verifies the authenticity of the image by verifying its digital
- * signature.
+ * Unconditionally marks the image as authentic and always returns 0;
+ * -1 and -2 are never produced. For development and test builds only.
  *
  * @param img The pointer to the wolfBoot_image structure representing the image.
- * @return 0 on success, -1 on error, -2 if the signature verification fails.
+ * @return 0 always.
  */
 int wolfBoot_verify_authenticity(struct wolfBoot_image *img)
 {

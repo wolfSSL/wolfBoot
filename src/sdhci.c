@@ -411,8 +411,11 @@ static int sdhci_set_power(uint32_t voltage)
  * to 1.8V does not make the card answer CMD8 after a warm reset.
  *
  * This restores signaling the card is already using rather than initiating a
- * voltage switch, so no CMD11 sequence is involved. It runs at most once per
- * boot, and only after a transfer has already failed.
+ * voltage switch, so no CMD11 sequence is involved. The g_uhs_recovered guard
+ * prevents a second switch while the 1.8V switch is in effect, but
+ * sdhci_uhs_recover_rollback() clears it, so after a failed retry a later
+ * failing read (or the init path) can attempt the recovery again. It only runs
+ * after a transfer has already failed.
  *
  * Note: on a plain 3.3V cold boot this is a guess - any first transfer
  * failure (CRC, DMA, media, controller) triggers it. The guess is

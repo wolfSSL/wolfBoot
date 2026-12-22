@@ -55,8 +55,9 @@ static int check_scatter_format(const unsigned char* ehdr, int is_elf32);
 
 
 #if defined(MMU) || defined(WOLFBOOT_FSP) || defined(WOLFBOOT_ELF)
-/* Loader for elf32 or elf64 format program headers
- * Returns the entry point function
+/* Loader for elf32 or elf64 format program headers.
+ * Returns 0 on success and stores the entry point in *pentry; returns a
+ * negative value on error (*pentry is left untouched).
  */
 int elf_load_image_mmu(uint8_t *image, uint32_t image_sz, uintptr_t *pentry,
     elf_mmu_map_cb mmu_cb)
@@ -253,7 +254,7 @@ int elf_load_image_mmu(uint8_t *image, uint32_t image_sz, uintptr_t *pentry,
 
     return 0;
 }
-#endif /* MMU || WOLFBOOT_FSP || ARCH_PPC */
+#endif /* MMU || WOLFBOOT_FSP || WOLFBOOT_ELF */
 
 int elf_open(const unsigned char *ehdr, int *is_elf32)
 {
@@ -275,9 +276,9 @@ int elf_open(const unsigned char *ehdr, int *is_elf32)
 }
 
 #ifdef WOLFBOOT_ELF_FLASH_SCATTER
-/* Opens an elf file, also checking that the file is formatted correctly for
- * scattered loading. Returns 0 if the elf file is formatted correctly, -1
- * otherwise. */
+/* Check that the program header table immediately follows the ELF header, as
+ * scattered loading requires. Returns 0 if it does, -1 otherwise. The
+ * identification bytes must already have been validated (see elf_open()). */
 static int check_scatter_format(const unsigned char* ehdr, int is_elf32)
 {
     /* Check that the program header table immediately follows the elf header */

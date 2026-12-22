@@ -204,8 +204,9 @@ static int disk_key_ok = 1;
 #else
 #define SLOT_ENCRYPTED(s)       (!SLOT_IS_GOLDEN(s))
 #endif
-/* Bytes zeroed at the start of each operational slot: the manifest header
- * and the signature go, so the image can never be elected again. */
+/* Bytes zeroed at the start of each operational raw slot: the manifest header
+ * and the signature go, so a raw image can never be elected again. Filesystem
+ * -backed slots are skipped by the failover loop. */
 #ifndef DISK_FAILOVER_ERASE_SIZE
 #define DISK_FAILOVER_ERASE_SIZE IMAGE_HEADER_SIZE
 #endif
@@ -640,9 +641,11 @@ static void disk_boot_state_reap(uint32_t *pA_ver, uint32_t *pB_ver)
 
 #ifdef DISK_FAILOVER_ZEROIZE
 /* Default failover actions when the operational slots are given up on: drop
- * the image key (the platform's wolfBoot_erase_encrypt_key) and zero the
- * head of both operational slots so neither image can be elected again.
- * The golden slot is never touched. */
+ * the image key (the platform's wolfBoot_erase_encrypt_key) and zero the head
+ * of the operational slots. Only slots that are ready are zeroed and, under
+ * WOLFBOOT_DISK_FS, only raw (FS_TYPE_RAW) slots; filesystem-backed slots are
+ * skipped without an error return, so the "can never be elected again"
+ * guarantee applies only to raw slots. The golden slot is never touched. */
 static int disk_failover_default(int cause)
 {
     /* One sector at a time: DISK_BLOCK_SIZE is the load chunk and can be

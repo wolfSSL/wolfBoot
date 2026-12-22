@@ -1665,7 +1665,7 @@ int RAMFUNCTION wolfBoot_set_partition_state(uint8_t part, uint8_t newst)
  *
  * @param[in] sector Sector number.
  * @param[in] newflag Nibble (4-bits) for sector flag
- * @return 0 on success, -1 on failure.
+ * @return Always 0; this function does not report failures.
  */
 int RAMFUNCTION wolfBoot_set_update_sector_flag(uint16_t sector,
     uint8_t newflag)
@@ -1719,8 +1719,8 @@ int RAMFUNCTION wolfBoot_get_partition_state(uint8_t part, uint8_t *st)
  *
  * This function retrieves the sector flag for update partition.
  *
- * User may override this is function for cases where the update partition
- * flags are not at the end of partition
+ * To use a different flag location, build with CUSTOM_PARTITION_TRAILER and
+ * provide get_trailer_at(), set_trailer_at() and set_partition_magic().
  *
  * @param[in] sector Sector number.
  * @param[out] flag Nibble (4-bits) for sector flags
@@ -2694,8 +2694,9 @@ uint32_t wolfBoot_get_blob_diffbase_version(uint8_t *blob)
  *
  * @param part The partition to get the image pointer for.
  *
- * @return uint8_t* Pointer to the image in the specified partition, or
- * NULL if the partition is invalid or empty.
+ * @return Pointer to the start of the image slot (or to the cached header
+ * copy for external partitions). The partition contents are not checked;
+ * an unrecognised partition yields address 0x0.
  *
  */
 #ifdef NVM_FLASH_ECC

@@ -744,15 +744,18 @@ static int RAMFUNCTION wolfBoot_swap_was_rollback(int resume, int from_swap)
  * This function handles the final phase of the three-way swap update process.
  * It ensures that the update is atomic and power-fail safe by:
  * 1. Saving the sector at tmpBootPos (staging sector) to the swap area
- * 2. Setting a magic trailer value to mark the swap as in progress
+ * 2. In EXT_ENCRYPTED builds only, writing the key, nonce and
+ *    WOLFBOOT_MAGIC_TRAIL into the staging sector to mark the swap as in
+ *    progress; other builds detect an interrupted swap from the UPDATE
+ *    partition state IMG_STATE_FINAL_FLAGS instead
  * 3. Erasing the last sector(s) of the boot partition (where partition state is stored)
  * 4. Restoring the saved staging sector from swap back to boot
  * 5. Setting the boot partition state to TESTING, or SUCCESS after a rollback
  * 6. Erasing the last sector(s) of the update partition
  *
  * The staging sector (tmpBootPos) is positioned right before the final sectors
- * that will be erased. This sector is preserved and used to store a magic trailer
- * that indicates a swap operation is in progress.
+ * that will be erased. In EXT_ENCRYPTED builds this sector is preserved and
+ * used to store a magic trailer that indicates a swap operation is in progress.
  *
  * The function can be called in two modes:
  * - Normal mode (resume=0): Initiates the swap and erase process
@@ -1875,8 +1878,9 @@ static int RAMFUNCTION wolfBoot_update(int fallback_allowed)
             }
         }
         /* If we're dealing with a "ping-pong" fallback that wasn't interrupted
-         * we need to set to UPDATING, otherwise there's no way to tell the
-         * original direction of the update once interrupted */
+         * we need to mark the update partition state as NEW (not UPDATING),
+         * otherwise there's no way to tell, once interrupted, that this was a
+         * revert rather than a forward update */
         else if ((inverse == 0) && (fallback_allowed == 1) &&
                  (cur_ver >= upd_ver)) {
             hal_flash_unlock();

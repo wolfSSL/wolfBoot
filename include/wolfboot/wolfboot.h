@@ -539,8 +539,9 @@ extern "C" {
 #       error "Found WOLFBOOT_HASH_SHA3_384 with WOLFBOOT_HASH_SM3. Pick one"
 #   endif
 
-    /* SM3 is 512-bit block / 256-bit digest, unlike the 1024-bit block of
-     * the SHA-2/SHA-3 family above. */
+    /* WOLFBOOT_SHA_BLOCK_SIZE is the chunk, in bytes, staged from external
+     * flash for hashing. The SHA-2/SHA3 selections above default to 256; SM3
+     * (512-bit internal block, 256-bit digest) defaults to 64. */
     #include "wolfssl/wolfcrypt/sm3.h"
 #   ifndef WOLFBOOT_SHA_BLOCK_SIZE
 #     define WOLFBOOT_SHA_BLOCK_SIZE (64)
@@ -682,9 +683,10 @@ extern "C" {
   #endif
 #endif
 
-/* The UPDATE partition may be sized independently of BOOT, but only in
- * monolithic self-update mode: the swap-based update machinery requires
- * equal-size partitions. Defaults to the symmetric layout. */
+/* The UPDATE partition may be sized independently of BOOT only in
+ * monolithic self-update mode or with COMPRESSED_UPDATE; the swap-based
+ * update machinery requires equal-size partitions. Defaults to the
+ * symmetric layout. */
 #ifndef WOLFBOOT_PARTITION_UPDATE_SIZE
 #define WOLFBOOT_PARTITION_UPDATE_SIZE WOLFBOOT_PARTITION_SIZE
 #endif
@@ -809,9 +811,11 @@ extern "C" {
 /* Set on the BOOT partition after a swap, cleared by wolfBoot_success().
  * If still present at the next boot, the previous boot attempt did not
  * confirm success and a rollback to the alternate partition is
- * triggered. Only valid on the boot partition so it doesn't conflict
- * with IMAGE_STATE_UPDATING (which is only valid on the update
- * partition). Not related to ELF loading. */
+ * triggered. In swap-based updates it is set on the BOOT partition. In
+ * dual-boot/RAM-boot builds (src/update_ram.c) it is set on whichever
+ * partition was just booted, which can be the UPDATE partition, and a
+ * hardware bank swap can leave UPDATING on the BOOT partition. Not related
+ * to ELF loading. */
 #define IMG_STATE_TESTING   0x10
 #define IMG_STATE_SUCCESS   0x00
 #define FLASH_BYTE_ERASED   0xFF

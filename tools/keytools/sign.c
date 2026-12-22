@@ -81,10 +81,11 @@ static inline int fp_truncate(FILE *f, size_t len)
 #define MAX_CUSTOM_TLVS (16)
 #endif
 
-/* wolfBoot and this tool stop parsing at any header field larger than
- * (uint16_t)(header size - IMAGE_HEADER_OFFSET), at most 65528 including the
- * 4-byte tag and length, so the largest usable value is 65524. A longer
- * field would hide every field after it, including the signature. */
+/* MAX_TLV_LEN is a conservative tool-side cap on a single TLV value. The
+ * parsers (wolfBoot_find_header() and sign_tool_find_header()) stop at a field
+ * only when 4 + len exceeds (header size - IMAGE_HEADER_OFFSET), compared in
+ * 32 bits; no uint16_t cast is applied. A longer field would hide every field
+ * after it, including the signature. */
 #define MAX_TLV_LEN (65524)
 
 #include <wolfssl/wolfcrypt/settings.h>
