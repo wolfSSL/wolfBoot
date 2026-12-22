@@ -1049,6 +1049,11 @@ static inline uint32_t wb_delta_im2n(uint32_t val)
 #endif
 }
 
+static int delta_size_valid(uint32_t size)
+{
+    return size != 0 && size <= MAX_UPDATE_SIZE;
+}
+
 static int wolfBoot_delta_update(struct wolfBoot_image *boot,
     struct wolfBoot_image *update, struct wolfBoot_image *swap, int inverse,
     int resume)
@@ -1057,7 +1062,7 @@ static int wolfBoot_delta_update(struct wolfBoot_image *boot,
     int ret;
     int copy_ret;
     uint8_t flag;
-    uint8_t delta_blk[DELTA_BLOCK_SIZE];
+    uint8_t delta_blk[DELTA_BLOCK_SIZE] XALIGNED_STACK(4);
     uint32_t *img_offset;
     uint32_t *img_size;
     uint32_t delta_img_offset = 0;
@@ -1192,6 +1197,14 @@ static int wolfBoot_delta_update(struct wolfBoot_image *boot,
             }
             while (len < WOLFBOOT_SECTOR_SIZE) {
                 ret = wb_patch(&ctx, delta_blk, DELTA_BLOCK_SIZE);
+                /* Reject a truncated or oversized first block before
+                 * marking SWAP ready or touching the installed image. */
+                if (sector == 0 && len == 0 &&
+                        (ret < (int)IMAGE_HEADER_OFFSET ||
+                         !delta_size_valid(wolfBoot_image_size(delta_blk)))) {
+                    ret = -1;
+                    goto out;
+                }
                 if (ret > 0) {
 #ifdef EXT_ENCRYPTED
                     uint32_t iv_counter = sector * WOLFBOOT_SECTOR_SIZE + len;
@@ -1228,10 +1241,32 @@ static int wolfBoot_delta_update(struct wolfBoot_image *boot,
             flag = SECT_FLAG_SWAPPING;
             wolfBoot_set_update_sector_flag(sector, flag);
         } else {
-            /* Consume one sector off the patched image
-             * when resuming an interrupted patch
-             */
             uint32_t len = 0;
+            /* On resume BOOT may already be erased. Validate the actual
+             * staged header, not output replayed from the damaged base. */
+            if (sector == 0 && flag == SECT_FLAG_SWAPPING) {
+                uint8_t hdr[IMAGE_HEADER_OFFSET] XALIGNED_STACK(4);
+                ret = -1;
+#ifdef NVM_FLASH_ECC
+                if (wb_flash_is_erased(swap, 0, sizeof(hdr)) != 0)
+                    goto out;
+#endif
+#if defined(EXT_FLASH) && PARTN_IS_EXT(PART_SWAP)
+#ifdef EXT_ENCRYPTED
+                if (wolfBoot_initialize_encryption() < 0)
+                    goto out;
+                wolfBoot_crypto_set_iv(nonce, 0);
+#endif
+                if (ext_flash_check_read((uintptr_t)swap->hdr, hdr,
+                        sizeof(hdr)) != (int)sizeof(hdr))
+                    goto out;
+#else
+                memcpy(hdr, swap->hdr, sizeof(hdr));
+#endif
+                if (!delta_size_valid(wolfBoot_image_size(hdr)))
+                    goto out;
+            }
+            /* Consume one sector to advance the patch stream. */
             while (len < WOLFBOOT_SECTOR_SIZE) {
                 ret = wb_patch(&ctx, delta_blk, DELTA_BLOCK_SIZE);
                 if (ret == 0)
@@ -1258,7 +1293,7 @@ static int wolfBoot_delta_update(struct wolfBoot_image *boot,
             update_size =
                 wolfBoot_image_size((uint8_t *)WOLFBOOT_PARTITION_BOOT_ADDRESS);
             hal_flash_unlock();
-            if ((update_size == 0) || (update_size > MAX_UPDATE_SIZE)) {
+            if (!delta_size_valid(update_size)) {
                 ret = -1;
                 goto out;
             }

@@ -3266,13 +3266,12 @@ START_TEST (test_delta_swap_erase_failure_aborts_before_boot_copy)
 }
 END_TEST
 
-/* The reconstructed image must respect the trailer reservation like the
- * full-image path does: a BOOT fw_size above MAX_UPDATE_SIZE has to be
- * rejected after sector 0 is patched, before the loop can stage image data
- * into the trailer sector (which the final erase would then destroy). */
-START_TEST (test_delta_oversized_reconstruction_rejected_before_trailer)
+/* Reject an invalid reconstructed size before committing sector zero. */
+START_TEST (test_delta_invalid_size_preserves_boot)
 {
     struct wolfBoot_image boot, update, swap;
+    uint8_t boot_snapshot[WOLFBOOT_SECTOR_SIZE];
+    uint8_t flag = SECT_FLAG_NEW;
     uint8_t trailer_snapshot[WOLFBOOT_SECTOR_SIZE];
     uint32_t word;
     uint32_t delta_sz = 0x00001020;
@@ -3283,7 +3282,8 @@ START_TEST (test_delta_oversized_reconstruction_rejected_before_trailer)
     prepare_flash();
 
     add_payload(PART_BOOT, 1, TEST_SIZE_SMALL);
-    mock_wb_patch_fw_size = MAX_UPDATE_SIZE + 1;
+    /* Oversized, empty, and truncated before the size word ends. */
+    mock_wb_patch_fw_size = (_i == 1) ? 0 : MAX_UPDATE_SIZE + 1;
     add_payload(PART_UPDATE, 2, TEST_SIZE_SMALL);
 
     ext_flash_unlock();
@@ -3307,15 +3307,19 @@ START_TEST (test_delta_oversized_reconstruction_rejected_before_trailer)
     swap.part = PART_SWAP;
     swap.hdr = (void *)(uintptr_t)WOLFBOOT_PARTITION_SWAP_ADDRESS;
 
+    memcpy(boot_snapshot, boot.hdr, sizeof(boot_snapshot));
     memcpy(trailer_snapshot,
         (void *)(uintptr_t)(WOLFBOOT_PARTITION_BOOT_ADDRESS +
             WOLFBOOT_PARTITION_SIZE - WOLFBOOT_SECTOR_SIZE),
         sizeof(trailer_snapshot));
 
-    mock_wb_patch_ret = 64;
+    mock_wb_patch_ret = (_i == 2) ? IMAGE_HEADER_OFFSET - 1 : 64;
 
     ret = wolfBoot_delta_update(&boot, &update, &swap, 0, 0);
     ck_assert_int_lt(ret, 0);
+    ck_assert_mem_eq(boot_snapshot, boot.hdr, sizeof(boot_snapshot));
+    if (wolfBoot_get_update_sector_flag(0, &flag) == 0)
+        ck_assert_uint_eq(flag, SECT_FLAG_NEW);
     ck_assert_mem_eq(trailer_snapshot,
         (void *)(uintptr_t)(WOLFBOOT_PARTITION_BOOT_ADDRESS +
             WOLFBOOT_PARTITION_SIZE - WOLFBOOT_SECTOR_SIZE),
@@ -3324,6 +3328,34 @@ START_TEST (test_delta_oversized_reconstruction_rejected_before_trailer)
     cleanup_flash();
 }
 END_TEST
+
+START_TEST (test_delta_resume_rejects_oversized_swap_header)
+{
+    struct wolfBoot_image boot, update, swap;
+    uint8_t snapshot[WOLFBOOT_SECTOR_SIZE];
+    uint8_t flag;
+
+    prepare_inverse_delta_update(&boot, &update, &swap, 2, 2, 1,
+        0x1020, 0x2040);
+    memcpy(snapshot, boot.hdr, sizeof(snapshot));
+    ext_flash_unlock();
+    ck_assert_int_eq(ext_flash_write(WOLFBOOT_PARTITION_SWAP_ADDRESS, snapshot,
+        sizeof(snapshot)), 0);
+    ext_flash_write_le32(WOLFBOOT_PARTITION_SWAP_ADDRESS + WOLFBOOT_HDR_U32_SZ,
+        MAX_UPDATE_SIZE + 1);
+    ext_flash_lock();
+    update_flags_unlock();
+    wolfBoot_set_update_sector_flag(0, SECT_FLAG_SWAPPING);
+    update_flags_lock();
+
+    ck_assert_int_lt(wolfBoot_delta_update(&boot, &update, &swap, 1, 1), 0);
+    ck_assert_mem_eq(snapshot, boot.hdr, sizeof(snapshot));
+    ck_assert_int_eq(wolfBoot_get_update_sector_flag(0, &flag), 0);
+    ck_assert_uint_eq(flag, SECT_FLAG_SWAPPING);
+    cleanup_flash();
+}
+END_TEST
+
 START_TEST (test_delta_resume_with_erased_boot_header)
 {
     struct wolfBoot_image boot, update, swap;
@@ -3814,7 +3846,8 @@ Suite *wolfboot_suite(void)
     tcase_add_test(delta_base_version, test_delta_inverse_rejects_when_versions_do_not_match_any_arm);
     tcase_add_test(delta_staging_failure, test_delta_swap_erase_failure_aborts_before_boot_copy);
     tcase_add_test(delta_staging_failure, test_delta_swap_write_failure_aborts_before_boot_copy);
-    tcase_add_test(delta_size_bound, test_delta_oversized_reconstruction_rejected_before_trailer);
+    tcase_add_loop_test(delta_size_bound, test_delta_invalid_size_preserves_boot, 0, 3);
+    tcase_add_test(delta_size_bound, test_delta_resume_rejects_oversized_swap_header);
     tcase_add_test(delta_size_bound, test_delta_resume_with_erased_boot_header);
 #endif
 #ifdef RAM_CODE
