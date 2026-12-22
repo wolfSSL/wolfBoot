@@ -189,7 +189,7 @@ sequentially. This allows for a gradual transition from classic to PQ signatures
 and protects the secure boot mechanism from potential vulnerabilities in either of
 the two ciphers in use.
 
-The hybrid mode is enabled by setting a `SECONDARY_SIGN` option in the config file,
+The hybrid mode is enabled by setting the `SIGN_SECONDARY` option in the config file,
 which specifies the secondary signature algorithm to be used. The secondary signature
 option requires the option `WOLFBOOT_UNIVERSAL_KEYSTORE=1`, to ensure that the
 keystore can handle both classic and PQ keys.

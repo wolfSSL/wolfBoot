@@ -632,6 +632,21 @@ jobs:
       config-file: ./config/examples/mcxn-tz.config
       board-name: frdmmcxn947
 
+  nxp_mcxn_mldsa_test:
+    uses: ./.github/workflows/test-build-mcux-sdk-manifests.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/mcxn-mldsa.config
+      board-name: frdmmcxn947
+
+  nxp_mcxn947t_mldsa_ecc_hybrid_test:
+    uses: ./.github/workflows/test-build-mcux-sdk-manifests.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/mcxn-mldsa.config
+      board-name: frdmmcxn947t
+      make-args: "MCUXPRESSO_CPU=MCXN947TVDF_cm33_core0 SIGN_SECONDARY=ECC384 WOLFBOOT_UNIVERSAL_KEYSTORE=1 HASH=SHA384"
+
   nxp_mcxn_wolfcrypt_tz_test:
     uses: ./.github/workflows/test-build-mcux-sdk-manifests.yml
     with:
