@@ -2078,6 +2078,48 @@ jobs:
       config-file: ./config/examples/versal2_vek385.config
       make-args: CROSS_COMPILE=aarch64-linux-gnu- BOOT_EL1=1
 
+  # wolfBoot at EL3: it loads BL31 from the signed FIT (VERSAL2_EL3=1)
+  versal2_vek385_el3_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: aarch64
+      config-file: ./config/examples/versal2_vek385.config
+      make-args: CROSS_COMPILE=aarch64-linux-gnu- VERSAL2_EL3=1 VERSAL2_BL33_BASE=0x30000000
+
+  versal2_vek385_el3_resume_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: aarch64
+      config-file: ./config/examples/versal2_vek385.config
+      make-args: >-
+        CROSS_COMPILE=aarch64-linux-gnu- VERSAL2_EL3=1
+        VERSAL2_BL33_BASE=0x40000000 DEBUG=0
+
+  versal2_vek385_el3_resume_el1_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: aarch64
+      config-file: ./config/examples/versal2_vek385.config
+      make-args: >-
+        CROSS_COMPILE=aarch64-linux-gnu- VERSAL2_EL3=1
+        VERSAL2_BL33_BASE=0x40000000 BOOT_EL1=1
+
+  versal2_vek385_el3_linux_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: aarch64
+      config-file: ./config/examples/versal2_vek385_linux.config
+      make-args: >-
+        CROSS_COMPILE=aarch64-linux-gnu- VERSAL2_EL3=1
+        VERSAL2_BL33_BASE=0x40000000
+
+  versal2_vek385_mldsa_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: aarch64
+      config-file: ./config/examples/versal2_vek385.config
+      make-args: CROSS_COMPILE=aarch64-linux-gnu- SIGN=ML_DSA
+
   versal_vmk180_highddr_test:
     uses: ./.github/workflows/test-build-aarch64.yml
     with:

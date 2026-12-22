@@ -36,8 +36,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../../include/fdt.h"
-
 /* fdt.c calls wolfBoot_printf; supply a silent stub. */
 void wolfBoot_printf(const char *fmt, ...)
 {
@@ -50,6 +48,8 @@ static uintptr_t kernel_override_addr = 0;
 #define WOLFBOOT_LOAD_KERNEL_ADDRESS kernel_override_addr
 static uintptr_t ramdisk_override_addr = 0;
 #define WOLFBOOT_LOAD_RAMDISK_ADDRESS ramdisk_override_addr
+
+#include "../../include/fdt.h"
 
 /* Pull in the production code under test. fdt.c's body is gated on
  * WOLFBOOT_FDT; the Makefile defines that for both build variants.

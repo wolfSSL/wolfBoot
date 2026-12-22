@@ -212,6 +212,13 @@ CONFIG_VARS:= ARCH TARGET SIGN HASH MCUXSDK MCUXPRESSO MCUXPRESSO_CPU MCUXPRESSO
 	NAI_68INT6_PCIE_LINK_DELAY_S 64BIT ML_DSA_LEVEL IMAGE_SIGNATURE_SIZE \
 	UART_FLASH_PROTOCOL_SRC
 
+ifeq ($(TARGET),versal2)
+  CONFIG_VARS+=VERSAL2_EL3 VERSAL2_BL33_BASE VERSAL2_BL31_SIZE \
+    FIT_RAMDISK_REQUIRED WOLFBOOT_OSPI_DMA \
+    DEBUG_UART BOOT_BENCHMARK USE_GCC CROSS_COMPILE \
+    BOARD WOLFHAL
+endif
+
 # ?= treats a defined-but-empty value as already set, so a stale
 # LSCRIPT_IN?= line in .config (or an exported empty env var) would skip
 # every target default. Assign $1 to LSCRIPT_IN only when it is undefined

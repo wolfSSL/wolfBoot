@@ -198,6 +198,14 @@ TESTS+=unit-wolfhal-ext-flash-intboot
 TESTS+=unit-wolfhal-ext-flash-intswap
 TESTS+=unit-wolfhal-uart-flash
 TESTS+=unit-wolfhal-uart-flash-intflash
+TESTS+=unit-versal2-el3
+TESTS+=unit-update-ram-el3
+TESTS+=unit-update-ram-resume
+TESTS+=unit-update-ram-no-ramdisk
+TESTS+=unit-update-ram-no-rd-address
+TESTS+=unit-versal2-resume
+TESTS+=unit-update-ram-linux
+TESTS+=unit-versal2-fit unit-versal2-fit-linux
 TESTS+=unit-raspi3-uart-rx
 TESTS+=unit-mpfs-wdt
 TESTS+=unit-mpfs-wdt-os-owned
@@ -597,13 +605,33 @@ unit-update-flash-self-update-monolithic:CFLAGS+=-DMOCK_PARTITIONS -DWOLFBOOT_NO
 	-DWOLFBOOT_PARTITION_SELF_HEADER_ADDRESS=0xCE000000 \
 	-DARCH_FLASH_OFFSET=0xCD000000 -DWOLFBOOT_VERSION=7 \
 	-DWOLFBOOT_ORIGIN=MOCK_ADDRESS_BOOT -DBOOTLOADER_PARTITION_SIZE=WOLFBOOT_PARTITION_SIZE
-unit-update-ram-fit unit-update-ram-fit-signed-dtb:CFLAGS+=-DMOCK_PARTITIONS -DWOLFBOOT_NO_SIGN -DUNIT_TEST_AUTH \
+RAM_FIT_TESTS=unit-update-ram-fit unit-update-ram-fit-signed-dtb
+$(RAM_FIT_TESTS):CFLAGS+=-DWOLFBOOT_ORIGIN=MOCK_ADDRESS_BOOT
+EL3_RESUME_TESTS=unit-update-ram-resume unit-update-ram-linux \
+    unit-update-ram-no-ramdisk unit-update-ram-no-rd-address
+EL3_RAM_TESTS=unit-update-ram-el3 $(EL3_RESUME_TESTS)
+# Place the mock DTB below BL31 regardless of the host .bss address.
+$(EL3_RAM_TESTS):CFLAGS+=-no-pie -DWOLFBOOT_VERSAL2_EL3 \
+	-DWOLFBOOT_ORIGIN=0x40000000 -D_end=mock_wb_end
+$(EL3_RAM_TESTS):LDFLAGS+=-Wl,--defsym,mock_wb_end=0x40054000 \
+	-Wl,--section-start=.mock_dtb=0x1000000
+unit-update-ram-el3:CFLAGS+=-DVERSAL2_BL33_BASE=0x30000000
+unit-update-ram-linux:CFLAGS+=-DWOLFBOOT_FIT_RAMDISK_REQUIRED
+$(EL3_RESUME_TESTS):CFLAGS+=-DVERSAL2_BL33_BASE=0x40000000
+unit-update-ram-resume unit-update-ram-linux \
+unit-update-ram-no-ramdisk:CFLAGS+=\
+	-DWOLFBOOT_LOAD_RAMDISK_ADDRESS=0x30000000
+$(RAM_FIT_TESTS) unit-update-ram-el3 unit-update-ram-resume \
+unit-update-ram-linux unit-update-ram-no-rd-address:CFLAGS+=\
+	-DWOLFBOOT_FIT_RAMDISK
+$(RAM_FIT_TESTS) $(EL3_RAM_TESTS):CFLAGS+=-DMOCK_PARTITIONS \
+	-DWOLFBOOT_NO_SIGN -DUNIT_TEST_AUTH \
 	-DWOLFBOOT_HASH_SHA256 -DPRINTF_ENABLED -DEXT_FLASH -DPART_UPDATE_EXT \
 	-DPART_SWAP_EXT -DPART_BOOT_EXT -DWOLFBOOT_DUALBOOT -DNO_XIP \
-	-DMMU -DWOLFBOOT_FDT -DWOLFBOOT_FIT_RAMDISK \
+	-DMMU -DWOLFBOOT_FDT \
 	-DWOLFBOOT_DTS_BOOT_ADDRESS=0xCF000000 \
 	-DWOLFBOOT_DTS_UPDATE_ADDRESS=0xCF100000 \
-	-DWOLFBOOT_ORIGIN=MOCK_ADDRESS_BOOT -DBOOTLOADER_PARTITION_SIZE=WOLFBOOT_PARTITION_SIZE
+	-DBOOTLOADER_PARTITION_SIZE=WOLFBOOT_PARTITION_SIZE
 unit-update-ram-fit-signed-dtb:CFLAGS+=-DWOLFBOOT_REQUIRE_SIGNED_DTB
 # Compressed-image manifest reader and the shared slot-selection policy.
 unit-compressed-tlv:CFLAGS+=-DMOCK_PARTITIONS -DWOLFBOOT_NO_SIGN \
@@ -1677,9 +1705,11 @@ unit-compressed-tlv: ../../include/target.h unit-compressed-tlv.c
 unit-update-ram: ../../include/target.h unit-update-ram.c
 	gcc -o $@ unit-update-ram.c ../../src/image.c $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sha256.c $(CFLAGS) $(LDFLAGS)
 
-# Loader-level coverage for the kernel-only-FIT device-tree fallback and the
-# deferred initrd fixup; the FDT/FIT API is stubbed inside the test.
-unit-update-ram-fit unit-update-ram-fit-signed-dtb: ../../include/target.h unit-update-ram-fit.c
+# Stub the FDT/FIT API to test device-tree fallback, deferred initrd fixup
+# and Versal Gen 2 EL3 loading for direct handoff and EL2 resume.
+$(EL3_RAM_TESTS): ../../hal/versal2_el3.h ../../hal/versal2.h
+$(RAM_FIT_TESTS) $(EL3_RAM_TESTS): ../../include/target.h \
+		unit-update-ram-fit.c ../../src/update_ram.c
 	gcc -o $@ unit-update-ram-fit.c ../../src/image.c $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sha256.c $(CFLAGS) $(LDFLAGS)
 
 unit-update-ram-uboot: ../../include/target.h unit-update-ram-uboot.c
@@ -2340,6 +2370,36 @@ unit-wolfhal-uart-flash-intflash: unit-wolfhal-uart-flash.c \
 	  $(WOLFBOOT_LIB_WOLFHAL)/src/uart/uart.c \
 	  $(WOLFBOOT_LIB_WOLFHAL)/src/flash/flash.c \
 	  -I$(WOLFBOOT_LIB_WOLFHAL) -DUNIT_INTERNAL_FLASH $(CFLAGS) $(LDFLAGS)
+
+# Keep the two output buffers in the VEK385 low DDR address range.
+EL3_FIT_TESTS=unit-versal2-fit unit-versal2-fit-linux
+$(EL3_FIT_TESTS):CFLAGS+=-DWOLFBOOT_VERSAL2_EL3 -DWOLFBOOT_GZIP_SINGLE_MEMBER
+unit-versal2-fit-linux:CFLAGS+=-DWOLFBOOT_FIT_RAMDISK_REQUIRED
+$(EL3_FIT_TESTS): ../../include/target.h unit-versal2-fit.c \
+		../../hal/versal2_el3.h ../../hal/versal2.h \
+		../../src/fdt.c ../../src/gzip.c
+	gcc -o $@ $(filter %.c,$^) $(CFLAGS) -no-pie -DWOLFBOOT_FDT \
+		-DWOLFBOOT_GZIP -DWOLFBOOT_NO_PRINTF -ffunction-sections \
+		-fdata-sections $(LDFLAGS) -Wl,--gc-sections
+
+# unit-versal2-el3 tests the EL3 -> BL31 handoff check in hal/versal2.h,
+# built with the same flags as make VERSAL2_EL3=1.
+unit-versal2-el3: unit-versal2-el3.c ../../hal/versal2.h
+	gcc -o $@ unit-versal2-el3.c -DWOLFBOOT_VERSAL2_EL3 \
+	  -DVERSAL2_BL33_BASE=0x30000000 -I../../hal $(CFLAGS) $(LDFLAGS)
+
+# Compile the board handoff without the AArch64 drivers.
+versal2_resume_extract.h: ../../hal/boards/vek385/wolfHAL_board.c
+	sed -n '/^extern void el3_jump_to_entry(/,/^#endif/p' $< > $@
+	sed -n '/^void versal2_bl31_handoff(/,/^}/p' $< >> $@
+	test -s $@
+
+unit-versal2-resume: unit-versal2-resume.c versal2_resume_extract.h \
+		../../hal/versal2.h
+	gcc -o $@ unit-versal2-resume.c -DWOLFBOOT_VERSAL2_EL3 \
+	  -DVERSAL2_BL33_BASE=0x40000000 -DWOLFBOOT_ORIGIN=0x40000000 \
+	  -no-pie -D_end=mock_wb_end -Wl,--defsym,mock_wb_end=0x40054000 \
+	  -I../../hal $(CFLAGS) $(LDFLAGS)
 
 # unit-raspi3-uart-rx runs the real uart_rx() from hal/raspi3.c, the
 # other PL011 console in the tree, against an emulated register block.
@@ -3382,7 +3442,7 @@ GENERATED_SRC:=aurix_erased_extract.h elf_store_extract.h \
 	ti_hercules_write_extract.h versal_ext_write_extract.h versal_host.c \
 	versal_wdt_extract.h \
 	versal_host.h versal_qspidev_extract.h versal_uart_rx_extract.h \
-	raspi3_uart_rx_extract.h zynq_erase_extract.h \
+	versal2_resume_extract.h raspi3_uart_rx_extract.h zynq_erase_extract.h \
 	bbram_crc_extract.h efuse_guards_extract.h efuse_counter_extract.h \
 	sec_bl33_extract.h \
 	puf_extract.h \

@@ -626,6 +626,18 @@ ASFLAGS:=$(CFLAGS)
 
 all: $(SECONDARY_PRIVATE_KEY) $(MAIN_TARGET)
 
+# Keep this list in sync with users of the EL3 and FIT placement flags.
+# These options can change without changing .config.
+ifeq ($(TARGET),versal2)
+src/boot_aarch64.o src/update_ram.o src/fdt.o src/gzip.o \
+		$(BOARD_DIR)/wolfHAL_board.o: %.o: %.c include/target.h FORCE
+	@echo "\t[CC $(ARCH)] $@"
+	$(Q)$(CC) $(CFLAGS) -c $(OUTPUT_FLAG) $@ $<
+src/boot_aarch64_start.o: src/boot_aarch64_start.S FORCE
+	@echo "\t[AS $(ARCH)] $@"
+	$(Q)$(CC) $(CFLAGS) -c $(OUTPUT_FLAG) $@ $<
+endif
+
 # Every object (including the wolfBoot sources that include smX.h via
 # encrypt.h/wolfboot.h) needs the symlinks before the first compile. An
 # EXPLICIT order-only rule on $(OBJS) merges with the %.o: %.c recipe; a
