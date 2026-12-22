@@ -21,6 +21,7 @@
 
 #ifdef WOLFBOOT_USE_PCI
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include <pci.h>
@@ -78,6 +79,12 @@
 #define PCI_IO32_LIMIT 0x10000
 #endif /* PCI_IO32_LIMIT */
 
+#ifndef PCI_ENUM_MAX_BUS
+#define PCI_ENUM_MAX_BUS  256
+#endif
+#if PCI_ENUM_MAX_BUS < 1 || PCI_ENUM_MAX_BUS > 256
+#error "PCI_ENUM_MAX_BUS must be 1 to 256"
+#endif
 #define PCI_ENUM_MAX_DEV  32
 #define PCI_ENUM_MAX_FUN  8
 #define PCI_ENUM_MAX_BARS 6
@@ -847,6 +854,56 @@ int pci_enum_bus(uint8_t bus, struct pci_enum_info *info)
 
 
     return 0;
+}
+
+/**
+ * @brief Find a PCI function by vendor and device ID
+ *
+ * Scans every bus number, so it finds functions behind bridges once bus
+ * numbers are assigned (after pci_enum_do()).
+ *
+ * @param vendor_id Vendor ID to match
+ * @param device_id Device ID to match
+ * @param index Which match to return, counting from 0 in bus/device/function
+ *              order
+ * @param bus, dev, fun Location of the match
+ * @return 0 when found, -1 otherwise
+ */
+int pci_find_device(uint16_t vendor_id, uint16_t device_id, int index,
+                    uint8_t *bus, uint8_t *dev, uint8_t *fun)
+{
+    uint32_t want = ((uint32_t)device_id << 16) | vendor_id;
+    uint32_t vd_code;
+    uint16_t header_type;
+    uint32_t b, d, f;
+
+    if (bus == NULL || dev == NULL || fun == NULL || index < 0 ||
+            want == 0xFFFFFFFF)
+        return -1;
+
+    for (b = 0; b < PCI_ENUM_MAX_BUS; b++) {
+        for (d = 0; d < PCI_ENUM_MAX_DEV; d++) {
+            if (pci_config_read32(b, d, 0, PCI_VENDOR_ID_OFFSET) ==
+                    0xFFFFFFFF)
+                continue;
+            header_type = pci_config_read16(b, d, 0, PCI_HEADER_TYPE_OFFSET);
+            for (f = 0; f < PCI_ENUM_MAX_FUN; f++) {
+                if (f > 0 &&
+                        !(header_type & PCI_HEADER_TYPE_MULTIFUNC_MASK))
+                    break;
+                vd_code = pci_config_read32(b, d, f, PCI_VENDOR_ID_OFFSET);
+                if (vd_code != want)
+                    continue;
+                if (index-- == 0) {
+                    *bus = (uint8_t)b;
+                    *dev = (uint8_t)d;
+                    *fun = (uint8_t)f;
+                    return 0;
+                }
+            }
+        }
+    }
+    return -1;
 }
 
 int pci_pre_enum(void)
