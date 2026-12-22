@@ -100,6 +100,9 @@ struct fspt_upd TempRamInitParams = {
     .UpdTerminator = 0x55AA,
 };
 
+/* QEMU FSPS_UPD ends with the two-byte UpdTerminator at offset 0x7e. */
+const uint32_t fsp_s_upd_min_size = 0x80;
+
 int fsp_machine_update_s_parameters(uint8_t *default_s_params)
 {
     (void)default_s_params;

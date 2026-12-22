@@ -143,6 +143,7 @@ void fsp_init_silicon(void)
     struct fsp_info_header *fsp_s_hdr;
     NOTIFY_PHASE_PARAMS param;
     uintptr_t fsp_s_size;
+    uint32_t cfg_offset, cfg_size;
     uint32_t tmp_ram_exit_off;
     uint32_t silicon_init_off;
     uint32_t notify_phase_off;
@@ -190,16 +191,16 @@ void fsp_init_silicon(void)
         panic();
     }
     /* The platform callback edits fields in a fixed-size UPD structure. */
-    if (fsp_s_hdr->CfgRegionSize > sizeof(silicon_init_parameter) ||
-            fsp_s_hdr->CfgRegionOffset > fsp_s_size ||
-            fsp_s_hdr->CfgRegionSize > fsp_s_size - fsp_s_hdr->CfgRegionOffset) {
+    cfg_offset = fsp_s_hdr->CfgRegionOffset;
+    cfg_size = fsp_s_hdr->CfgRegionSize;
+    if (!fsp_s_upd_region_valid(fsp_s_size, cfg_offset, cfg_size,
+            fsp_s_upd_min_size)) {
         wolfBoot_printf("invalid FSP-S UPD region");
         panic();
     }
     memcpy(_fsp_s_base_start, _start_fsp_s, fsp_s_size);
     fsp_s_hdr = (struct fsp_info_header*)(_fsp_s_base_start + FSP_INFO_HEADER_OFFSET);
-    memcpy(silicon_init_parameter, _fsp_s_base_start + fsp_s_hdr->CfgRegionOffset,
-            fsp_s_hdr->CfgRegionSize);
+    memcpy(silicon_init_parameter, _fsp_s_base_start + cfg_offset, cfg_size);
     status = fsp_machine_update_s_parameters(silicon_init_parameter);
     if (status != 0)
         panic();

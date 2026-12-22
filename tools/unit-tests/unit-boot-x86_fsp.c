@@ -48,6 +48,22 @@ static void setup(void)
     test_read_count = 0;
 }
 
+START_TEST(test_fsp_s_upd_bounds)
+{
+    const uint32_t min = 0x80; /* QEMU FSPS_UPD */
+    const uint32_t max = FSP_S_PARAM_SIZE;
+
+    ck_assert(!fsp_s_upd_region_valid(max, 0, 0, min));
+    ck_assert(!fsp_s_upd_region_valid(max, 0, min - 1, min));
+    ck_assert(fsp_s_upd_region_valid(max, max - min, min, min));
+    ck_assert(!fsp_s_upd_region_valid(max, max - min + 1, min, min));
+    ck_assert(!fsp_s_upd_region_valid(max, UINT32_MAX, min, min));
+    ck_assert(!fsp_s_upd_region_valid(max, 0, max - 1, max));
+    ck_assert(fsp_s_upd_region_valid(max, 0, max, max));
+    ck_assert(!fsp_s_upd_region_valid(max + 1, 0, max + 1, min));
+}
+END_TEST
+
 START_TEST(test_pci_get_capability_finds_requested_capability)
 {
     uint8_t cap_off = 0;
@@ -90,6 +106,7 @@ static Suite *boot_x86_fsp_suite(void)
     s = suite_create("boot_x86_fsp");
     tc = tcase_create("pci_get_capability");
     tcase_add_checked_fixture(tc, setup, NULL);
+    tcase_add_test(tc, test_fsp_s_upd_bounds);
     tcase_add_test(tc, test_pci_get_capability_finds_requested_capability);
     tcase_add_test(tc, test_pci_get_capability_rejects_cyclic_capability_lists);
     suite_add_tcase(s, tc);

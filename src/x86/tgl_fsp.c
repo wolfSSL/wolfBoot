@@ -1105,6 +1105,8 @@ static void fsp_set_silicon_cfg(FSPS_UPD *fsps)
 _Static_assert(sizeof(FSPS_UPD) <= FSP_S_PARAM_SIZE,
     "FSPS_UPD exceeds the FSP-S parameter buffer");
 
+const uint32_t fsp_s_upd_min_size = sizeof(FSPS_UPD);
+
 /**
  * @brief Update S parameters in FSPS_UPD structure.
  *
