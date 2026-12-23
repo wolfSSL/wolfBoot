@@ -95,7 +95,7 @@ TESTS:=unit-parser unit-parser-large-header unit-fdt unit-extflash unit-string \
        unit-update-flash-self-update-monolithic \
        unit-nsc-update \
        unit-update-flash-enc unit-update-flash-enc-default unit-update-flash-enc-cache unit-update-flash-enc-full unit-update-flash-enc-intswap unit-update-ram unit-update-ram-fit unit-update-ram-fit-signed-dtb unit-update-ram-uboot unit-update-ram-enc unit-update-ram-enc-start unit-update-ram-enc-nopart unit-update-ram-nofixed unit-update-ram-nofixed-noramboot unit-update-ram-noramboot unit-update-ram-custom-trailer unit-update-ram-rollback-unconfirmed unit-update-ram-confirm-policy unit-update-disk-confirm-policy unit-compressed-tlv unit-custom-trailer-nopart unit-update-flash-hwswap unit-update-flash-custom-trailer unit-pkcs11_store unit-psa_store unit-wolfhsm_flash_hal unit-disk \
-       unit-update-disk unit-update-disk-tpm-lock unit-update-disk-confirm unit-update-disk-golden unit-update-disk-failover unit-update-disk-golden-enckey unit-update-disk-aes-iv-carry unit-update-disk-fsp unit-update-disk-oob unit-update-disk-amp unit-update-disk-fit unit-update-disk-fit-ramdisk unit-multiboot unit-boot-x86-fsp unit-loader-tpm-init unit-qspi-flash unit-fwtpm-stub unit-tpm-rsa-exp \
+       unit-update-disk unit-update-disk-tpm-lock unit-update-disk-confirm unit-update-disk-golden unit-update-disk-failover unit-update-disk-golden-enckey unit-update-disk-aes-iv-carry unit-update-disk-fsp unit-update-disk-fsp-unwrap unit-update-disk-fsp-unwrap-ar unit-update-disk-oob unit-update-disk-amp unit-update-disk-fit unit-update-disk-fit-ramdisk unit-multiboot unit-boot-x86-fsp unit-loader-tpm-init unit-qspi-flash unit-fwtpm-stub unit-tpm-rsa-exp \
        unit-image-nopart unit-image-sha384 unit-image-sha3-384 unit-image-dts \
        unit-image-dts-sha384 unit-image-dts-sha3-384 unit-store-sbrk \
        unit-tpm-blob unit-policy-create unit-policy-sign unit-rot-auth unit-sdhci-response-bits \
@@ -1762,6 +1762,29 @@ unit-update-disk-fsp:CFLAGS+=-DMOCK_PARTITIONS -DPRINTF_ENABLED -DWOLFBOOT_FSP \
 	-DWOLFBOOT_ORIGIN=MOCK_ADDRESS_BOOT \
 	-DBOOTLOADER_PARTITION_SIZE=WOLFBOOT_PARTITION_SIZE
 unit-update-disk-fsp: ../../include/target.h unit-update-disk-fsp.c
+	gcc -o $@ unit-update-disk-fsp.c $(CFLAGS) $(LDFLAGS)
+
+# The same with WOLFBOOT_HOOK_PAYLOAD_UNWRAP: a rejected container fails its
+# slot, and the example container parser in tools/x86_fsp/payload_container.
+unit-update-disk-fsp-unwrap:CFLAGS+=-DMOCK_PARTITIONS -DPRINTF_ENABLED \
+	-DWOLFBOOT_FSP -DUCODE0_ADDRESS=0 -DWOLFBOOT_LOAD_BASE=0x100000 \
+	-DWOLFBOOT_ORIGIN=MOCK_ADDRESS_BOOT \
+	-DBOOTLOADER_PARTITION_SIZE=WOLFBOOT_PARTITION_SIZE \
+	-DWOLFBOOT_HOOK_PAYLOAD_UNWRAP
+unit-update-disk-fsp-unwrap: ../../include/target.h unit-update-disk-fsp.c \
+		../../src/update_disk.c \
+		../x86_fsp/payload_container/payload_unwrap_hook.c
+	gcc -o $@ unit-update-disk-fsp.c $(CFLAGS) $(LDFLAGS)
+
+# And with anti-rollback: a rejected container is never recorded as booted.
+unit-update-disk-fsp-unwrap-ar:CFLAGS+=-DMOCK_PARTITIONS -DPRINTF_ENABLED \
+	-DWOLFBOOT_FSP -DUCODE0_ADDRESS=0 -DWOLFBOOT_LOAD_BASE=0x100000 \
+	-DWOLFBOOT_ORIGIN=MOCK_ADDRESS_BOOT \
+	-DBOOTLOADER_PARTITION_SIZE=WOLFBOOT_PARTITION_SIZE \
+	-DWOLFBOOT_HOOK_PAYLOAD_UNWRAP -DWOLFBOOT_ANTI_ROLLBACK -DALLOW_DOWNGRADE
+unit-update-disk-fsp-unwrap-ar: ../../include/target.h unit-update-disk-fsp.c \
+		../../src/update_disk.c \
+		../x86_fsp/payload_container/payload_unwrap_hook.c
 	gcc -o $@ unit-update-disk-fsp.c $(CFLAGS) $(LDFLAGS)
 
 unit-update-disk-oob: ../../include/target.h unit-update-disk-oob.c

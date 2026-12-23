@@ -21,6 +21,7 @@ failure, etc.
 | Stage 1 pre-memory (x86 FSP) | `WOLFBOOT_HOOK_STAGE1_PREMEM` | `int wolfBoot_hook_stage1_premem(struct wolfBoot_hook_ctx *ctx)` | Stage 1, in cache-as-RAM, before FSP-M |
 | Stage 1 post-memory (x86 FSP) | `WOLFBOOT_HOOK_STAGE1_POSTMEM` | `int wolfBoot_hook_stage1_postmem(struct wolfBoot_hook_ctx *ctx)` | Stage 1, right after FSP-M trained DRAM |
 | P-BIT (x86 FSP) | `WOLFBOOT_HOOK_PBIT` | `int wolfBoot_hook_pbit(struct wolfBoot_hook_ctx *ctx)` | After postinit (FSP-S and TPM up), before `wolfBoot_start()` |
+| Payload unwrap | `WOLFBOOT_HOOK_PAYLOAD_UNWRAP` | `int wolfBoot_hook_payload_unwrap(const uint8_t *img, uint32_t img_sz, uint32_t *off, uint32_t *sz)` | x86 FSP disk boot only: after a slot's image is verified, before it is selected to boot |
 
 ## Boot Flow
 
@@ -39,6 +40,8 @@ loader main()
   +-- wolfBoot_start()
         |
         +-- (image verification, update logic)
+        |     |
+        |     +-- [HOOK: wolfBoot_hook_payload_unwrap()] <-- WOLFBOOT_HOOK_PAYLOAD_UNWRAP (x86 FSP disk boot)
         |
         +-- [HOOK: wolfBoot_hook_preboot()] <-- WOLFBOOT_HOOK_PREBOOT
         |
@@ -69,6 +72,7 @@ WOLFBOOT_HOOK_LOADER_POSTINIT=1
 WOLFBOOT_HOOK_PREBOOT=1
 WOLFBOOT_HOOK_BOOT=1
 WOLFBOOT_HOOK_PANIC=1
+WOLFBOOT_HOOK_PAYLOAD_UNWRAP=1
 ```
 
 Or pass them on the `make` command line:
@@ -82,6 +86,8 @@ make WOLFBOOT_HOOKS_FILE=my_hooks.c WOLFBOOT_HOOK_LOADER_PREINIT=1
 - `WOLFBOOT_HOOKS_FILE` tells the build system to compile and link your hooks
   source file. The resulting object file is added to the wolfBoot binary.
 - Hook prototypes are declared in `include/hooks.h`.
+- On targets with a separate first stage loader (x86 FSP stage 1), hooks run
+  only in the main wolfBoot image; stage 1 is built without them.
 - Each hook is independently enabled. You only need to implement the hooks you
   wish to enable in your build. Additionally, all hooks are optional. If no
   `WOLFBOOT_HOOK_*` macros are defined, the boot flow is unchanged.
@@ -154,3 +160,47 @@ int wolfBoot_hook_stage1_postmem(struct wolfBoot_hook_ctx *ctx)
     return fail ? WOLFBOOT_HOOK_HALT : WOLFBOOT_HOOK_CONTINUE;
 }
 ```
+
+## Payload Unwrap: Booting a Custom Image Format (x86 FSP)
+
+Some products ship the OS as an ELF (or Linux bzImage) wrapped in their own container: a vendor header with a magic, a version and metadata, followed by the image and sometimes a trailer. The payload unwrap hook boots such a container without changing the wolfBoot signing tools or the image format.
+
+How it works:
+
+- The whole container is signed as-is with `tools/keytools/sign`, like any other payload, and written to the boot partition.
+- wolfBoot verifies the integrity and signature of the container as usual. With measured boot, the OS PCR covers the whole signed container.
+- Once a slot's container passes the integrity and signature checks, wolfBoot calls `wolfBoot_hook_payload_unwrap()` with the verified container and its size.
+- The hook parses the vendor header and returns 0 with the offset and size of the bootable image inside the container, or non-zero to refuse it.
+- wolfBoot checks that the reported range is non-empty and lies entirely inside the verified payload. A refused container, or a range outside it, fails the slot like a bad signature (`Payload unwrap failed for P:A`): the other slot is tried, under the same downgrade rule, and the anti-rollback floor never records the refused image.
+- At handoff wolfBoot moves the inner image to the start of the load buffer and boots it through the normal ELF / Multiboot2 or Linux path. The payload loaders are enabled as for an unwrapped image: `ELF=1` for an ELF, as in the example config, and `LINUX_PAYLOAD=1` for a bzImage.
+
+The hook only ever sees authenticated bytes, and it cannot point the loader outside them: it reports an offset and a size, never a pointer. The root of trust stays the wolfBoot signature.
+
+Notes:
+
+- Only the x86 FSP disk boot (`src/update_disk.c`) calls this hook; enabling it on another target is a build error, and so is enabling it with `SIGN=NONE` or `WOLFBOOT_SKIP_BOOT_VERIFY=1`, since the hook must only see authenticated bytes.
+- The hook runs in stage 2, after FSP-S and the disk unlock. It may be called for more than one slot in a boot.
+- The preboot and boot hooks run before the move: their `wolfBoot_image` still describes the whole container, vendor header included.
+- To boot both wrapped and plain images, return 0 with `*off = 0` and `*sz = img_sz` when the magic does not match.
+
+### Worked example
+
+`tools/x86_fsp/payload_container/` holds a complete example to adapt:
+
+- `payload_unwrap_hook.c`: a hook for a simple container (`WPCT` magic, version, header size, payload size and type, vendor metadata up to the header size, optional trailer).
+- `wrap_payload.py`: builds that container from an ELF or bzImage.
+
+Wrap, sign and build:
+
+```bash
+python3 tools/x86_fsp/payload_container/wrap_payload.py \
+    --header-size 64 image.elf image_wrapped.bin
+tools/keytools/sign --ecc256 --sha256 image_wrapped.bin \
+    wolfboot_signing_private_key.der 1
+make WOLFBOOT_HOOKS_FILE=tools/x86_fsp/payload_container/payload_unwrap_hook.c \
+    WOLFBOOT_HOOK_PAYLOAD_UNWRAP=1
+```
+
+To support your own format, replace the parser in `payload_unwrap_hook.c`: check your magic and version, bound every length field against `img_sz` without overflow, and return the offset and size of the inner image. The vendor header can carry anything; if it holds its own hash or version, the hook may check those too, but they are not needed for secure boot.
+
+`config/examples/x86_fsp_qemu_unwrap.config` and `tools/scripts/x86_fsp/qemu/test_qemu.sh -u` boot a wrapped test application in QEMU and check that a validly signed container with a wrong magic is refused and the other slot boots. The `unit-update-disk-fsp-unwrap` unit test (`tools/unit-tests/unit-update-disk-fsp.c`) covers the bounds check, the slot fallback and the example parser.
