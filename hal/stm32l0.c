@@ -77,7 +77,7 @@
 #define FLASH_SR_SIZERR                       (1 << 10)
 #define FLASH_SR_PGAERR                       (1 << 9)
 #define FLASH_SR_WRPERR                       (1 << 8)
-#define FLASH_SR_EOP                          (1 << 0)
+#define FLASH_SR_EOP                          (1 << 1)
 #define FLASH_PEKEY1                          (0x89ABCDEF)
 #define FLASH_PEKEY2                          (0x02030405)
 #define FLASH_PRGKEY1                         (0x8C9DAEBF)

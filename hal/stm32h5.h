@@ -209,16 +209,6 @@
 #define PWR_VOS_MASK         (0x3 << 4)   //RM0481 - 10.11.3
 #define PWR_VOSRDY           (1 << 3)     //RM0481 - 10.11.4 - Voltage scaling ready
 
-#define PWR_CR2              (*(volatile uint32_t *)(PWR_BASE + 0x04))
-#define PWR_CR2_IOSV         (1 << 9)
-#define PWR_CR3              (*(volatile uint32_t *)(PWR_BASE + 0x08))
-#define PWR_CR3_UCPD_DBDIS   (1 << 14)
-#define PWR_CR4              (*(volatile uint32_t *)(PWR_BASE + 0x0C))
-
-#define PWR_SR1              (*(volatile uint32_t *)(PWR_BASE + 0x10))
-#define PWR_SR2              (*(volatile uint32_t *)(PWR_BASE + 0x14))
-#define PWR_SR2_VOSF         (1 << 10)
-
 #if TZ_SECURE()
 /*Secure*/
 #define FLASH_BASE          (0x50022000)   //RM0481 - Table 75
