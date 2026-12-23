@@ -202,6 +202,7 @@ TESTS+=unit-raspi3-uart-rx
 TESTS+=unit-mpfs-wdt
 TESTS+=unit-mpfs-wdt-os-owned
 TESTS+=unit-mpfs-wdt-mmode-os-owned
+TESTS+=unit-riscv-misaligned
 TESTS+=unit-t10xx-qe-firmware
 TESTS+=unit-t10xx-flash-status
 TESTS+=unit-p1021-erase-advance
@@ -2387,6 +2388,20 @@ unit-mpfs-wdt-mmode-os-owned: unit-mpfs-wdt.c mpfs250_wdt_extract.h | mpfs-wdt-g
 	gcc -o $@ unit-mpfs-wdt.c $(CFLAGS) -DMPFS_WDT_NODES_KEEP \
 		-DWOLFBOOT_RISCV_MMODE $(LDFLAGS)
 
+# unit-riscv-misaligned runs the real sbi_misaligned_ldst() from
+# src/riscv_sbi.c over mocked guest accesses, some of which fault.
+riscv_misaligned_extract.h: ../../src/riscv_sbi.c ../../hal/riscv.h
+	grep -hE '^#define CAUSE_' ../../hal/riscv.h > $@
+	sed -n '/^static int sbi_guest_ifetch16(/,/^}/p' $< >> $@
+	sed -n '/^static unsigned long sbi_guest_fault(/,/^}/p' $< >> $@
+	sed -n '/^unsigned long sbi_misaligned_ldst(/,/^}/p' $< >> $@
+	@for s in CAUSE_LOAD_PAGE_FAULT sbi_guest_ifetch16 sbi_guest_fault \
+		sbi_misaligned_ldst; do grep -q "$$s" $@ || \
+		{ echo "$@: $$s not extracted"; false; }; done
+
+unit-riscv-misaligned: unit-riscv-misaligned.c riscv_misaligned_extract.h
+	gcc -o $@ unit-riscv-misaligned.c $(CFLAGS) $(LDFLAGS)
+
 # unit-t10xx-qe-firmware runs the real qe_check_firmware() from
 # hal/nxp_t10xx.c (the per-microcode code_offset was never
 # bounded against the declared image, so a self-consistent blob could
@@ -3364,6 +3379,7 @@ GENERATED_SRC:=aurix_erased_extract.h elf_store_extract.h \
 	imx95_ele_extract.h imx95_disk_extract.h \
 	hifive1_flash_write_extract.h nvm_cache_scrub_extract.h \
 	mpfs250_wdt_extract.h \
+	riscv_misaligned_extract.h \
 	nxp_ls1028a_host.c nxp_p1021_host.c nxp_t10xx_fixup_extract.h \
 	p1021_erase_extract.h p1021_erase_fn_extract.h \
 	p1021_read_extract.h p1021_read_fn_extract.h \

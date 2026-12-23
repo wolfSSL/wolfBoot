@@ -147,6 +147,9 @@ static inline void riscv_icache_sync(void)
 #define MCAUSE_INT   0x80000000UL
 #define MCAUSE_CAUSE 0x7FFFFFFFUL
 #endif
+#define CAUSE_FETCH_ACCESS      1UL
+#define CAUSE_FETCH_PAGE_FAULT  12UL
+#define CAUSE_LOAD_PAGE_FAULT   13UL
 
 /* PLIC - Platform-Level Interrupt Controller
  * Generic implementation, enabled when platform defines PLIC_BASE.

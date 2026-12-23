@@ -688,7 +688,8 @@ power-on.
   The M-mode HAL starts the MTIME time base before hand-off via SYSREG `RTC_CLOCK_CR` at 1 MHz
   (`mpfs_enable_mtime()`), matching the device-tree `timebase-frequency`.
 * Misaligned load/store emulation (not delegatable on these harts), including compressed forms,
-  for the kernel's unaligned copy tails.
+  for the kernel's unaligned copy tails. If the emulated access faults, the OS gets that page or
+  access fault and can retry the instruction.
 * Per-hart M-mode trap stacks live in the `hss-buffer` reserved (nomap) DDR region; cross-hart
   state (HSM mailboxes, IPI flags, the hart-release gate flag) lives in the E51 DTIM at
   `0x01000000`, which is uncached and coherent for all harts. Cacheable L2-scratchpad memory
