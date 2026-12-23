@@ -167,7 +167,7 @@ void sdhci_irq_handler(void)
         /* Clear DMA interrupt status before restarting */
         SDHCI_REG_SET(SDHCI_SRS12, SDHCI_SRS12_DMAINT);
 #if defined(__riscv)
-        asm volatile("fence rw, rw" ::: "memory");
+        asm volatile("fence iorw, iorw" ::: "memory");
 #elif defined(__aarch64__)
         asm volatile("dsb sy" ::: "memory");
 #endif
