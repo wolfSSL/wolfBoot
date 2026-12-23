@@ -7,6 +7,7 @@ This README describes configuration of supported targets.
 * [Altera Agilex 5](#altera-agilex-5-013b)
 * [Simulated](#simulated)
 * [Analog Devices MAX32666](#analog-devices-max32666)
+* [Arm Cortex-R52 (MPS3 AN536, QEMU)](#arm-cortex-r52-mps3-an536-qemu)
 * [Cortex-A53 / Raspberry PI 3](#cortex-a53--raspberry-pi-3-experimental)
 * [Cortex-A72 / Raspberry Pi Compute Module 4](#cortex-a72--raspberry-pi-compute-module-4-bcm2711)
 * [Cortex-A76 / Raspberry Pi Compute Module 5](#cortex-a76--raspberry-pi-compute-module-5-bcm2712)
@@ -3542,6 +3543,49 @@ the RCW is `0x0` and the address offset for wolboot is `0x1000`.
 7. Load Location is `0x18020100` which is OCRAM or where the applciaiton code is loaded if using RAM loading from
 8. DTS Location is
 9. Update memory locations as needed.
+
+
+## Arm Cortex-R52 (MPS3 AN536, QEMU)
+
+`TARGET=mps3_an536` runs wolfBoot on the Cortex-R52 of QEMU's `mps3-an536` machine (QEMU 9.0 or later). It is a reference for the generic ARMv8-R AArch32 support, selected with `CORTEX_R52=1`. It has been tested in QEMU only, which does not model caches. Only the GNU Make build supports it.
+
+### Cortex-R52 boot contract
+
+- wolfBoot (`src/boot_armv8r_start.S`) is entered in Thumb state at EL2 and stays at EL2. Cores with a non-zero affinity in `MPIDR` are parked in `wfi`.
+- `hal_early_init()` runs before the stack exists. A HAL overrides it when RAM needs setup, such as ECC RAM that must be written once.
+- `hal_data_abort(hsr, hdfar)` runs on a data abort. Return 0 to retry the access, for example after repairing a flash unit left bad by a power loss. Any other value stops wolfBoot, which is the default. An abort inside the hook cannot be recovered.
+- `do_boot()` turns the MPU and caches off, cleans and invalidates the L1 data cache, and enters the application at its first byte in Thumb state, at EL2, with interrupts masked. The application must start with a Thumb instruction.
+- The HAL provides `arch_reboot()`. The default one panics.
+- With `NO_ASM=0`, the crypto uses the Thumb-2 assembly.
+
+### Flash layout
+
+DDR stands in for flash and BRAM at `0x10000000` is the RAM.
+
+| Region | Address | Size |
+| --- | --- | --- |
+| wolfBoot | `0x20000000` | 256 KB |
+| Boot partition | `0x20040000` | 256 KB |
+| Update partition | `0x20080000` | 256 KB |
+| Swap | `0x200C0000` | 16 KB |
+
+### Building and running
+
+```sh
+cp config/examples/mps3_an536.config .config
+make
+tools/keytools/sign --ecc256 --sha256 test-app/image.bin \
+    wolfboot_signing_private_key.der 2
+qemu-system-arm -M mps3-an536 -nographic -kernel wolfboot.elf \
+    -device loader,file=test-app/image_v1_signed.bin,addr=0x20040000,force-raw=on \
+    -device loader,file=test-app/image_v2_signed.bin,addr=0x20080000,force-raw=on
+```
+
+Version 1 finds version 2 in the update partition, triggers the update and restarts wolfBoot, which swaps the images and boots version 2. Leave out the second `-device` to boot version 1 only. `make clean && make TEST_APP_NO_CONFIRM=1` builds an application that never confirms. Sign version 2 again after this rebuild. wolfBoot then rolls back to version 1, which triggers the update again, and the cycle repeats.
+
+Bootloader self-update (`RAM_CODE=1`) is not supported.
+
+A QEMU system reset loads the images from the command line again and undoes an update, so `arch_reboot()` restarts wolfBoot in place instead.
 
 
 ## Cortex-A53 / Raspberry PI 3 (experimental)
