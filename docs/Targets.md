@@ -8458,6 +8458,7 @@ Example configuration files:
 - [/config/examples/nxp-s32k144.config](/config/examples/nxp-s32k144.config) - S32K144 (512KB Flash, 64KB SRAM)
 - [/config/examples/nxp-s32k146.config](/config/examples/nxp-s32k146.config) - S32K146 (1MB Flash, 128KB SRAM)
 - [/config/examples/nxp-s32k148.config](/config/examples/nxp-s32k148.config) - S32K148 (1.5MB Program Flash + 512KB FlexNVM, 256KB SRAM)
+- [/config/examples/nxp-s32k148-benchmark.config](/config/examples/nxp-s32k148-benchmark.config) - S32K148 with the wolfCrypt test and benchmark in the test application (see [NXP MCXE247: wolfCrypt test and benchmark](#nxp-mcxe247-wolfcrypt-test-and-benchmark))
 
 ```sh
 # Copy configuration (example for S32K142)
@@ -8484,9 +8485,9 @@ The following build options are available for the S32K1xx HAL:
 | `WATCHDOG` | Enable the watchdog during wolfBoot operation. wolfBoot calls `wolfBoot_watchdog_feed()` from its hash and copy/erase loops -- a weak no-op a port overrides to service its watchdog (e.g. external MAX6316-MAX6322, see `hal/renesas-rx.c`). |
 | `WATCHDOG_TIMEOUT_MS` | Watchdog timeout in milliseconds when `WATCHDOG` is enabled (default: 1000ms). |
 | `S32K1XX_CLOCK_HSRUN` | Removed: the build stops with an error. wolfBoot does not run in HSRUN, because flash cannot be programmed or erased there. An application enters HSRUN at 112 MHz with `s32k1xx_clock_hsrun()` (see `S32K1XX_HSRUN_SPEED_TEST`). |
-| `S32K1XX_CLOCK_80MHZ` | Run wolfBoot at 80 MHz (RUN mode) from the external crystal through the SPLL, instead of the 48 MHz FIRC. The crystal frequency is `S32K1XX_SOSC_FREQ` (default 8 MHz); a crystal that cannot reach the 320 and 224 MHz VCO frequencies directly needs the SPLL input divider `S32K1XX_SPLL_PREDIV` (1 for 16 MHz). The clock is switched back before the application starts; the s32k1xx test-app switches to 80 MHz again with `s32k1xx_clock_80mhz()`. Each wait for the crystal, the SPLL lock, the clock switch and the power mode is bounded (`S32K1XX_WAIT_LOOPS` status reads, at least about 60 ms); if one times out, wolfBoot prints a message and carries on at 48 MHz on the FIRC, and the clock functions return an error. Tested on the MCXE247 only. |
+| `S32K1XX_CLOCK_80MHZ` | Run wolfBoot at 80 MHz (RUN mode) from the external crystal through the SPLL, instead of the 48 MHz FIRC. The crystal frequency is `S32K1XX_SOSC_FREQ` (default 8 MHz); a crystal that cannot reach the 320 and 224 MHz VCO frequencies directly needs the SPLL input divider `S32K1XX_SPLL_PREDIV` (1 for 16 MHz). The clock is switched back before the application starts; the s32k1xx test-app switches to 80 MHz again with `s32k1xx_clock_80mhz()`. Each wait for the crystal, the SPLL lock, the clock switch and the power mode is bounded (`S32K1XX_WAIT_LOOPS` status reads, at least about 60 ms); if one times out, wolfBoot prints a message and carries on at 48 MHz on the FIRC, and the clock functions return an error. Tested on the MCXE247 and the S32K148EVB. |
 | `S32K1XX_HSRUN_SPEED_TEST` | With `S32K1XX_CLOCK_80MHZ` and the wolfIP speed test, the test-app `network` command runs in HSRUN at 112 MHz (bus 56 MHz, flash 28 MHz) with `s32k1xx_clock_hsrun()` and returns to RUN at 80 MHz with `s32k1xx_clock_run()` when the server stops, so flash writes from the console still work. Tested on the MCXE247 only. |
-| `S32K1XX_CODE_CACHE` | Enable the 4 KB LMEM code cache for flash while wolfBoot runs. It is invalidated after every sector erase and once per `hal_flash_write()` call, and disabled before the application starts (unless that last invalidate times out: PCCCR must not be written while a cache command runs, so the cache is then left on); the s32k1xx test-app enables it again with `s32k1xx_code_cache_enable()`. The waits for the cache commands are bounded like the clock waits: a cache that does not finish its invalidate stays off at start-up, and fails the flash command that needed it. Tested on the MCXE247 only. |
+| `S32K1XX_CODE_CACHE` | Enable the 4 KB LMEM code cache for flash while wolfBoot runs. It is invalidated after every sector erase and once per `hal_flash_write()` call, and disabled before the application starts (unless that last invalidate times out: PCCCR must not be written while a cache command runs, so the cache is then left on); the s32k1xx test-app enables it again with `s32k1xx_code_cache_enable()`. The waits for the cache commands are bounded like the clock waits: a cache that does not finish its invalidate stays off at start-up, and fails the flash command that needed it. Tested on the MCXE247 and the S32K148EVB. |
 | `FAST_MEMCPY_UNALIGNED` | With `FAST_MEMCPY` on a Cortex-M (GCC), `memcpy` copies words even when the source and destination alignments differ, using unaligned word loads. Only for targets that never `memcpy` from peripheral registers, where unaligned loads are not allowed. The linker script must not place one object across a memory map region boundary, such as 0x20000000 (an unaligned access across it is UNPREDICTABLE); the s32k1xx scripts keep SRAM_L and SRAM_U as separate regions. `mcxe247.config` sets it; it about doubles the wolfIP test rates. |
 | `DEBUG_UART` | Enable LPUART debug output. |
 | `DEBUG_HARDFAULT` | Enable detailed hard fault debugging output. |
@@ -8602,8 +8603,8 @@ Note: `network` is available on the MCXE247 only, and requires
 `ENABLE_WOLFIP=1` and, optionally, `WOLFIP_SPEED_TEST=1` or
 `WOLFBOOT_TEST_TFTP=1`. `wolfcrypt` and `benchmark` need
 `WOLFCRYPT_TEST=1` and `WOLFCRYPT_BENCHMARK=1`. `csec`, `she` and
-`csecflash` are in the CSEc build of the MCXE247 benchmark configuration
-(`S32K1XX_CSEC=1`); see below.
+`csecflash` are in the CSEc build of the MCXE247 and S32K148 benchmark
+configurations (`S32K1XX_CSEC=1`); see below.
 
 **UART Configuration:**
 - LPUART1: PTC7 (TX), PTC6 (RX)
@@ -8915,6 +8916,14 @@ CSEc commands need the FlexNVM partitioned for CSEc first; see
 These builds use `test-app/ARM-mcxe247.ld`: the app gets all of SRAM_U
 (124 KB) and clears it at reset (`APP_RAM_ECC_INIT`), since the bootloader
 initializes the ECC of only the SRAM it uses itself.
+
+`nxp-s32k148-benchmark.config` is the same build for the S32K148, which has
+the same SRAM map, with the console on LPUART1 (the OpenSDA virtual COM
+port). On an S32K148EVB both builds pass the wolfCrypt test at 80 MHz, and
+the CSEc build also passes the `csec`, `csecflash` and `she` commands, with
+the same benchmark pattern as the MCXE247. `csec_pyocd.py` provisions the
+S32K148 with `-t s32k148uaxxxlqx` (the EVB part) for `check`, `pgmpart` and
+`load-keys`.
 
 ### NXP MCXE247: Programming with pyOCD
 

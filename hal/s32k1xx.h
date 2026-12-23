@@ -277,6 +277,7 @@
 /* GPIO port base addresses */
 #define GPIOB_BASE          (0x400FF040UL)
 #define GPIOC_BASE          (0x400FF080UL)
+#define GPIOE_BASE          (0x400FF100UL)
 
 /* GPIO registers by port base address */
 #define GPIO_PSOR(base)     (*(volatile uint32_t *)((base) + 0x04UL))
@@ -284,7 +285,7 @@
 #define GPIO_PTOR(base)     (*(volatile uint32_t *)((base) + 0x0CUL))
 #define GPIO_PDDR(base)     (*(volatile uint32_t *)((base) + 0x14UL))
 
-/* RGB LED pins (all active low) */
+/* RGB LED pins, active low unless LED_ACTIVE_HIGH */
 #ifdef MCXE247
 /* FRDM-MCXE247 D1: PTC12 blue, PTC13 red, PTB11 green */
 #define LED_PIN_BLUE        12
@@ -299,6 +300,21 @@
 #define LED_BLUE_PCR        PORTC_PCR(LED_PIN_BLUE)
 #define LED_RED_PCR         PORTC_PCR(LED_PIN_RED)
 #define LED_GREEN_PCR       PORTB_PCR(LED_PIN_GREEN)
+#elif defined(S32K148)
+/* S32K148EVB: PTE23 blue, PTE21 red, PTE22 green, active high */
+#define LED_ACTIVE_HIGH
+#define LED_PIN_BLUE        23
+#define LED_PIN_RED         21
+#define LED_PIN_GREEN       22
+#define LED_BLUE_GPIO       GPIOE_BASE
+#define LED_RED_GPIO        GPIOE_BASE
+#define LED_GREEN_GPIO      GPIOE_BASE
+#define LED_BLUE_PCC        PCC_PORTE
+#define LED_RED_PCC         PCC_PORTE
+#define LED_GREEN_PCC       PCC_PORTE
+#define LED_BLUE_PCR        PORTE_PCR(LED_PIN_BLUE)
+#define LED_RED_PCR         PORTE_PCR(LED_PIN_RED)
+#define LED_GREEN_PCR       PORTE_PCR(LED_PIN_GREEN)
 #else
 /* S32K142EVB: PTD0 blue, PTD15 red, PTD16 green */
 #define LED_PIN_BLUE        0
@@ -313,6 +329,15 @@
 #define LED_BLUE_PCR        PORTD_PCR(LED_PIN_BLUE)
 #define LED_RED_PCR         PORTD_PCR(LED_PIN_RED)
 #define LED_GREEN_PCR       PORTD_PCR(LED_PIN_GREEN)
+#endif
+
+/* Register that drives an LED pin on or off */
+#ifdef LED_ACTIVE_HIGH
+#define LED_ON(base)        GPIO_PSOR(base)
+#define LED_OFF(base)       GPIO_PCOR(base)
+#else
+#define LED_ON(base)        GPIO_PCOR(base)
+#define LED_OFF(base)       GPIO_PSOR(base)
 #endif
 
 /* ============== LPUART Registers ============== */

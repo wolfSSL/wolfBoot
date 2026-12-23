@@ -1241,10 +1241,11 @@ ifeq ($(TARGET),s32k1xx)
     LSCRIPT_TEMPLATE=ARM-s32k1xx.ld
     ifneq ($(filter 1,$(WOLFCRYPT_TEST) $(WOLFCRYPT_BENCHMARK)),)
         # The wolfCrypt test and benchmark need more than 12 KB of RAM: use
-        # all of SRAM_U, which the app clears at reset for its ECC
-        ifneq ($(MCXE247),1)
+        # all of SRAM_U, which the app clears at reset for its ECC. The
+        # MCXE247 and the S32K148 have the same SRAM map.
+        ifneq ($(MCXE247)$(S32K148),1)
           ifeq ($(filter clean,$(MAKECMDGOALS)),)
-            $(error WOLFCRYPT_TEST/WOLFCRYPT_BENCHMARK on s32k1xx is only supported on MCXE247 (MCXE247=1))
+            $(error WOLFCRYPT_TEST/WOLFCRYPT_BENCHMARK on s32k1xx is only supported on MCXE247 and S32K148)
           endif
         endif
         LSCRIPT_TEMPLATE=ARM-mcxe247.ld

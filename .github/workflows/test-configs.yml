@@ -730,6 +730,19 @@ jobs:
       arch: arm
       config-file: ./config/examples/nxp-s32k148.config
 
+  nxp_s32k148_benchmark_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/nxp-s32k148-benchmark.config
+
+  nxp_s32k148_csec_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/nxp-s32k148-benchmark.config
+      make-args: S32K1XX_CSEC=1
+
   nxp_mcxe247_test:
     uses: ./.github/workflows/test-build.yml
     with:
