@@ -726,7 +726,11 @@ ifeq ($(ARCH),RISCV64)
 endif
 
 ifeq ($(ARCH),ARM)
-  APP_OBJS+=startup_arm.o
+  ifeq ($(CORTEX_R52),1)
+    APP_OBJS+=../src/boot_armv8r_start.o
+  else
+    APP_OBJS+=startup_arm.o
+  endif
 endif
 ifeq ($(ARCH),ARM_BE)
   APP_OBJS+=startup_arm.o
@@ -779,6 +783,13 @@ ifeq ($(TARGET),imx6sl)
   # app_imx6sl.c drives UART1 itself, also with WOLFHAL=1 BOARD=imx6sl_bd71805
   APP_OBJS:=$(patsubst app_wolfhal.o,app_imx6sl.o,$(APP_OBJS))
   LSCRIPT_TEMPLATE:=$(ARCH)-$(TARGET).ld
+endif
+
+ifeq ($(TARGET),mps3_an536)
+  LSCRIPT_TEMPLATE:=$(ARCH)-$(TARGET).ld
+  ifeq ($(TEST_APP_NO_CONFIRM),1)
+    CFLAGS+=-DTEST_APP_NO_CONFIRM
+  endif
 endif
 
 ifeq ($(TARGET),stm32l4)

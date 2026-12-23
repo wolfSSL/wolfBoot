@@ -783,6 +783,12 @@ jobs:
       config-file: ./config/examples/max32666.config
       make-args: MAX3266X_TPU=1
 
+  mps3_an536_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/mps3_an536.config
+
   microchip_mpfs250_test:
     uses: ./.github/workflows/test-build-riscv.yml
     with:
