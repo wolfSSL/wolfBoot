@@ -444,7 +444,7 @@ static void __attribute__((noreturn)) enter_smode(unsigned long entry,
         "mv a0, %0\n"
         "mv a1, %1\n"
         "mret\n"
-        : : "r"(hartid), "r"(dtb) : "a0", "a1"
+        : : "r"(hartid), "r"(dtb) : "a0", "a1", "memory"
     );
     __builtin_unreachable();
 }
@@ -577,7 +577,7 @@ void do_boot(const uint32_t *app_offset)
     /* fence + fence.i: ensure stores from ELF loading are visible to I-fetch */
     asm volatile("fence" ::: "memory");
     asm volatile("fence.i" ::: "memory");
-    asm volatile("jr %0" : : "r"(app_offset));
+    asm volatile("jr %0" : : "r"(app_offset) : "memory");
     __builtin_unreachable();
 #endif /* WOLFBOOT_MMODE_SMODE_BOOT */
 
@@ -594,12 +594,12 @@ void do_boot(const uint32_t *app_offset)
         "mv a0, %0\n"
         "mv a1, %1\n"
         "jr %2\n"
-        : : "r"(hartid), "r"(dts_addr), "r"(app_offset) : "a0", "a1"
+        : : "r"(hartid), "r"(dts_addr), "r"(app_offset) : "a0", "a1", "memory"
     );
 
 #else /* RV32 */
     /* RV32: typically bare-metal without Linux, simpler boot */
-    asm volatile("jr %0" : : "r"(app_offset));
+    asm volatile("jr %0" : : "r"(app_offset) : "memory");
 #endif
 
     /* Should never reach here */
