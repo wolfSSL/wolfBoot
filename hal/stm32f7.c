@@ -75,8 +75,8 @@
 
 /* Register values */
 #define FLASH_ACR_ARTRST                     (1 << 11)
-#define FLASH_ACR_PRFEN                       (1 << 9)
-#define FLASH_ACR_ARTEN                       (1 << 8)
+#define FLASH_ACR_PRFEN                       (1 << 8)
+#define FLASH_ACR_ARTEN                       (1 << 9)
 
 #define FLASH_SR_BSY                          (1 << 16)
 #define FLASH_SR_PGSERR                       (1 << 7)

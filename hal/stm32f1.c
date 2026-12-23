@@ -69,7 +69,7 @@
 #define RCC_CFGR_PPRE2_DIV_4        (5 << 11)
 
 #define PLL_FULL_MASK (0x003F0000)
-#define RCC_CFGR_PLLSRC             (1 << 22)
+#define RCC_CFGR_PLLSRC             (1 << 16)
 #define RCC_CFGR_PLLMUL_MUL_9       (7 << 18)
 
 /*** FLASH ***/
