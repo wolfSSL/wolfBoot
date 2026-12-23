@@ -243,7 +243,7 @@ static void NOINLINEFUNCTION wolfBoot_image_seal_sha_ok(
 {
     volatile uint32_t z1 = 0U, z2 = 0U, z3 = 0U, ok = 0U;
 
-    z1 = (witness - 1U) >> 31;                       /* 1 iff witness == 0 */
+    z1 = (witness - 1U) >> 31;  /* 1 if witness == 0 or witness > 0x80000000 */
     z2 = 1U ^ ((witness | (0U - witness)) >> 31);    /* 1 iff witness == 0 */
     z3 = (witness == 0U) ? 1U : 0U;                  /* 1 iff witness == 0 */
 
@@ -309,7 +309,7 @@ static void NOINLINEFUNCTION wolfBoot_image_set_fw_base(
     asm volatile("mov r2, #0":::"r2"); \
     asm volatile("mov r2, #0":::"r2"); \
     asm volatile("mov r2, #0":::"r2"); \
-    /* Loading hdr_ok flag, verifying */ \
+    /* Loading sha_ok flag, verifying */ \
     asm volatile("mov r2, %0" ::"r"((p)->sha_ok):"r2"); \
     asm volatile("cmp r2, #1":::"cc"); \
     asm volatile("cmp r2, #1":::"cc"); \

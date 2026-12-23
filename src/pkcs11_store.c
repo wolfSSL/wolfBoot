@@ -41,7 +41,7 @@
 #endif
 
 #ifndef KEYVAULT_MAX_ITEMS
-    #define KEYVAULT_MAX_ITEMS 20 /* Total memory: 0x16000 (20 items) + 2 sector overhead = 0x18000 */
+    #define KEYVAULT_MAX_ITEMS 20 /* Item area: KEYVAULT_MAX_ITEMS * KEYVAULT_OBJ_SIZE = 0x14000 (20 items) plus 2 sectors of overhead, e.g. 0x16000 with 4KB sectors or 0x18000 with 8KB sectors */
 #endif
 
 /* Internal errors from wolfPKCS11 */

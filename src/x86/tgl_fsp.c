@@ -42,6 +42,7 @@
 #include <string.h>
 
 #include <x86/common.h>
+#include <x86/fsp.h>
 #include <x86/fsp/FsptUpd.h>
 #include <x86/fsp/FspmUpd.h>
 #include <x86/fsp/FspsUpd.h>
@@ -1101,6 +1102,11 @@ static void fsp_set_silicon_cfg(FSPS_UPD *fsps)
     upd->CpuPcieRpLtrMaxNoSnoopLatency[2] = 4111;
     upd->CpuPcieRpLtrMaxNoSnoopLatency[3] = 4111;
 }
+_Static_assert(sizeof(FSPS_UPD) <= FSP_S_PARAM_SIZE,
+    "FSPS_UPD exceeds the FSP-S parameter buffer");
+
+const uint32_t fsp_s_upd_min_size = sizeof(FSPS_UPD);
+
 /**
  * @brief Update S parameters in FSPS_UPD structure.
  *

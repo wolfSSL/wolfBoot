@@ -109,10 +109,11 @@ struct stage2_parameter *stage2_get_parameters(void)
 }
 
 /*!
- * \brief Set the stage 2 parameter for the WolfBoot bootloader.
+ * \brief Copy the stage 2 parameter structure into the exported storage.
  *
- * This static function sets the stage 2 parameter for the WolfBoot bootloader,
- * which will be used by the bootloader during its execution.
+ * Copies *p into the _stage2_params storage that stage 2 reads. Exported;
+ * called from boot_x86_fsp.c. Use stage2_set_parameters() to register the
+ * pointer during stage 1.
  *
  * \param p Pointer to the stage 2 parameter structure.
  */

@@ -40,6 +40,10 @@
 #ifdef WOLFBOOT_ENCRYPT_CACHE
 extern uint8_t unit_encrypt_cache[];
 #endif
+#if defined(EXT_ENCRYPTED) && !defined(CUSTOM_ENCRYPT_KEY)
+/* UNIT_TEST reads the cipher key from RAM while hal_set_key uses flash. */
+static uint8_t ENCRYPT_KEY[ENCRYPT_KEY_SIZE + ENCRYPT_NONCE_SIZE];
+#endif
 #include "libwolfboot.c"
 #ifdef WOLFBOOT_ENCRYPT_CACHE
 uint8_t unit_encrypt_cache[NVM_CACHE_SIZE];
@@ -213,6 +217,10 @@ static void ext_flash_write_le32(uintptr_t addr, uint32_t val)
 static int mock_wb_patch_init_calls = 0;
 static uint8_t *mock_wb_patch_init_patch = NULL;
 static uint32_t mock_wb_patch_init_psz = 0;
+static int mock_wb_patch_ret = 0;
+static uint32_t mock_wb_patch_fw_size;
+static int mock_wb_patch_first_block;
+static uint32_t mock_wb_patch_calls;
 
 int unit_test_wb_patch_init(WB_PATCH_CTX *bm, uint8_t *src, uint32_t ssz,
     uint8_t *patch, uint32_t psz)
@@ -221,6 +229,7 @@ int unit_test_wb_patch_init(WB_PATCH_CTX *bm, uint8_t *src, uint32_t ssz,
     (void)src;
     (void)ssz;
     mock_wb_patch_init_calls++;
+    mock_wb_patch_first_block = 1;
     mock_wb_patch_init_patch = patch;
     mock_wb_patch_init_psz = psz;
     return 0;
@@ -229,17 +238,32 @@ int unit_test_wb_patch_init(WB_PATCH_CTX *bm, uint8_t *src, uint32_t ssz,
 int unit_test_wb_patch(WB_PATCH_CTX *ctx, uint8_t *dst, uint32_t len)
 {
     (void)ctx;
-    (void)dst;
-    (void)len;
-    return 0;
+    mock_wb_patch_calls++;
+    if (mock_wb_patch_ret > 0) {
+        /* Deterministic staged content: the delta loop copies this into
+         * BOOT, and the sector-0 size check reads the size word back. */
+        memset(dst, 0, len);
+        if (mock_wb_patch_first_block &&
+                mock_wb_patch_ret >= 2 * WOLFBOOT_HDR_U32_SZ) {
+            uint32_t magic = host_to_img_u32(WOLFBOOT_MAGIC);
+            uint32_t size = host_to_img_u32(mock_wb_patch_fw_size);
+
+            memcpy(dst, &magic, sizeof(magic));
+            memcpy(dst + sizeof(magic), &size, sizeof(size));
+        }
+        mock_wb_patch_first_block = 0;
+    }
+    return mock_wb_patch_ret;
 }
 #endif
 
-#ifdef CUSTOM_ENCRYPT_KEY
+#ifdef EXT_ENCRYPTED
 static int mock_get_encrypt_key_ret = 0;
+#ifdef CUSTOM_ENCRYPT_KEY
 static int mock_set_encrypt_key_ret = 0;
 static int mock_set_encrypt_key_calls = 0;
 static int mock_erase_encrypt_key_calls = 0;
+#endif
 
 int wolfBoot_get_encrypt_key(uint8_t *k, uint8_t *nonce)
 {
@@ -255,6 +279,7 @@ int wolfBoot_get_encrypt_key(uint8_t *k, uint8_t *nonce)
     return 0;
 }
 
+#ifdef CUSTOM_ENCRYPT_KEY
 int wolfBoot_set_encrypt_key(const uint8_t *key, const uint8_t *nonce)
 {
     (void)key;
@@ -268,6 +293,7 @@ int wolfBoot_erase_encrypt_key(void)
     mock_erase_encrypt_key_calls++;
     return 0;
 }
+#endif
 #endif
 
 #ifndef UNIT_TEST_SELF_UPDATE_ONLY
@@ -364,8 +390,13 @@ void wolfBoot_hook_boot(struct wolfBoot_image *boot_img)
 static void reset_mock_stats(void)
 {
     wolfBoot_staged_ok = 0;
-#ifdef CUSTOM_ENCRYPT_KEY
+#ifdef EXT_ENCRYPTED
     mock_get_encrypt_key_ret = 0;
+#ifndef CUSTOM_ENCRYPT_KEY
+    wolfBoot_get_encrypt_key(ENCRYPT_KEY, ENCRYPT_KEY + ENCRYPT_KEY_SIZE);
+#endif
+#endif
+#ifdef CUSTOM_ENCRYPT_KEY
     mock_set_encrypt_key_ret = 0;
     mock_set_encrypt_key_calls = 0;
     mock_erase_encrypt_key_calls = 0;
@@ -387,6 +418,9 @@ static void reset_mock_stats(void)
     mock_wb_patch_init_calls = 0;
     mock_wb_patch_init_patch = NULL;
     mock_wb_patch_init_psz = 0;
+    mock_wb_patch_ret = 0;
+    mock_wb_patch_fw_size = TEST_SIZE_SMALL;
+    mock_wb_patch_calls = 0;
 #endif
 #ifdef WOLFBOOT_HOOK_BOOT
     mock_hook_corrupt_signature = 0;
@@ -1147,53 +1181,113 @@ START_TEST (test_fallback_iv_image_roundtrips)
 }
 END_TEST
 
-START_TEST (test_final_swap_propagates_encrypt_key_persist_failure)
+#ifdef CUSTOM_ENCRYPT_KEY
+/* The final swap must not stage the custom-provider key in plaintext in
+ * the BOOT staging sector: the provider holds the key across the trailer
+ * clear, so the backup/restore round-trip is not needed.  A read-only
+ * provider (wolfBoot_set_encrypt_key always fails, like the in-tree SNVM
+ * one) must not break the swap, and the staging sector must never see
+ * the key or the resume magic. */
+START_TEST (test_final_swap_custom_key_not_staged)
 {
     int ret;
-    int erase_len = WOLFBOOT_SECTOR_SIZE;
-    uintptr_t tmp_boot_pos = WOLFBOOT_PARTITION_SIZE - erase_len -
-        WOLFBOOT_SECTOR_SIZE;
-    uint32_t tmp_buffer[TRAILER_OFFSET_WORDS + 1];
-
     reset_mock_stats();
     prepare_flash();
 
     add_payload(PART_BOOT, 1, TEST_SIZE_SMALL);
     add_payload(PART_UPDATE, 2, TEST_SIZE_SMALL);
 
-    memset(tmp_buffer, 0, sizeof(tmp_buffer));
-    tmp_buffer[TRAILER_OFFSET_WORDS] = WOLFBOOT_MAGIC_TRAIL;
+    /* Read-only provider: the swap must succeed without the round-trip */
+    mock_set_encrypt_key_ret = -1;
+    mock_staging_writes = 0;
 
-    hal_flash_unlock();
-    hal_flash_write(WOLFBOOT_PARTITION_BOOT_ADDRESS + tmp_boot_pos,
-        (const uint8_t *)tmp_buffer, sizeof(tmp_buffer));
-    hal_flash_lock();
+    ret = wolfBoot_swap_and_final_erase(0, 0);
+    ck_assert_int_eq(ret, 0);
+    ck_assert_int_eq(mock_set_encrypt_key_calls, 0);
 
-    mock_set_encrypt_key_ret = -5;
-    ret = wolfBoot_swap_and_final_erase(1, 0);
-
-    ck_assert_int_eq(ret, -5);
-    ck_assert_int_eq(mock_set_encrypt_key_calls, 1);
-
+    /* The small BOOT image ends before staging, so even a temporary
+     * write here is unexpected. Final cleanup erases the evidence. */
+    ck_assert_int_eq(mock_staging_writes, 0);
     cleanup_flash();
 }
 END_TEST
 
-START_TEST (test_final_swap_propagates_encrypt_key_read_failure)
+#else
+START_TEST (test_final_swap_key_read_failure)
 {
-    int ret;
+    reset_mock_stats();
+    prepare_flash();
+    add_payload(PART_BOOT, 1, TEST_SIZE_SMALL);
+    add_payload(PART_UPDATE, 2, TEST_SIZE_SMALL);
 
+    mock_get_encrypt_key_ret = -7;
+    ck_assert_int_eq(wolfBoot_swap_and_final_erase(0, 0), -7);
+    ck_assert_int_eq(locked, 1);
+    ck_assert_int_eq(ext_locked, 1);
+    cleanup_flash();
+}
+END_TEST
+
+START_TEST (test_final_swap_key_persist_failure)
+{
+    uint32_t staged[TRAILER_OFFSET_WORDS + 1] = {0};
+    uintptr_t addr = WOLFBOOT_PARTITION_BOOT_ADDRESS +
+        WOLFBOOT_PARTITION_SIZE - TRAILER_LEN - WOLFBOOT_SECTOR_SIZE;
+
+    reset_mock_stats();
+    prepare_flash();
+    add_payload(PART_BOOT, 1, TEST_SIZE_SMALL);
+    add_payload(PART_UPDATE, 2, TEST_SIZE_SMALL);
+
+    /* Resume with the key already staged. The first internal write
+     * is the default backend restoring the key to the BOOT trailer. */
+    staged[TRAILER_OFFSET_WORDS] = WOLFBOOT_MAGIC_TRAIL;
+    hal_flash_unlock();
+    ck_assert_int_eq(hal_flash_write(addr, (const uint8_t *)staged,
+        sizeof(staged)), 0);
+    hal_flash_lock();
+    hal_flash_write_fail = 1;
+    hal_flash_write_fail_ret = -5;
+    ck_assert_int_eq(wolfBoot_swap_and_final_erase(1, 0), -5);
+    ck_assert_int_eq(locked, 1);
+    ck_assert_int_eq(ext_locked, 1);
+    cleanup_flash();
+}
+END_TEST
+#endif
+
+static int buf_is_zero(const uint8_t *buf, size_t len)
+{
+    size_t i;
+
+    for (i = 0; i < len; i++) {
+        if (buf[i] != 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* The handoff must not leave the expanded image key in the global cipher
+ * contexts: the application takes over the RAM that held wolfBoot's .bss
+ * (and on MMU targets all of DDR).  Reaching the handoff at all proves
+ * the encrypted update image was decrypted, i.e. the contexts were keyed
+ * on the way in. */
+START_TEST (test_enc_handoff_wipes_cipher_context)
+{
     reset_mock_stats();
     prepare_flash();
 
     add_payload(PART_BOOT, 1, TEST_SIZE_SMALL);
     add_payload(PART_UPDATE, 2, TEST_SIZE_SMALL);
+    wolfBoot_update_trigger();
 
-    mock_get_encrypt_key_ret = -7;
-    ret = wolfBoot_swap_and_final_erase(0, 0);
+    wolfBoot_start();
 
-    ck_assert_int_eq(ret, -7);
-    ck_assert_int_eq(mock_set_encrypt_key_calls, 0);
+    ck_assert_int_eq(wolfBoot_staged_ok, 1);
+    ck_assert_int_eq(encrypt_initialized, 0);
+    ck_assert(buf_is_zero((const uint8_t *)&chacha, sizeof(chacha)));
+    ck_assert(buf_is_zero(encrypt_iv_nonce, sizeof(encrypt_iv_nonce)));
 
     cleanup_flash();
 }
@@ -2980,6 +3074,7 @@ static void prepare_inverse_delta_update(struct wolfBoot_image *boot,
     memset(swap, 0, sizeof(*swap));
     swap->part = PART_SWAP;
     swap->hdr = (void *)(uintptr_t)WOLFBOOT_PARTITION_SWAP_ADDRESS;
+    mock_wb_patch_ret = 64;
 }
 
 START_TEST (test_delta_zero_size_valid_header_rejected_without_recovery_heuristic)
@@ -3102,11 +3197,253 @@ START_TEST (test_delta_base_version_match_accepts)
     swap.part = PART_SWAP;
     swap.hdr = (void *)(uintptr_t)WOLFBOOT_PARTITION_SWAP_ADDRESS;
 
+    mock_wb_patch_ret = 64;
+
     ret = wolfBoot_delta_update(&boot, &update, &swap, 0, 0);
     ck_assert_int_eq(ret, 0);
     ck_assert_int_eq(mock_wb_patch_init_calls, 1);
     ck_assert_ptr_eq(mock_wb_patch_init_patch, update.hdr + IMAGE_HEADER_SIZE);
     ck_assert_uint_eq(mock_wb_patch_init_psz, delta_sz);
+
+    cleanup_flash();
+}
+END_TEST
+
+/* A failed SWAP staging erase must abort the delta update before the sector
+ * flag advances and before SWAP is copied over the BOOT sector: the patch
+ * base is destroyed in place, so copying an unverified SWAP would corrupt
+ * the firmware with no recovery path. */
+START_TEST (test_delta_swap_erase_failure_aborts_before_boot_copy)
+{
+    struct wolfBoot_image boot, update, swap;
+    uint8_t boot_snapshot[WOLFBOOT_SECTOR_SIZE];
+    uint32_t word;
+    uint32_t delta_sz = 0x00001020;
+    uint32_t delta_base = 1;
+    int ret;
+
+    reset_mock_stats();
+    prepare_flash();
+
+    add_payload(PART_BOOT, 1, TEST_SIZE_SMALL);
+    add_payload(PART_UPDATE, 2, TEST_SIZE_SMALL);
+
+    ext_flash_unlock();
+    word = (4u << 16) | HDR_IMG_DELTA_SIZE;
+    ext_flash_write(WOLFBOOT_PARTITION_UPDATE_ADDRESS + 64,
+        (const uint8_t *)&word, sizeof(word));
+    word = host_to_img_u32(delta_sz);
+    ext_flash_write(WOLFBOOT_PARTITION_UPDATE_ADDRESS + 68,
+        (const uint8_t *)&word, sizeof(word));
+    word = (4u << 16) | HDR_IMG_DELTA_BASE;
+    ext_flash_write(WOLFBOOT_PARTITION_UPDATE_ADDRESS + 72,
+        (const uint8_t *)&word, sizeof(word));
+    word = host_to_img_u32(delta_base);
+    ext_flash_write(WOLFBOOT_PARTITION_UPDATE_ADDRESS + 76,
+        (const uint8_t *)&word, sizeof(word));
+    ext_flash_lock();
+
+    ck_assert_int_eq(wolfBoot_open_image(&boot, PART_BOOT), 0);
+    ck_assert_int_eq(wolfBoot_open_image(&update, PART_UPDATE), 0);
+    memset(&swap, 0, sizeof(swap));
+    swap.part = PART_SWAP;
+    swap.hdr = (void *)(uintptr_t)WOLFBOOT_PARTITION_SWAP_ADDRESS;
+
+    memcpy(boot_snapshot,
+        (void *)(uintptr_t)WOLFBOOT_PARTITION_BOOT_ADDRESS,
+        sizeof(boot_snapshot));
+
+    mock_wb_patch_ret = 64;
+    ext_flash_erase_fail = 1;
+
+    ret = wolfBoot_delta_update(&boot, &update, &swap, 0, 0);
+    ck_assert_int_lt(ret, 0);
+    ck_assert_mem_eq(boot_snapshot,
+        (void *)(uintptr_t)WOLFBOOT_PARTITION_BOOT_ADDRESS,
+        sizeof(boot_snapshot));
+
+    cleanup_flash();
+}
+END_TEST
+
+/* Reject an invalid reconstructed size before committing sector zero. */
+START_TEST (test_delta_invalid_size_preserves_boot)
+{
+    struct wolfBoot_image boot, update, swap;
+    uint8_t boot_snapshot[WOLFBOOT_SECTOR_SIZE];
+    uint8_t flag = SECT_FLAG_NEW;
+    uint8_t trailer_snapshot[WOLFBOOT_SECTOR_SIZE];
+    uint32_t word;
+    uint32_t delta_sz = 0x00001020;
+    uint32_t delta_base = 1;
+    int ret;
+
+    reset_mock_stats();
+    prepare_flash();
+
+    add_payload(PART_BOOT, 1, TEST_SIZE_SMALL);
+    /* Oversized, empty, and truncated before the size word ends. */
+    mock_wb_patch_fw_size = (_i == 1) ? 0 : MAX_UPDATE_SIZE + 1;
+    add_payload(PART_UPDATE, 2, TEST_SIZE_SMALL);
+
+    ext_flash_unlock();
+    word = (4u << 16) | HDR_IMG_DELTA_SIZE;
+    ext_flash_write(WOLFBOOT_PARTITION_UPDATE_ADDRESS + 64,
+        (const uint8_t *)&word, sizeof(word));
+    word = host_to_img_u32(delta_sz);
+    ext_flash_write(WOLFBOOT_PARTITION_UPDATE_ADDRESS + 68,
+        (const uint8_t *)&word, sizeof(word));
+    word = (4u << 16) | HDR_IMG_DELTA_BASE;
+    ext_flash_write(WOLFBOOT_PARTITION_UPDATE_ADDRESS + 72,
+        (const uint8_t *)&word, sizeof(word));
+    word = host_to_img_u32(delta_base);
+    ext_flash_write(WOLFBOOT_PARTITION_UPDATE_ADDRESS + 76,
+        (const uint8_t *)&word, sizeof(word));
+    ext_flash_lock();
+
+    ck_assert_int_eq(wolfBoot_open_image(&boot, PART_BOOT), 0);
+    ck_assert_int_eq(wolfBoot_open_image(&update, PART_UPDATE), 0);
+    memset(&swap, 0, sizeof(swap));
+    swap.part = PART_SWAP;
+    swap.hdr = (void *)(uintptr_t)WOLFBOOT_PARTITION_SWAP_ADDRESS;
+
+    memcpy(boot_snapshot, boot.hdr, sizeof(boot_snapshot));
+    memcpy(trailer_snapshot,
+        (void *)(uintptr_t)(WOLFBOOT_PARTITION_BOOT_ADDRESS +
+            WOLFBOOT_PARTITION_SIZE - WOLFBOOT_SECTOR_SIZE),
+        sizeof(trailer_snapshot));
+
+    mock_wb_patch_ret = (_i == 2) ? IMAGE_HEADER_OFFSET - 1 : 64;
+
+    ret = wolfBoot_delta_update(&boot, &update, &swap, 0, 0);
+    ck_assert_int_lt(ret, 0);
+    ck_assert_mem_eq(boot_snapshot, boot.hdr, sizeof(boot_snapshot));
+    if (wolfBoot_get_update_sector_flag(0, &flag) == 0)
+        ck_assert_uint_eq(flag, SECT_FLAG_NEW);
+    ck_assert_mem_eq(trailer_snapshot,
+        (void *)(uintptr_t)(WOLFBOOT_PARTITION_BOOT_ADDRESS +
+            WOLFBOOT_PARTITION_SIZE - WOLFBOOT_SECTOR_SIZE),
+        sizeof(trailer_snapshot));
+
+    cleanup_flash();
+}
+END_TEST
+
+START_TEST (test_delta_resume_rejects_oversized_swap_header)
+{
+    struct wolfBoot_image boot, update, swap;
+    uint8_t snapshot[WOLFBOOT_SECTOR_SIZE];
+    uint8_t flag;
+
+    prepare_inverse_delta_update(&boot, &update, &swap, 2, 2, 1,
+        0x1020, 0x2040);
+    memcpy(snapshot, boot.hdr, sizeof(snapshot));
+    ext_flash_unlock();
+    ck_assert_int_eq(ext_flash_write(WOLFBOOT_PARTITION_SWAP_ADDRESS, snapshot,
+        sizeof(snapshot)), 0);
+    ext_flash_write_le32(WOLFBOOT_PARTITION_SWAP_ADDRESS + WOLFBOOT_HDR_U32_SZ,
+        MAX_UPDATE_SIZE + 1);
+    ext_flash_lock();
+    update_flags_unlock();
+    wolfBoot_set_update_sector_flag(0, SECT_FLAG_SWAPPING);
+    update_flags_lock();
+
+    ck_assert_int_lt(wolfBoot_delta_update(&boot, &update, &swap, 1, 1), 0);
+    ck_assert_mem_eq(snapshot, boot.hdr, sizeof(snapshot));
+    ck_assert_int_eq(wolfBoot_get_update_sector_flag(0, &flag), 0);
+    ck_assert_uint_eq(flag, SECT_FLAG_SWAPPING);
+    cleanup_flash();
+}
+END_TEST
+
+START_TEST (test_delta_resume_with_erased_boot_header)
+{
+    struct wolfBoot_image boot, update, swap;
+    uint8_t *boot_hdr = (uint8_t *)(uintptr_t)WOLFBOOT_PARTITION_BOOT_ADDRESS;
+    uint32_t expected_sectors;
+    uint32_t expected_calls;
+
+    prepare_inverse_delta_update(&boot, &update, &swap, 2, 2, 1,
+        0x1020, 0x2040);
+
+    /* A cut during the BOOT copy leaves SWAP populated and BOOT erased. */
+    ext_flash_unlock();
+    ck_assert_int_eq(ext_flash_write(WOLFBOOT_PARTITION_SWAP_ADDRESS, boot_hdr,
+        WOLFBOOT_SECTOR_SIZE), 0);
+    ext_flash_lock();
+    hal_flash_unlock();
+    ck_assert_int_eq(hal_flash_erase(WOLFBOOT_PARTITION_BOOT_ADDRESS,
+        WOLFBOOT_SECTOR_SIZE), 0);
+    hal_flash_lock();
+    update_flags_unlock();
+    wolfBoot_set_update_sector_flag(0, SECT_FLAG_SWAPPING);
+    update_flags_lock();
+
+    ck_assert_int_eq(wolfBoot_open_image(&boot, PART_BOOT), -1);
+    ck_assert_int_eq(wolfBoot_delta_update(&boot, &update, &swap, 1, 1), 0);
+    ck_assert_uint_eq(wolfBoot_image_size(boot_hdr), TEST_SIZE_SMALL);
+    expected_sectors = (TEST_SIZE_SMALL + IMAGE_HEADER_SIZE +
+        WOLFBOOT_SECTOR_SIZE - 1) / WOLFBOOT_SECTOR_SIZE;
+    expected_calls = expected_sectors *
+        ((WOLFBOOT_SECTOR_SIZE + mock_wb_patch_ret - 1) /
+         mock_wb_patch_ret);
+    ck_assert_uint_eq(mock_wb_patch_calls, expected_calls);
+
+    cleanup_flash();
+}
+END_TEST
+
+/* Same contract for the staging write on the non-encrypted path: a failed
+ * program of the SWAP sector must abort before the flag advances and before
+ * SWAP is copied over the BOOT sector. */
+START_TEST (test_delta_swap_write_failure_aborts_before_boot_copy)
+{
+    struct wolfBoot_image boot, update, swap;
+    uint8_t boot_snapshot[WOLFBOOT_SECTOR_SIZE];
+    uint32_t word;
+    uint32_t delta_sz = 0x00001020;
+    uint32_t delta_base = 1;
+    int ret;
+
+    reset_mock_stats();
+    prepare_flash();
+
+    add_payload(PART_BOOT, 1, TEST_SIZE_SMALL);
+    add_payload(PART_UPDATE, 2, TEST_SIZE_SMALL);
+
+    ext_flash_unlock();
+    word = (4u << 16) | HDR_IMG_DELTA_SIZE;
+    ext_flash_write(WOLFBOOT_PARTITION_UPDATE_ADDRESS + 64,
+        (const uint8_t *)&word, sizeof(word));
+    word = host_to_img_u32(delta_sz);
+    ext_flash_write(WOLFBOOT_PARTITION_UPDATE_ADDRESS + 68,
+        (const uint8_t *)&word, sizeof(word));
+    word = (4u << 16) | HDR_IMG_DELTA_BASE;
+    ext_flash_write(WOLFBOOT_PARTITION_UPDATE_ADDRESS + 72,
+        (const uint8_t *)&word, sizeof(word));
+    word = host_to_img_u32(delta_base);
+    ext_flash_write(WOLFBOOT_PARTITION_UPDATE_ADDRESS + 76,
+        (const uint8_t *)&word, sizeof(word));
+    ext_flash_lock();
+
+    ck_assert_int_eq(wolfBoot_open_image(&boot, PART_BOOT), 0);
+    ck_assert_int_eq(wolfBoot_open_image(&update, PART_UPDATE), 0);
+    memset(&swap, 0, sizeof(swap));
+    swap.part = PART_SWAP;
+    swap.hdr = (void *)(uintptr_t)WOLFBOOT_PARTITION_SWAP_ADDRESS;
+
+    memcpy(boot_snapshot,
+        (void *)(uintptr_t)WOLFBOOT_PARTITION_BOOT_ADDRESS,
+        sizeof(boot_snapshot));
+
+    mock_wb_patch_ret = 64;
+    ext_flash_write_fail = 1;
+
+    ret = wolfBoot_delta_update(&boot, &update, &swap, 0, 0);
+    ck_assert_int_lt(ret, 0);
+    ck_assert_mem_eq(boot_snapshot,
+        (void *)(uintptr_t)WOLFBOOT_PARTITION_BOOT_ADDRESS,
+        sizeof(boot_snapshot));
 
     cleanup_flash();
 }
@@ -3355,6 +3692,8 @@ Suite *wolfboot_suite(void)
 #ifdef DELTA_UPDATES
     TCase *delta_zero_size = tcase_create("Delta zero size");
     TCase *delta_base_version = tcase_create("Delta base version check");
+    TCase *delta_staging_failure = tcase_create("Delta staging failure");
+    TCase *delta_size_bound = tcase_create("Delta size bound");
 #endif
 #ifdef RAM_CODE
     TCase *self_update_sameversion = tcase_create("Self update same version erased");
@@ -3375,8 +3714,13 @@ Suite *wolfboot_suite(void)
 #ifdef EXT_ENCRYPTED
     tcase_add_test(fallback_verify, test_fallback_image_verification_rejects_corruption);
     tcase_add_test(fallback_verify, test_fallback_iv_image_roundtrips);
-    tcase_add_test(fallback_verify, test_final_swap_propagates_encrypt_key_read_failure);
-    tcase_add_test(fallback_verify, test_final_swap_propagates_encrypt_key_persist_failure);
+#ifdef CUSTOM_ENCRYPT_KEY
+    tcase_add_test(fallback_verify, test_final_swap_custom_key_not_staged);
+#else
+    tcase_add_test(fallback_verify, test_final_swap_key_read_failure);
+    tcase_add_test(fallback_verify, test_final_swap_key_persist_failure);
+#endif
+    tcase_add_test(fallback_verify, test_enc_handoff_wipes_cipher_context);
 #ifdef CUSTOM_ENCRYPT_KEY
     tcase_add_test(fallback_verify, test_boot_success_erases_encrypt_key);
 #endif
@@ -3500,6 +3844,11 @@ Suite *wolfboot_suite(void)
     tcase_add_test(delta_base_version, test_delta_inverse_accepts_when_current_matches_delta_base);
     tcase_add_test(delta_base_version, test_delta_inverse_rejects_when_delta_base_is_newer_than_current);
     tcase_add_test(delta_base_version, test_delta_inverse_rejects_when_versions_do_not_match_any_arm);
+    tcase_add_test(delta_staging_failure, test_delta_swap_erase_failure_aborts_before_boot_copy);
+    tcase_add_test(delta_staging_failure, test_delta_swap_write_failure_aborts_before_boot_copy);
+    tcase_add_loop_test(delta_size_bound, test_delta_invalid_size_preserves_boot, 0, 3);
+    tcase_add_test(delta_size_bound, test_delta_resume_rejects_oversized_swap_header);
+    tcase_add_test(delta_size_bound, test_delta_resume_with_erased_boot_header);
 #endif
 #ifdef RAM_CODE
     tcase_add_test(self_update_sameversion, test_self_update_sameversion_erased);
@@ -3510,8 +3859,13 @@ Suite *wolfboot_suite(void)
 #ifdef EXT_ENCRYPTED
     tcase_add_test(fallback_verify, test_fallback_image_verification_rejects_corruption);
     tcase_add_test(fallback_verify, test_fallback_iv_image_roundtrips);
-    tcase_add_test(fallback_verify, test_final_swap_propagates_encrypt_key_read_failure);
-    tcase_add_test(fallback_verify, test_final_swap_propagates_encrypt_key_persist_failure);
+#ifdef CUSTOM_ENCRYPT_KEY
+    tcase_add_test(fallback_verify, test_final_swap_custom_key_not_staged);
+#else
+    tcase_add_test(fallback_verify, test_final_swap_key_read_failure);
+    tcase_add_test(fallback_verify, test_final_swap_key_persist_failure);
+#endif
+    tcase_add_test(fallback_verify, test_enc_handoff_wipes_cipher_context);
 #ifdef CUSTOM_ENCRYPT_KEY
     tcase_add_test(fallback_verify, test_boot_success_erases_encrypt_key);
 #endif
@@ -3551,6 +3905,8 @@ Suite *wolfboot_suite(void)
 #ifdef DELTA_UPDATES
     suite_add_tcase(s, delta_zero_size);
     suite_add_tcase(s, delta_base_version);
+    suite_add_tcase(s, delta_staging_failure);
+    suite_add_tcase(s, delta_size_bound);
 #endif
 #ifdef RAM_CODE
     suite_add_tcase(s, self_update_sameversion);
@@ -3579,7 +3935,7 @@ int main(int argc, char *argv[])
 #if (NO_FORK == 1)
     srunner_set_fork_status(sr, CK_NOFORK);
 #endif
-    srunner_run_all(sr, CK_NORMAL);
+    srunner_run_all(sr, CK_ENV);
     fails = srunner_ntests_failed(sr);
     srunner_free(sr);
     return fails;

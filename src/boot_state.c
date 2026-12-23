@@ -110,8 +110,10 @@ int boot_state_load(struct boot_state *st)
     return BOOT_STATE_OK;
 }
 
-/* Persist, refreshing the CRC first. Failures are logged but not fatal: losing
- * an audit write must not turn a good image into an unbootable unit. */
+/* Persist, refreshing the CRC first. By default a failed write is only logged,
+ * so losing an audit write does not turn a good image into an unbootable unit;
+ * with WOLFBOOT_ANTI_ROLLBACK_HALT_ON_FAILURE a failed write halts the boot
+ * instead. */
 static void boot_state_save(struct boot_state *st)
 {
     st->magic = BOOT_STATE_MAGIC;

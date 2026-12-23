@@ -23,6 +23,19 @@
 
 #include <x86/fsp/FspCommon.h>
 
+#ifndef FSP_S_PARAM_SIZE
+#define FSP_S_PARAM_SIZE 0xee0
+#endif
+
+extern const uint32_t fsp_s_upd_min_size;
+
+static inline int fsp_s_upd_region_valid(uintptr_t image_size, uint32_t offset,
+    uint32_t size, uint32_t minimum)
+{
+    return size >= minimum && size <= FSP_S_PARAM_SIZE &&
+        offset <= image_size && size <= image_size - offset;
+}
+
 int fsp_info_header_is_ok(struct fsp_info_header *hdr);
 int fsp_get_image_revision(struct fsp_info_header *h, int *build,
                                   int *rev, int *maj, int *min);

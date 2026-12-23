@@ -450,13 +450,12 @@ static uint32_t get_cpuid(uint32_t eax)
 {
     uint32_t ret;
 
-    asm volatile(
-                 "mov %1, %%eax\r\n"
-                 "cpuid\r\n"
-                 "mov %%eax, %0 \r\n"
-                 : "=d"(ret)
-                 : "r" (eax));
-
+    /* Reuse the cpuid() helper from src/x86/common.c: it declares EAX, EBX,
+     * ECX and EDX as clobbered, so the compiler keeps values live across the
+     * instruction (mptable_setup()'s apic_id/apic_ver, and callee-saved RBX
+     * across its callers).  A bare "cpuid" here modified EAX/EBX/ECX without
+     * telling the compiler, which may hold them across the statement. */
+    cpuid(eax, &ret, NULL, NULL, NULL);
     return ret;
 }
 

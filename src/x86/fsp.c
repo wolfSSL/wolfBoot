@@ -32,10 +32,6 @@
 #define FSP_INFO_HEADER_OFFSET 0x94
 #define EFI_SUCCESS 0x0
 
-#ifndef FSP_S_PARAM_SIZE
-#define FSP_S_PARAM_SIZE 0xee0
-#endif
-
 #define PCI_DEVICE_CONTROLLER_TO_PEX 0x6
 
 static uint8_t *_start_fsp_m = (uint8_t*)FSP_M_BASE;
@@ -146,6 +142,8 @@ void fsp_init_silicon(void)
     struct fsp_info_header *fsp_m_hdr;
     struct fsp_info_header *fsp_s_hdr;
     NOTIFY_PHASE_PARAMS param;
+    uintptr_t fsp_s_size;
+    uint32_t cfg_offset, cfg_size;
     uint32_t tmp_ram_exit_off;
     uint32_t silicon_init_off;
     uint32_t notify_phase_off;
@@ -175,15 +173,34 @@ void fsp_init_silicon(void)
 #if defined(WOLFBOOT_FSP_NVS_CACHE) && !defined(BUILD_LOADER_STAGE1)
     fsp_nvs_save();
 #endif
-    memcpy(_fsp_s_base_start, _start_fsp_s, _end_fsp_s - _start_fsp_s);
-    fsp_s_hdr = (struct fsp_info_header*)(_fsp_s_base_start + FSP_INFO_HEADER_OFFSET);
-    silicon_init_off = fsp_s_hdr->FspSiliconInitEntryOffset;
-    if (silicon_init_off == 0) {
-        wolfBoot_printf("temp ram offset wrong");
+    fsp_s_size = (uintptr_t)_end_fsp_s - (uintptr_t)_start_fsp_s;
+    if (fsp_s_size < FSP_INFO_HEADER_OFFSET + sizeof(*fsp_s_hdr)) {
+        wolfBoot_printf("FSP-S image is too small");
         panic();
     }
-    memcpy(silicon_init_parameter, _fsp_s_base_start + fsp_s_hdr->CfgRegionOffset,
-            FSP_S_PARAM_SIZE);
+    fsp_s_hdr = (struct fsp_info_header*)(_start_fsp_s + FSP_INFO_HEADER_OFFSET);
+    if (!fsp_info_header_is_ok(fsp_s_hdr)) {
+        wolfBoot_printf("invalid FSP_INFO_HEADER");
+        panic();
+    }
+    silicon_init_off = fsp_s_hdr->FspSiliconInitEntryOffset;
+    notify_phase_off = fsp_s_hdr->NotifyPhaseEntryOffset;
+    if (silicon_init_off == 0 || silicon_init_off >= fsp_s_size ||
+            notify_phase_off == 0 || notify_phase_off >= fsp_s_size) {
+        wolfBoot_printf("invalid FSP-S entry offset");
+        panic();
+    }
+    /* The platform callback edits fields in a fixed-size UPD structure. */
+    cfg_offset = fsp_s_hdr->CfgRegionOffset;
+    cfg_size = fsp_s_hdr->CfgRegionSize;
+    if (!fsp_s_upd_region_valid(fsp_s_size, cfg_offset, cfg_size,
+            fsp_s_upd_min_size)) {
+        wolfBoot_printf("invalid FSP-S UPD region");
+        panic();
+    }
+    memcpy(_fsp_s_base_start, _start_fsp_s, fsp_s_size);
+    fsp_s_hdr = (struct fsp_info_header*)(_fsp_s_base_start + FSP_INFO_HEADER_OFFSET);
+    memcpy(silicon_init_parameter, _fsp_s_base_start + cfg_offset, cfg_size);
     status = fsp_machine_update_s_parameters(silicon_init_parameter);
     if (status != 0)
         panic();
@@ -210,11 +227,6 @@ void fsp_init_silicon(void)
         panic();
     pci_enum_do();
     pci_dump_config_space();
-    notify_phase_off = fsp_s_hdr->NotifyPhaseEntryOffset;
-    if (notify_phase_off == 0) {
-        wolfBoot_printf("notify_phase offset wrong");
-        panic();
-    }
     notify_phase = _start_fsp_s + notify_phase_off;
     param.Phase = EnumInitPhaseAfterPciEnumeration;
     status = x86_run_fsp_32bit(notify_phase, &param);

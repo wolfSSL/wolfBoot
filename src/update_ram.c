@@ -301,6 +301,22 @@ void* wolfBoot_get_dts_address(void)
 }
 #endif
 
+static void ram_boot_clear_crypto(void)
+{
+#ifdef ENCRYPT_PKCS11
+    pkcs11_crypto_deinit();
+#endif
+#ifdef EXT_ENCRYPTED
+    wolfBoot_encrypt_deinit();
+#endif
+}
+
+static void ram_boot_panic(void)
+{
+    ram_boot_clear_crypto();
+    wolfBoot_panic();
+}
+
 void RAMFUNCTION wolfBoot_start(void)
 {
     int active = -1, ret = 0;
@@ -400,7 +416,7 @@ void RAMFUNCTION wolfBoot_start(void)
     #endif
         if (active < 0) { /* panic if no images available */
             wolfBoot_printf("No valid image found!\n");
-            wolfBoot_panic();
+            ram_boot_panic();
             break;
         }
     #if defined(WOLFBOOT_DUALBOOT) && defined(WOLFBOOT_FIXED_PARTITIONS)
@@ -478,7 +494,7 @@ void RAMFUNCTION wolfBoot_start(void)
         if ((commit_part >= 0) && (active == commit_part)) {
             if ((os_image.sha_ok == 1U) && (os_image.signature_ok == 1U) &&
                     (wolfBoot_apply_confirmed_image(&os_image, 1) != 0)) {
-                wolfBoot_panic();
+                ram_boot_panic();
             }
             commit_part = -1;
             active = trial_part;
@@ -511,7 +527,7 @@ backup_on_failure:
         /* panic if authentication fails and no backup */
         if (!wolfBoot_fallback_is_possible()) {
             wolfBoot_printf("Impossible recovery with fallback.\n");
-            wolfBoot_panic();
+            ram_boot_panic();
             break;
         }
         if (active == PART_BOOT)
@@ -524,7 +540,7 @@ backup_on_failure:
              * boot. */
             wolfBoot_printf(
                 "Both images failed verification; no valid image to boot.\n");
-            wolfBoot_panic();
+            ram_boot_panic();
             break;
         }
         /* Switch to the other partition */
@@ -554,7 +570,7 @@ backup_on_failure:
             (rst == IMG_STATE_SUCCESS);
     #endif
         if (wolfBoot_apply_confirmed_image(&os_image, confirmed) != 0)
-            wolfBoot_panic();
+            ram_boot_panic();
     }
 #endif
 
@@ -740,7 +756,7 @@ backup_on_failure:
         if (fpga != NULL) {
             if (fit_load_fpga(fit, fpga) != 0) {
                 wolfBoot_printf("FIT: FPGA load failed\n");
-                wolfBoot_panic();
+                ram_boot_panic();
             }
         }
 #else
@@ -750,7 +766,7 @@ backup_on_failure:
             void *new_load = fit_load_kernel(fit, kernel, NULL);
             if (new_load == NULL) {
                 wolfBoot_printf("FIT: failed to load kernel '%s'\n", kernel);
-                wolfBoot_panic();
+                ram_boot_panic();
             }
             load_address = new_load;
 #ifdef WOLFBOOT_UBOOT_LEGACY
@@ -869,25 +885,25 @@ backup_on_failure:
         if (dts_addr != NULL) {
             if (dts_size == 0) {
                 wolfBoot_printf("DTB has zero size - rejecting\n");
-                wolfBoot_panic();
+                ram_boot_panic();
             }
             if (dts_digest_present == 1) {
                 if (wolfBoot_verify_dts_digest(dts_digest, dts_addr, dts_size)
                         != 0) {
                     wolfBoot_printf("DTB digest mismatch - rejecting\n");
-                    wolfBoot_panic();
+                    ram_boot_panic();
                 }
                 wolfBoot_printf("DTB digest verified\n");
                 fdt_set_dtb_authenticated(1);
             }
             else if (dts_digest_present < 0) {
                 wolfBoot_printf("Malformed DTB digest TLV - rejecting\n");
-                wolfBoot_panic();
+                ram_boot_panic();
             }
             else {
             #ifdef WOLFBOOT_REQUIRE_SIGNED_DTB
                 wolfBoot_printf("No DTB digest - rejecting\n");
-                wolfBoot_panic();
+                ram_boot_panic();
             #else
                 wolfBoot_printf("Warning: DTB not authenticated (sign --dts)\n");
             #endif
@@ -914,7 +930,7 @@ backup_on_failure:
 #ifdef WOLFBOOT_FIT_RAMDISK_REQUIRED
             /* The initramfs is the only root filesystem this image has. */
             wolfBoot_printf("FIT: the required initrd did not load\n");
-            wolfBoot_panic();
+            ram_boot_panic();
 #else
             wolfBoot_printf("FIT: booting without an initrd\n");
 #endif
@@ -941,9 +957,7 @@ backup_on_failure:
     (void)hal_hsm_server_cleanup();
 #endif
 
-#ifdef ENCRYPT_PKCS11
-    pkcs11_crypto_deinit();
-#endif
+    ram_boot_clear_crypto();
 
 #ifndef TZEN
     if (hal_flash_protect(WOLFBOOT_ORIGIN, BOOTLOADER_PARTITION_SIZE) < 0) {

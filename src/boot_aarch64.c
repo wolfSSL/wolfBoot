@@ -279,26 +279,37 @@ void RAMFUNCTION do_boot(const uint32_t *app_offset)
     }
 #endif
 
-    /* Set application address via x4 */
-    asm volatile("mov x4, %0" : : "r"(app_offset));
-
+    /* Hand the payload ABI registers over in a single asm statement with an
+     * explicit clobber list: independent asm statements are not guaranteed to
+     * stay together, and without clobbers the compiler may place the "r"
+     * operands in x0 through x5 and overwrite the entry point or DTB pointer
+     * before "br x4".  Mirrors the single-statement form the 32-bit path uses
+     * in src/boot_arm32.c. */
 #ifdef MMU
-    /* Move the dts pointer to x5 (as first argument) */
-    asm volatile("mov x5, %0" : : "r"(dts_offset));
+    asm volatile(
+        "mov x4, %0\n"
+        "mov x5, %1\n"
+        "mov x1, xzr\n"
+        "mov x2, xzr\n"
+        "mov x3, xzr\n"
+        "mov x0, x5\n"
+        "br x4\n"
+        :
+        : "r"(app_offset), "r"(dts_offset)
+        : "x0", "x1", "x2", "x3", "x4", "x5", "memory");
 #else
-    asm volatile("mov x5, xzr");
+    asm volatile(
+        "mov x4, %0\n"
+        "mov x5, xzr\n"
+        "mov x1, xzr\n"
+        "mov x2, xzr\n"
+        "mov x3, xzr\n"
+        "mov x0, xzr\n"
+        "br x4\n"
+        :
+        : "r"(app_offset)
+        : "x0", "x1", "x2", "x3", "x4", "x5", "memory");
 #endif
-
-    /* Zero registers x1, x2, x3 */
-    asm volatile("mov x3, xzr");
-    asm volatile("mov x2, xzr");
-    asm volatile("mov x1, xzr");
-
-    /* Move the dts pointer to x0 (as first argument) */
-    asm volatile("mov x0, x5");
-
-    /* Unconditionally jump to app_entry at x4 */
-    asm volatile("br x4");
 #endif /* BOOT_EL1 */
 }
 

@@ -177,8 +177,11 @@ extern int tolower(int c);
      * resistant TFM path. Hardware DICE (WOLFBOOT_DICE_HW) only moves the
      * DICE attestation key to the crypto engine; the secure PSA service
      * still runs software RSA/ECC on keys created or imported through the
-     * IPC, so it needs the hardening too. */
-#   if defined(WOLFCRYPT_SECURE_MODE)
+     * IPC, so it needs the hardening too. TPM seal/keystore builds run
+     * ephemeral ECDH in software to salt parameter-encryption sessions,
+     * so they need the hardened path as well. */
+#   if defined(WOLFCRYPT_SECURE_MODE) || defined(WOLFBOOT_TPM_SEAL) || \
+        defined(WOLFBOOT_TPM_KEYSTORE)
 #       define TFM_TIMING_RESISTANT
 #   else
         /* tfm.c never tests WC_NO_HARDEN, so dropping it alone changes
@@ -645,6 +648,17 @@ extern int tolower(int c);
 
 #if defined(EXT_ENCRYPTED)
 #   define HAVE_PWDBASED
+#endif
+
+/* Secure-mode vault builds (PKCS#11, fwTPM, wolfHSM) run software AES with
+ * a key the non-secure side can drive with chosen plaintext; wolfCrypt's
+ * table-based C AES needs touch-lines to keep key bits out of the cache
+ * timing. PSA already sets this in options.mk; guard the rest so the
+ * hardening cannot regress silently. */
+#if defined(WOLFCRYPT_SECURE_MODE) || defined(SECURE_PKCS11)
+#   ifndef WOLFSSL_AES_TOUCH_LINES
+#       define WOLFSSL_AES_TOUCH_LINES
+#   endif
 #endif
 
 #if defined(SECURE_PKCS11)

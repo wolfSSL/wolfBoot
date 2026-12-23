@@ -79,17 +79,14 @@ void fs_cache_invalidate(void)
     fs_cache_part = -1;
 }
 
-/* ---------------------------------------------------------------------
- * Little-endian accessors
- * --------------------------------------------------------------------- */
-
+/* Return 1 if v is a power of two, 0 otherwise. */
 int fs_is_pow2(uint32_t v)
 {
     return ((v != 0U) && ((v & (v - 1U)) == 0U)) ? 1 : 0;
 }
 
 /* ---------------------------------------------------------------------
- * Bounded disk access
+ * Little-endian accessors
  * --------------------------------------------------------------------- */
 
 uint16_t fs_le16(const uint8_t *p)
@@ -104,6 +101,10 @@ uint32_t fs_le32(const uint8_t *p)
            ((uint32_t)p[2] << 16) |
            ((uint32_t)p[3] << 24);
 }
+
+/* ---------------------------------------------------------------------
+ * Bounded disk access
+ * --------------------------------------------------------------------- */
 
 int fs_disk_read_exact(struct fs_volume *v, uint64_t off, uint32_t len,
                        uint8_t *buf)

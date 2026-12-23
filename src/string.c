@@ -276,7 +276,7 @@ void* memchr(void const *s, int c_in, size_t n)
     }
     return NULL;
 }
-#endif /* !BUILD_LOADER_STAGE1 || (PRINTF_ENABLED && (DEBUG_UART || DEBUG_RTT)) */
+#endif /* !(BUILD_LOADER_STAGE1 && ARCH_PPC) || (PRINTF_ENABLED && (DEBUG_UART || DEBUG_RTT)) || TARGET_same51 */
 
 #if !(defined(BUILD_LOADER_STAGE1) && defined(ARCH_PPC)) || defined(DEBUG_UART) || defined(DEBUG_RTT)
 size_t strlen(const char *s)
@@ -675,7 +675,9 @@ static void log_format(log_write_cb out, void *ctx, const char* fmt,
                     write_num_ll(out, ctx, val, is_neg, 10, zeropad, maxdigits);
                 }
                 else if (islong == 1 || iszl) {
-                    /* %ld / %lu / %zd / %zu: long is 64-bit here */
+                    /* %ld / %lu / %zd / %zu: consume at the natural width of long
+                     * (32-bit on PPC32 and opt-in 32-bit builds, 64-bit elsewhere)
+                     * and widen to 64 bits for the printer */
                     int is_neg = 0;
                     unsigned long long val;
                     if (*fmtp != 'u') {

@@ -146,7 +146,8 @@ struct fs_volume {
  * metadata walk rather than one walk per read. */
 struct fs_file {
     struct fs_volume *vol;
-    uint64_t size;        /* validated <= partition size and <= max_size */
+    uint64_t size;        /* RAW uses the partition size. FAT32 and ext4
+                             check the logical file size against max_size. */
     uint64_t cur_off;     /* file offset at which the cursor position begins */
     uint32_t first_clus;  /* FAT32: first cluster of the file */
     uint32_t cur_clus;    /* FAT32: cluster covering cur_off */
@@ -171,7 +172,9 @@ int fs_mount(struct fs_volume *vol, int drv, int part);
  *
  * @param max_size Upper bound on file size. The filesystem-reported size is
  *                 attacker-controlled and is checked against this before it
- *                 drives any I/O.
+ *                 drives any I/O. FS_TYPE_RAW does not apply max_size (the
+ *                 whole partition is the file); callers must bound RAW
+ *                 payloads themselves.
  */
 int fs_open(struct fs_volume *vol, struct fs_file *f, const char *path,
             uint64_t max_size);
@@ -207,12 +210,13 @@ int fs_label_eq(struct fs_volume *vol, const char *label);
  * (src/fat32.c, src/ext4.c). Not intended for use outside this layer.
  * --------------------------------------------------------------------- */
 
-/* Byte-wise little-endian accessors. Used in preference to casting packed
- * structs onto a sector buffer, which is only correct on little-endian
- * targets and trips -Wextra on packed-member address-taking. */
+/* Return 1 if v is a power of two, 0 otherwise. */
 int fs_is_pow2(uint32_t v);
 
-/* Deliberately out-of-line, unlike the inline readers in gpt.h. The parsers
+/* Byte-wise little-endian accessors. Used in preference to casting packed
+ * structs onto a sector buffer, which is only correct on little-endian
+ * targets and trips -Wextra on packed-member address-taking.
+ * Deliberately out-of-line, unlike the inline readers in gpt.h. The parsers
  * call these about fifty times between them, and inlining every site costs
  * more code than the calls do. gpt.c and disk.c have only a handful of sites
  * each, so the inline form is the right trade there. */

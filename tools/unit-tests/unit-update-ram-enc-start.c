@@ -172,11 +172,36 @@ int hal_flash_protect(haladdr_t address, int len)
     return 0;
 }
 
-static void prepare_flash(void)
+/* Provision the test key/nonce: key[i] = i + 1, nonce[i] = 0xA0 + i.
+ * The handoff wipes the key material out of .bss, so a simulated second
+ * boot re-provisions it the way a fresh boot would. */
+static void set_test_encrypt_key(void)
 {
     uint8_t key[ENCRYPT_KEY_SIZE];
     uint8_t nonce[ENCRYPT_NONCE_SIZE];
     unsigned int i;
+
+    for (i = 0; i < ENCRYPT_KEY_SIZE; i++)
+        key[i] = (uint8_t)(i + 1);
+    for (i = 0; i < ENCRYPT_NONCE_SIZE; i++)
+        nonce[i] = (uint8_t)(0xA0 + i);
+    ck_assert_int_eq(wolfBoot_set_encrypt_key(key, nonce), 0);
+}
+
+static int buf_is_zero(const uint8_t *buf, size_t len)
+{
+    size_t i;
+
+    for (i = 0; i < len; i++) {
+        if (buf[i] != 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void prepare_flash(void)
+{
     int ret;
 
     ret = mmap_file("/tmp/wolfboot-unit-ext-file.bin",
@@ -194,12 +219,8 @@ static void prepare_flash(void)
             WOLFBOOT_PARTITION_SIZE + IMAGE_HEADER_SIZE);
     ext_flash_lock();
 
-    for (i = 0; i < ENCRYPT_KEY_SIZE; i++)
-        key[i] = (uint8_t)(i + 1);
-    for (i = 0; i < ENCRYPT_NONCE_SIZE; i++)
-        nonce[i] = (uint8_t)(0xA0 + i);
+    set_test_encrypt_key();
     encrypt_initialized = 0;
-    ck_assert_int_eq(wolfBoot_set_encrypt_key(key, nonce), 0);
     ck_assert_int_eq(crypto_init(), 0);
 
     wolfBoot_panicked = 0;
@@ -307,11 +328,17 @@ START_TEST(test_enc_ext_start_tampered_rejected)
     add_enc_payload(PART_BOOT, 1);
     tamper_flash(PART_BOOT, IMAGE_HEADER_SIZE + 100);
 
+    ck_assert_int_eq(encrypt_initialized, 1);
+    ck_assert(!buf_is_zero((const uint8_t *)&chacha, sizeof(chacha)));
     wolfBoot_start();
 
     ck_assert_int_eq(wolfBoot_staged_ok, 0);
     ck_assert_int_ne(wolfBoot_panicked, 0);
     ck_assert_int_eq(mock_bad_reads, 0);
+    ck_assert_int_eq(encrypt_initialized, 0);
+    ck_assert(buf_is_zero((const uint8_t *)&chacha, sizeof(chacha)));
+    ck_assert(buf_is_zero(encrypt_iv_nonce, sizeof(encrypt_iv_nonce)));
+    ck_assert(buf_is_zero(ENCRYPT_KEY, sizeof(ENCRYPT_KEY)));
     cleanup_flash();
 }
 END_TEST
@@ -351,7 +378,9 @@ START_TEST(test_enc_ext_start_boots_again_after_confirm)
     ck_assert_int_eq(wolfBoot_get_partition_state(PART_BOOT, &st), 0);
     ck_assert_uint_eq(st, IMG_STATE_SUCCESS);
 
-    /* Next boot: the cipher is set up again from the stored key */
+    /* The handoff wiped the key material out of .bss (that is the
+     * point): a fresh boot re-provisions it. */
+    set_test_encrypt_key();
     encrypt_initialized = 0;
     memset(wolfboot_ram, 0, sizeof(wolfboot_ram));
     wolfBoot_start();
@@ -365,6 +394,32 @@ START_TEST(test_enc_ext_start_boots_again_after_confirm)
 }
 END_TEST
 
+START_TEST(test_enc_ext_start_wipes_cipher_context)
+{
+    prepare_flash();
+    add_enc_payload(PART_BOOT, 1);
+
+    /* prepare_flash() keyed the ChaCha context: the key-equivalent
+     * state is live before the handoff. */
+    ck_assert_int_eq(encrypt_initialized, 1);
+    ck_assert(!buf_is_zero((const uint8_t *)&chacha, sizeof(chacha)));
+    ck_assert(!buf_is_zero(ENCRYPT_KEY, sizeof(ENCRYPT_KEY)));
+    ck_assert(!buf_is_zero(encrypt_iv_nonce, sizeof(encrypt_iv_nonce)));
+
+    wolfBoot_start();
+    ck_assert_int_eq(wolfBoot_staged_ok, 1);
+
+    /* The handoff must leave no key-equivalent state in .bss: from
+     * this point on the booted OS owns all of DDR. */
+    ck_assert_int_eq(encrypt_initialized, 0);
+    ck_assert(buf_is_zero((const uint8_t *)&chacha, sizeof(chacha)));
+    ck_assert(buf_is_zero(encrypt_iv_nonce, sizeof(encrypt_iv_nonce)));
+    ck_assert(buf_is_zero(ENCRYPT_KEY, sizeof(ENCRYPT_KEY)));
+
+    cleanup_flash();
+}
+END_TEST
+
 Suite *wolfboot_suite(void)
 {
     Suite *s = suite_create("wolfboot-ram-decrypt-start");
@@ -374,6 +429,7 @@ Suite *wolfboot_suite(void)
     tcase_add_test(tc, test_enc_ext_start_tampered_rejected);
     tcase_add_test(tc, test_enc_ext_start_tampered_update_falls_back);
     tcase_add_test(tc, test_enc_ext_start_boots_again_after_confirm);
+    tcase_add_test(tc, test_enc_ext_start_wipes_cipher_context);
     tcase_set_timeout(tc, 5);
     suite_add_tcase(s, tc);
     return s;
@@ -390,7 +446,7 @@ int main(int argc, char *argv[])
     s = wolfboot_suite();
     sr = srunner_create(s);
     srunner_set_fork_status(sr, CK_NOFORK);
-    srunner_run_all(sr, CK_NORMAL);
+    srunner_run_all(sr, CK_ENV);
     fails = srunner_ntests_failed(sr);
     srunner_free(sr);
     return fails;

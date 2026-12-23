@@ -1665,7 +1665,7 @@ int RAMFUNCTION wolfBoot_set_partition_state(uint8_t part, uint8_t newst)
  *
  * @param[in] sector Sector number.
  * @param[in] newflag Nibble (4-bits) for sector flag
- * @return 0 on success, -1 on failure.
+ * @return Always 0; this function does not report failures.
  */
 int RAMFUNCTION wolfBoot_set_update_sector_flag(uint16_t sector,
     uint8_t newflag)
@@ -1719,8 +1719,8 @@ int RAMFUNCTION wolfBoot_get_partition_state(uint8_t part, uint8_t *st)
  *
  * This function retrieves the sector flag for update partition.
  *
- * User may override this is function for cases where the update partition
- * flags are not at the end of partition
+ * To use a different flag location, build with CUSTOM_PARTITION_TRAILER and
+ * provide get_trailer_at(), set_trailer_at() and set_partition_magic().
  *
  * @param[in] sector Sector number.
  * @param[out] flag Nibble (4-bits) for sector flags
@@ -1801,10 +1801,15 @@ void RAMFUNCTION wolfBoot_erase_partition(uint8_t part)
  * @brief Update trigger function.
  *
  * This function sets the update partition state to "IMG_STATE_UPDATING".
- * If the FLAGS_HOME macro is defined, it erases the last sector of the update
- * partition before updating the partition state. It also checks FLAGS_UPDATE_EXT
- * and calls the appropriate flash unlock and lock functions before
- * updating the partition state.
+ * In the fixed-trailer builds the sector holding the update-partition
+ * flags is always erased before the state write (NVM_FLASH_WRITEONCE
+ * selects its fresh sector from the erased flags, FLAGS_INVERT because
+ * the fill byte may not match): FLAGS_HOME only moves that sector into
+ * the BOOT partition's flag region and adjusts the in-cache write offset,
+ * it does not gate the erase. NVM_FLASH_JOURNAL clears its own log sectors
+ * and CUSTOM_PARTITION_TRAILER shares no sector with the image, so those
+ * builds erase nothing here. It also checks FLAGS_UPDATE_EXT and calls the
+ * appropriate flash unlock and lock functions around the state update.
  */
 void RAMFUNCTION wolfBoot_update_trigger(void)
 {
@@ -2689,8 +2694,9 @@ uint32_t wolfBoot_get_blob_diffbase_version(uint8_t *blob)
  *
  * @param part The partition to get the image pointer for.
  *
- * @return uint8_t* Pointer to the image in the specified partition, or
- * NULL if the partition is invalid or empty.
+ * @return Pointer to the start of the image slot (or to the cached header
+ * copy for external partitions). The partition contents are not checked;
+ * an unrecognised partition yields address 0x0.
  *
  */
 #ifdef NVM_FLASH_ECC
@@ -3751,25 +3757,22 @@ int pkcs11_crypto_init(void)
 
 void pkcs11_crypto_set_iv(uint8_t *nonce, uint32_t iv_ctr)
 {
-    CK_RV ret;
     uint8_t buf[ENCRYPT_BLOCK_SIZE];
     CK_ULONG buf_len = sizeof(buf);
 
+    /* Finalize the previous operation, then always fall through to rebuild
+     * the CTR counter block below.  Returning early on a failed final would
+     * leave the prior counter in pkcs11_params.cb and reuse its keystream
+     * for data at a different flash offset. */
     if (pkcs11_enc_initialized) {
-        ret = pkcs11_function_list->C_EncryptFinal(pkcs11_session, buf,
+        (void)pkcs11_function_list->C_EncryptFinal(pkcs11_session, buf,
                 &buf_len);
         pkcs11_enc_initialized = 0;
-        if (ret != CKR_OK) {
-            return;
-        }
     }
     else if (pkcs11_dec_initialized) {
-        ret = pkcs11_function_list->C_DecryptFinal(pkcs11_session, buf,
+        (void)pkcs11_function_list->C_DecryptFinal(pkcs11_session, buf,
                 &buf_len);
         pkcs11_dec_initialized = 0;
-        if (ret != CKR_OK) {
-            return;
-        }
     }
 
 #if ENCRYPT_PKCS11_MECHANISM == CKM_AES_CTR
@@ -3899,6 +3902,36 @@ void pkcs11_crypto_deinit(void)
 }
 
 #endif
+
+#if defined(EXT_ENCRYPTED) && (defined(__WOLFBOOT) || defined(UNIT_TEST) || defined(MMU))
+/* Wipe the expanded firmware encryption key material out of the global
+ * cipher contexts and the key buffer.  The RAM-boot handoff gives the
+ * booted OS ownership of all of DDR, including wolfBoot's .bss: an
+ * expanded AES schedule or ChaCha state is key-equivalent, so it must
+ * not survive into the OS.  Call once after the last decryption and
+ * before hal_prepare_boot()/do_boot(). */
+void wolfBoot_encrypt_deinit(void)
+{
+#if defined(ENCRYPT_WITH_CHACHA)
+    ForceZero(&chacha, sizeof(chacha));
+#elif defined(ENCRYPT_WITH_SM4)
+    wc_Sm4Free(&sm4_enc);
+    wc_Sm4Free(&sm4_dec);
+    ForceZero(&sm4_enc, sizeof(sm4_enc));
+    ForceZero(&sm4_dec, sizeof(sm4_dec));
+#elif defined(ENCRYPT_WITH_AES128) || defined(ENCRYPT_WITH_AES256)
+    wc_AesFree(&aes_enc);
+    wc_AesFree(&aes_dec);
+    ForceZero(&aes_enc, sizeof(aes_enc));
+    ForceZero(&aes_dec, sizeof(aes_dec));
+#endif
+    ForceZero(encrypt_iv_nonce, sizeof(encrypt_iv_nonce));
+#if defined(MMU) && !defined(CUSTOM_ENCRYPT_KEY)
+    ForceZero(ENCRYPT_KEY, sizeof(ENCRYPT_KEY));
+#endif
+    encrypt_initialized = 0;
+}
+#endif /* EXT_ENCRYPTED && (__WOLFBOOT || UNIT_TEST || MMU) */
 
 /**
  * @brief Determine the partition address type.
@@ -4032,7 +4065,9 @@ int RAMFUNCTION ext_flash_encrypt_write(uintptr_t address, const uint8_t *data,
          * can be patched as plaintext and re-encrypted. Re-encrypting the
          * ciphertext as-is would double-XOR the untouched bytes and store
          * them in plaintext. */
-        crypto_decrypt(enc_block, block, ENCRYPT_BLOCK_SIZE);
+        ret = crypto_decrypt(enc_block, block, ENCRYPT_BLOCK_SIZE);
+        if (ret < 0)
+            goto exit;
         XMEMCPY(block, enc_block, ENCRYPT_BLOCK_SIZE);
         XMEMCPY(block + row_offset, data, step);
         /* The decrypt above consumed keystream on backends that share one
@@ -4040,7 +4075,9 @@ int RAMFUNCTION ext_flash_encrypt_write(uintptr_t address, const uint8_t *data,
          * this block before re-encrypting. */
         encrypt_iv_offset = iv_offset_at_entry;
         wolfBoot_crypto_set_iv(encrypt_iv_nonce, iv_counter);
-        crypto_encrypt(enc_block, block, ENCRYPT_BLOCK_SIZE);
+        ret = crypto_encrypt(enc_block, block, ENCRYPT_BLOCK_SIZE);
+        if (ret < 0)
+            goto exit;
         ret = ext_flash_write(row_address, enc_block, ENCRYPT_BLOCK_SIZE);
         if (ret < 0)
             goto exit;
@@ -4061,8 +4098,10 @@ int RAMFUNCTION ext_flash_encrypt_write(uintptr_t address, const uint8_t *data,
             chunk = (int)ENCRYPT_STAGE_SIZE;
         for (i = 0; i < chunk / ENCRYPT_BLOCK_SIZE; i++) {
             XMEMCPY(block, data + (ENCRYPT_BLOCK_SIZE * i), ENCRYPT_BLOCK_SIZE);
-            crypto_encrypt(ENCRYPT_CACHE + (ENCRYPT_BLOCK_SIZE * i), block,
-                ENCRYPT_BLOCK_SIZE);
+            ret = crypto_encrypt(ENCRYPT_CACHE + (ENCRYPT_BLOCK_SIZE * i),
+                block, ENCRYPT_BLOCK_SIZE);
+            if (ret < 0)
+                goto exit;
         }
         ret = ext_flash_write(address, ENCRYPT_CACHE, chunk);
         if (ret < 0)
@@ -4091,12 +4130,16 @@ int RAMFUNCTION ext_flash_encrypt_write(uintptr_t address, const uint8_t *data,
          * tail bytes survive the re-encryption. */
         encrypt_iv_offset = iv_offset_at_entry;
         wolfBoot_crypto_set_iv(encrypt_iv_nonce, tail_iv_counter);
-        crypto_decrypt(enc_block, block, ENCRYPT_BLOCK_SIZE);
+        ret = crypto_decrypt(enc_block, block, ENCRYPT_BLOCK_SIZE);
+        if (ret < 0)
+            goto exit;
         XMEMCPY(block, enc_block, ENCRYPT_BLOCK_SIZE);
         XMEMCPY(block, data, step);
         encrypt_iv_offset = iv_offset_at_entry;
         wolfBoot_crypto_set_iv(encrypt_iv_nonce, tail_iv_counter);
-        crypto_encrypt(enc_block, block, ENCRYPT_BLOCK_SIZE);
+        ret = crypto_encrypt(enc_block, block, ENCRYPT_BLOCK_SIZE);
+        if (ret < 0)
+            goto exit;
         ret = ext_flash_write(address, enc_block, ENCRYPT_BLOCK_SIZE);
     }
 

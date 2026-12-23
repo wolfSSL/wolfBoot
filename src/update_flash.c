@@ -50,6 +50,10 @@
 /* Bytes at the end of each partition that hold the trailer */
 #define TRAILER_LEN (WOLFBOOT_TRAILER_SECTORS * WOLFBOOT_SECTOR_SIZE)
 
+/* Max firmware size: partition must hold header + fw + trailer sector(s) */
+#define MAX_UPDATE_SIZE (size_t)((WOLFBOOT_PARTITION_SIZE - \
+    IMAGE_HEADER_SIZE - TRAILER_LEN))
+
 #ifdef NVM_FLASH_JOURNAL
 /* The journal clears its own sectors, so a cut cannot damage the log */
 #define wb_trailer_clear(img, part) wolfBoot_clear_trailer(part)
@@ -740,15 +744,17 @@ static int RAMFUNCTION wolfBoot_swap_was_rollback(int resume, int from_swap)
  * This function handles the final phase of the three-way swap update process.
  * It ensures that the update is atomic and power-fail safe by:
  * 1. Saving the sector at tmpBootPos (staging sector) to the swap area
- * 2. Setting a magic trailer value to mark the swap as in progress
+ * 2. With the default encrypted key store, writing the key, nonce and
+ *    WOLFBOOT_MAGIC_TRAIL into the staging sector to mark the swap as in
+ *    progress. All builds record progress in UPDATE as IMG_STATE_FINAL_FLAGS.
  * 3. Erasing the last sector(s) of the boot partition (where partition state is stored)
  * 4. Restoring the saved staging sector from swap back to boot
  * 5. Setting the boot partition state to TESTING, or SUCCESS after a rollback
  * 6. Erasing the last sector(s) of the update partition
  *
  * The staging sector (tmpBootPos) is positioned right before the final sectors
- * that will be erased. This sector is preserved and used to store a magic trailer
- * that indicates a swap operation is in progress.
+ * that will be erased. The default encrypted key store uses this sector
+ * to hold the magic trailer during the swap.
  *
  * The function can be called in two modes:
  * - Normal mode (resume=0): Initiates the swap and erase process
@@ -845,7 +851,15 @@ static int RAMFUNCTION wolfBoot_swap_and_final_erase(int resume, int rollback)
         /* Mark update as being in final swap phase to allow resumption if power fails */
         wolfBoot_set_partition_state(PART_UPDATE, IMG_STATE_FINAL_FLAGS);
     }
-#ifdef EXT_ENCRYPTED
+/* Under CUSTOM_ENCRYPT_KEY the key lives in the provider, not in the BOOT
+ * flash trailer: wb_trailer_clear() does not touch it, so the
+ * backup/restore round-trip is unnecessary.  Staging the provider's key
+ * in plaintext in general BOOT flash would defeat the protected store,
+ * and a read-only provider (one whose wolfBoot_set_encrypt_key always
+ * fails, like the in-tree SNVM) would break every update and leave the
+ * staged key in flash across reboots.  Skip both halves of the
+ * round-trip in that configuration. */
+#if defined(EXT_ENCRYPTED) && !defined(CUSTOM_ENCRYPT_KEY)
     wolfBoot_printf("In function wolfBoot_final_swap: swapDone = %d\n", swapDone);
     if (swapDone == 0) {
         /* For encrypted images: Get the encryption key and IV */
@@ -882,11 +896,13 @@ static int RAMFUNCTION wolfBoot_swap_and_final_erase(int resume, int rollback)
         return ret;
     }
 
-#ifdef EXT_ENCRYPTED
-    /* Initialize encryption with the saved key. The default backend
-     * manages the internal flash lock itself around the key write (it ends
-     * with the flash locked), so call it with the flash locked and re-unlock
-     * afterwards for the remaining writes. */
+#if defined(EXT_ENCRYPTED) && !defined(CUSTOM_ENCRYPT_KEY)
+    /* Initialize encryption with the saved key.  Only the default backend
+     * needs this: under CUSTOM_ENCRYPT_KEY the provider holds the key
+     * across the trailer clear (see the staging block above).  The default
+     * backend manages the internal flash lock itself around the key write
+     * (it ends with the flash locked), so call it with the flash locked
+     * and re-unlock afterwards for the remaining writes. */
     hal_flash_lock();
     ret = wolfBoot_set_encrypt_key((uint8_t*)tmpBuffer,
         (uint8_t*)&tmpBuffer[ENCRYPT_KEY_SIZE / sizeof(uint32_t)]);
@@ -1033,6 +1049,11 @@ static inline uint32_t wb_delta_im2n(uint32_t val)
 #endif
 }
 
+static int delta_size_valid(uint32_t size)
+{
+    return size != 0 && size <= MAX_UPDATE_SIZE;
+}
+
 static int wolfBoot_delta_update(struct wolfBoot_image *boot,
     struct wolfBoot_image *update, struct wolfBoot_image *swap, int inverse,
     int resume)
@@ -1041,12 +1062,13 @@ static int wolfBoot_delta_update(struct wolfBoot_image *boot,
     int ret;
     int copy_ret;
     uint8_t flag;
-    uint8_t delta_blk[DELTA_BLOCK_SIZE];
+    uint8_t delta_blk[DELTA_BLOCK_SIZE] XALIGNED_STACK(4);
     uint32_t *img_offset;
     uint32_t *img_size;
     uint32_t delta_img_offset = 0;
     uint32_t delta_img_size = 0;
     uint32_t total_size;
+    uint32_t base_size;
     WB_PATCH_CTX ctx;
     uint32_t cur_v, upd_v, delta_base_v;
 #ifdef EXT_ENCRYPTED
@@ -1059,18 +1081,20 @@ static int wolfBoot_delta_update(struct wolfBoot_image *boot,
     uint16_t base_hash_sz;
     uint8_t *base_hash;
 
-    if (boot->fw_size == 0) {
+    base_size = boot->fw_size;
+    if (base_size == 0) {
         if ((boot->hdr != NULL) &&
                 (*((uint32_t *)boot->hdr) != WOLFBOOT_MAGIC)) {
             /* Resume after powerfail can leave the boot header erased. */
             boot->fw_size = WOLFBOOT_PARTITION_SIZE - IMAGE_HEADER_SIZE;
+            base_size = MAX_UPDATE_SIZE;
         } else {
             return -1;
         }
     }
 
     /* Use biggest size for the swap */
-    total_size = boot->fw_size + IMAGE_HEADER_SIZE;
+    total_size = base_size + IMAGE_HEADER_SIZE;
     if ((update->fw_size + IMAGE_HEADER_SIZE) > total_size)
             total_size = update->fw_size + IMAGE_HEADER_SIZE;
 
@@ -1167,9 +1191,20 @@ static int wolfBoot_delta_update(struct wolfBoot_image *boot,
         if ((wolfBoot_get_update_sector_flag(sector, &flag) != 0) ||
                 (flag == SECT_FLAG_NEW)) {
             uint32_t len = 0;
-            wb_flash_erase(swap, 0, WOLFBOOT_SECTOR_SIZE);
+            if (wb_flash_erase(swap, 0, WOLFBOOT_SECTOR_SIZE) < 0) {
+                ret = -1;
+                goto out;
+            }
             while (len < WOLFBOOT_SECTOR_SIZE) {
                 ret = wb_patch(&ctx, delta_blk, DELTA_BLOCK_SIZE);
+                /* Reject a truncated or oversized first block before
+                 * marking SWAP ready or touching the installed image. */
+                if (sector == 0 && len == 0 &&
+                        (ret < (int)IMAGE_HEADER_OFFSET ||
+                         !delta_size_valid(wolfBoot_image_size(delta_blk)))) {
+                    ret = -1;
+                    goto out;
+                }
                 if (ret > 0) {
 #ifdef EXT_ENCRYPTED
                     uint32_t iv_counter = sector * WOLFBOOT_SECTOR_SIZE + len;
@@ -1190,7 +1225,12 @@ static int wolfBoot_delta_update(struct wolfBoot_image *boot,
                         goto out;
                     }
 #else
-                    wb_flash_write(swap, len, delta_blk, ret);
+                    int wr_ret;
+                    wr_ret = wb_flash_write(swap, len, delta_blk, ret);
+                    if (wr_ret < 0) {
+                        ret = wr_ret;
+                        goto out;
+                    }
 #endif
                     len += ret;
                 } else if (ret == 0) {
@@ -1201,10 +1241,32 @@ static int wolfBoot_delta_update(struct wolfBoot_image *boot,
             flag = SECT_FLAG_SWAPPING;
             wolfBoot_set_update_sector_flag(sector, flag);
         } else {
-            /* Consume one sector off the patched image
-             * when resuming an interrupted patch
-             */
             uint32_t len = 0;
+            /* On resume BOOT may already be erased. Validate the actual
+             * staged header, not output replayed from the damaged base. */
+            if (sector == 0 && flag == SECT_FLAG_SWAPPING) {
+                uint8_t hdr[IMAGE_HEADER_OFFSET] XALIGNED_STACK(4);
+                ret = -1;
+#ifdef NVM_FLASH_ECC
+                if (wb_flash_is_erased(swap, 0, sizeof(hdr)) != 0)
+                    goto out;
+#endif
+#if defined(EXT_FLASH) && PARTN_IS_EXT(PART_SWAP)
+#ifdef EXT_ENCRYPTED
+                if (wolfBoot_initialize_encryption() < 0)
+                    goto out;
+                wolfBoot_crypto_set_iv(nonce, 0);
+#endif
+                if (ext_flash_check_read((uintptr_t)swap->hdr, hdr,
+                        sizeof(hdr)) != (int)sizeof(hdr))
+                    goto out;
+#else
+                memcpy(hdr, swap->hdr, sizeof(hdr));
+#endif
+                if (!delta_size_valid(wolfBoot_image_size(hdr)))
+                    goto out;
+            }
+            /* Consume one sector to advance the patch stream. */
             while (len < WOLFBOOT_SECTOR_SIZE) {
                 ret = wb_patch(&ctx, delta_blk, DELTA_BLOCK_SIZE);
                 if (ret == 0)
@@ -1226,22 +1288,18 @@ static int wolfBoot_delta_update(struct wolfBoot_image *boot,
         }
         if (sector == 0) {
             /* New total image size after first sector is patched */
-            volatile uint32_t update_size;
+            uint32_t update_size;
             hal_flash_lock();
             update_size =
-                wolfBoot_image_size((uint8_t *)WOLFBOOT_PARTITION_BOOT_ADDRESS)
-                + IMAGE_HEADER_SIZE;
+                wolfBoot_image_size((uint8_t *)WOLFBOOT_PARTITION_BOOT_ADDRESS);
             hal_flash_unlock();
-            if (update_size > total_size)
-                total_size = update_size;
-            if (total_size <= IMAGE_HEADER_SIZE) {
+            if (!delta_size_valid(update_size)) {
                 ret = -1;
                 goto out;
             }
-            if (total_size > WOLFBOOT_PARTITION_SIZE) {
-                ret = -1;
-                goto out;
-            }
+            /* The header is authoritative after sector 0: stop at the
+             * reconstructed size, and erase any remaining image sectors. */
+            total_size = update_size + IMAGE_HEADER_SIZE;
 
         }
         sector++;
@@ -1287,10 +1345,6 @@ out:
 #        pragma optimize=none
 #    endif
 #endif
-
-/* Max firmware size: partition must hold header + fw + trailer sector(s) */
-#define MAX_UPDATE_SIZE (size_t)((WOLFBOOT_PARTITION_SIZE - \
-    IMAGE_HEADER_SIZE - TRAILER_LEN))
 
 #ifdef WOLFBOOT_COMPRESSED_UPDATE
 
@@ -1852,8 +1906,9 @@ static int RAMFUNCTION wolfBoot_update(int fallback_allowed)
             }
         }
         /* If we're dealing with a "ping-pong" fallback that wasn't interrupted
-         * we need to set to UPDATING, otherwise there's no way to tell the
-         * original direction of the update once interrupted */
+         * we need to mark the update partition state as NEW (not UPDATING),
+         * otherwise there's no way to tell, once interrupted, that this was a
+         * revert rather than a forward update */
         else if ((inverse == 0) && (fallback_allowed == 1) &&
                  (cur_ver >= upd_ver)) {
             hal_flash_unlock();
@@ -2535,6 +2590,12 @@ void RAMFUNCTION wolfBoot_start(void)
 
 #ifdef ENCRYPT_PKCS11
     pkcs11_crypto_deinit();
+#endif
+#ifdef EXT_ENCRYPTED
+    /* The application takes over the RAM that held wolfBoot's .bss (and on
+     * MMU targets all of DDR) at handoff: wipe the expanded key material
+     * out of the cipher contexts before it does. */
+    wolfBoot_encrypt_deinit();
 #endif
 
 #ifdef WOLFBOOT_ENABLE_WOLFHSM_CLIENT
