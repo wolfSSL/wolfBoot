@@ -694,11 +694,42 @@ power-on.
   state (HSM mailboxes, IPI flags, the hart-release gate flag) lives in the E51 DTIM at
   `0x01000000`, which is uncached and coherent for all harts. Cacheable L2-scratchpad memory
   must not be used for cross-hart signalling (stores can be lost on dirty-line eviction).
+* PMP fence: before entering S-mode each hart denies S-mode and U-mode the memory and registers
+  below (`hal_smode_pmp_regions()`). An access takes an access fault, which wolfBoot forwards to
+  the OS trap vector. DDR is denied through every window the Libero SEG settings map it to.
+
+| Region | Address | Size |
+|--------|---------|------|
+| Resident wolfBoot (L2 scratchpad) | `0x0A000000` | 512 KB |
+| E51 DTIM, CLINT, L2 way masks, platform DMA controller | `0x00000000` | 64 MB, except reads of the L2 registers at `0x02010000`-`0x020107FF` |
+| Bus master MPUs and DDR SEG registers | `0x20005000` | 4 KB |
+| M-mode trap stacks | `SBI_MSTACK_BASE`, each DDR window | 32 KB |
+| AMP image (`MPFS_AMP_HART` builds) | `MPFS_AMP_MEM_BASE`, each DDR window | `MPFS_AMP_MEM_SIZE` |
+| System Controller window (`MPFS_SCB_SMODE_DENY=1`) | `0x37020000` | 4 KB |
+
+A hart has 16 PMP entries and one allows everything else, so 15 are left for the list.
+`MPFS_AMP_MEM_BASE` and `MPFS_AMP_MEM_SIZE` must be multiples of 8 with `MPFS_AMP_HART`. An AMP
+region that is not a naturally aligned power of two takes several entries per window; if the
+list does not fit, wolfBoot stops before it releases a hart.
+
+A flushed L2 scratchpad line is lost, and the Linux cache driver writes the L2 flush register
+(`0x02010200`) for every 64-byte line of a non-coherent DMA buffer. wolfBoot traps these writes and
+performs those that target DDR; a flush of any other address, `Flush32` and writes to the other L2
+registers take an access fault. On the Video Kit a flush takes about 0.8 us instead of 0.05 us, and
+direct 1 MB reads from the SD card run at 18.0 MB/s instead of 23.0 MB/s.
+
+PMP checks accesses made by the harts only. The platform DMA controller (`0x03000000`) copies any
+memory for whoever programs it, so its registers are fenced and its dtb node is disabled: the
+Linux `sf-pdma` driver does not bind, and dmaengine memory copy through it is not available. The
+other bus masters (Ethernet, SD/eMMC, USB, fabric) are limited only by their own MPUs, which the
+fence does not change. wolfBoot loads the SD/eMMC one from the Libero design; if that design opens
+all memory, as the Video Kit's does, the OS can still reach the fenced memory with an SD transfer.
 
 **Device-tree fixups** applied to the loaded dtb (`hal/mpfs250.c`): bootargs/root device
 (the DTB's own `/chosen/bootargs` wins unless `LINUX_BOOTARGS`/`LINUX_BOOTARGS_ROOT` is set;
 see "Linux kernel command line (bootargs)" in `docs/compile.md`),
-MAC addresses from the device serial number, and all five MSS watchdog nodes are disabled.
+MAC addresses from the device serial number, and the platform DMA controller and all five MSS
+watchdog nodes are disabled.
 
 **Watchdog policy:** the five MSS watchdogs are configured by the bitstream at design time and
 are already counting when wolfBoot starts. Software can neither stop them nor retime them: there

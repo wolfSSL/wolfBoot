@@ -450,6 +450,22 @@ typedef struct {
 #define SBI_MSTACK_BASE             0x103FC00000
 #endif
 #define SBI_MSTACK_SHIFT            12
+
+/* Fenced off S-mode at the hand-off (hal_smode_pmp_regions()).  The trap
+ * stacks are rounded up to one 32 KB PMP entry, inside the same nomap area;
+ * the MPU block holds every bus master's MPU and the DDR SEG registers.  The
+ * core complex block holds the E51 DTIM, the CLINT, the L2 way masks and the
+ * platform DMA controller, which no PMP or MPU checks.  The OS cache
+ * driver may read the L2 registers; sbi_hal_guest_store() takes its flushes. */
+#define MPFS_CORE_CPLX_BASE         0x00000000UL
+#define MPFS_CORE_CPLX_SIZE         0x04000000UL
+#define MPFS_L2_CTRL_OS_BASE        0x02010000UL
+#define MPFS_L2_CTRL_OS_SIZE        0x800UL
+#define MPFS_L2_FLUSH64_OFFSET      0x200UL
+#define MPFS_MPU_SEG_BASE           0x20005000UL
+#define MPFS_MPU_SEG_SIZE           0x1000UL
+#define MPFS_MSTACK_FENCE_SIZE      0x8000UL
+
 /* DTIM pair (count, ~count) just above the cleared block, so it survives an
  * MSS reset: DDR training restarts by reset since the last accepted training. */
 #define MPFS_DTIM_DDR_RESET_CNT_ADDR (0x01000000UL + MPFS_DTIM_BOOT_CLEAR_SIZE)

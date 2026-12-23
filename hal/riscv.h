@@ -148,6 +148,7 @@ static inline void riscv_icache_sync(void)
 #define MCAUSE_CAUSE 0x7FFFFFFFUL
 #endif
 #define CAUSE_FETCH_ACCESS      1UL
+#define CAUSE_STORE_ACCESS      7UL
 #define CAUSE_FETCH_PAGE_FAULT  12UL
 #define CAUSE_LOAD_PAGE_FAULT   13UL
 

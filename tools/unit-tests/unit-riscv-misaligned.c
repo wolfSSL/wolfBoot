@@ -64,10 +64,15 @@ static uint8_t *guest_ptr(unsigned long a)
     return &guest_data[a - GUEST_DATA];
 }
 
-static int sbi_mprv_load(unsigned long a, unsigned long bits, uint8_t *v)
+static int guest_load(unsigned long a, unsigned long bits, void *v,
+    unsigned long n)
 {
     uint8_t *p = guest_ptr(a);
 
+    ck_assert_uint_eq(a % n, 0);
+    if (p != NULL) {
+        p = guest_ptr(a + n - 1);
+    }
     ck_assert_uint_ne(bits & MSTATUS_MPRV_BIT, 0);
     /* Only instruction fetches may read execute-only pages. */
     ck_assert_int_eq((bits & MSTATUS_MXR_BIT) != 0,
@@ -75,13 +80,23 @@ static int sbi_mprv_load(unsigned long a, unsigned long bits, uint8_t *v)
     if (p == NULL) {
         return -1;
     }
-    *v = *p;
+    memcpy(v, p - (n - 1), n);
     return 0;
+}
+
+static int sbi_mprv_load16(unsigned long a, unsigned long bits, uint16_t *v)
+{
+    return guest_load(a, bits, v, sizeof(*v));
+}
+
+static int sbi_mprv_load32(unsigned long a, unsigned long bits, uint32_t *v)
+{
+    return guest_load(a, bits, v, sizeof(*v));
 }
 
 static int sbi_mprv_lb(unsigned long a, uint8_t *v)
 {
-    return sbi_mprv_load(a, MSTATUS_MPRV_BIT, v);
+    return guest_load(a, MSTATUS_MPRV_BIT, v, sizeof(*v));
 }
 
 static int sbi_mprv_sb(unsigned long a, uint8_t v)
@@ -105,6 +120,20 @@ static unsigned long sbi_redirect_trap(unsigned long cause, unsigned long epc,
     return OS_VECTOR;
 }
 
+static unsigned long hal_va;
+static unsigned long hal_val;
+static unsigned long hal_n;
+static int hal_ret;
+
+static int sbi_hal_guest_store(unsigned long va, unsigned long val,
+    unsigned long n)
+{
+    hal_va = va;
+    hal_val = val;
+    hal_n = n;
+    return hal_ret;
+}
+
 #include "riscv_misaligned_extract.h"
 
 static void setup(void)
@@ -121,6 +150,8 @@ static void setup(void)
     fault_base = 0;
     fault_cause = 0;
     os_faults = 0;
+    hal_n = 0;
+    hal_ret = 0;
 }
 
 static void put_insn(unsigned long pc, uint32_t insn, unsigned int len)
@@ -132,6 +163,9 @@ static void put_insn(unsigned long pc, uint32_t insn, unsigned int len)
 #define LW_X10   0x0005A503U  /* lw x10, 0(x11) */
 #define SD_X10   0x00A5B023U  /* sd x10, 0(x11) */
 #define C_LD_X10 0x6188U      /* c.ld x10, 0(x11) */
+#define SD_X0    0x0005B023U  /* sd x0, 0(x11) */
+#define C_SD_X10 0xE188U      /* c.sd x10, 0(x11) */
+#define AMOADD_X10 0x00A5B02FU  /* amoadd.d x0, x10, (x11) */
 #define FLD_F10  0x0005B507U  /* fld f10, 0(x11) */
 
 START_TEST(test_load)
@@ -231,6 +265,37 @@ START_TEST(test_unhandled)
 }
 END_TEST
 
+/* A denied store reaches the platform hook with its value and size; what the
+ * hook or the decoder declines is left to the caller. */
+START_TEST(test_denied_store)
+{
+    regs[10] = 0x0123456789ABCDEFUL;
+    put_insn(GUEST_PC, SD_X10, 4);
+    ck_assert_uint_eq(sbi_denied_store(regs, GUEST_PC, 0x200), GUEST_PC + 4);
+    ck_assert_uint_eq(hal_va, 0x200);
+    ck_assert_uint_eq(hal_val, 0x0123456789ABCDEFUL);
+    ck_assert_uint_eq(hal_n, 8);
+    put_insn(GUEST_PC, C_SD_X10, 2);
+    ck_assert_uint_eq(sbi_denied_store(regs, GUEST_PC, 0x200), GUEST_PC + 2);
+    ck_assert_uint_eq(hal_val, 0x0123456789ABCDEFUL);
+    put_insn(GUEST_PC, SD_X0, 4);
+    ck_assert_uint_eq(sbi_denied_store(regs, GUEST_PC, 0x200), GUEST_PC + 4);
+    ck_assert_uint_eq(hal_val, 0);
+    hal_ret = -1;
+    ck_assert_uint_eq(sbi_denied_store(regs, GUEST_PC, 0x200), 0);
+    hal_ret = 0;
+    hal_n = 0;
+    put_insn(GUEST_PC, AMOADD_X10, 4);
+    ck_assert_uint_eq(sbi_denied_store(regs, GUEST_PC, 0x200), 0);
+    put_insn(GUEST_PC, SD_X10, 4);
+    fault_base = GUEST_PC;
+    fault_cause = 13;
+    ck_assert_uint_eq(sbi_denied_store(regs, GUEST_PC, 0x200), 0);
+    ck_assert_uint_eq(hal_n, 0);
+    ck_assert_int_eq(os_faults, 0);
+}
+END_TEST
+
 int main(void)
 {
     Suite *s = suite_create("riscv-misaligned");
@@ -245,6 +310,7 @@ int main(void)
     tcase_add_test(tc, test_store_fault);
     tcase_add_test(tc, test_fetch_fault);
     tcase_add_test(tc, test_unhandled);
+    tcase_add_test(tc, test_denied_store);
     suite_add_tcase(s, tc);
     sr = srunner_create(s);
     srunner_run_all(sr, CK_NORMAL);
