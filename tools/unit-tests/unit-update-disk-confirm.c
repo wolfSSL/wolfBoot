@@ -309,6 +309,32 @@ int wolfBoot_apply_confirmed_image(struct wolfBoot_image *img, int confirmed)
 }
 #endif
 
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+/* Failure records as update_disk.c reported them, oldest first */
+#define MOCK_MAX_RECORDS 16
+static struct wolfBoot_failure_record mock_rec[MOCK_MAX_RECORDS];
+static int mock_records;
+
+int wolfBoot_record_failure(uint8_t phase, uint8_t cause, uint8_t partition,
+    uint32_t fw_version)
+{
+    if (mock_records < MOCK_MAX_RECORDS) {
+        mock_rec[mock_records].phase = phase;
+        mock_rec[mock_records].cause = cause;
+        mock_rec[mock_records].partition = partition;
+        mock_rec[mock_records].fw_version = fw_version;
+    }
+    mock_records++;
+    return 0;
+}
+
+int wolfBoot_get_failure(int index, struct wolfBoot_failure_record *out)
+{
+    (void)index;
+    (void)out;
+    return -1;
+}
+#endif
 
 #include "update_disk.c"
 
@@ -688,6 +714,71 @@ START_TEST(test_unreadable_confirmed_slot_still_boots_trial)
 END_TEST
 #endif
 
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+START_TEST(test_diag_refused_slot_is_recorded)
+{
+    reset_mocks();
+    mock_records = 0;
+    build_image(part_a_image, 4, 0xA1);
+    build_image(part_b_image, 5, 0xB2);
+    mock_verify_authenticity_ret = -1;
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(wolfBoot_panicked, 1);
+    ck_assert_int_gt(mock_records, 0);
+}
+END_TEST
+
+START_TEST(test_diag_unconfirmed_slot_is_recorded)
+{
+    reset_mocks();
+    mock_records = 0;
+    build_image(part_a_image, 5, 0xA1);
+    build_image(part_b_image, 4, 0xB2);
+    set_state_at(part_a_image, (size_t)mock_part_size, ST_TESTING);
+    set_state_at(part_b_image, (size_t)mock_part_size, ST_SUCCESS);
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(mock_do_boot_called, 1);
+    ck_assert_int_eq(mock_records, 1);
+}
+END_TEST
+
+/* A fails its payload read and B is unconfirmed: one record per distinct
+ * failure, each with the version its header declared, and the recovery
+ * record keeps the read failure */
+START_TEST(test_diag_each_failure_is_recorded_once)
+{
+    reset_mocks();
+    mock_records = 0;
+    memset(mock_rec, 0, sizeof(mock_rec));
+    build_image(part_a_image, 5, 0xA1);
+    build_image(part_b_image, 4, 0xB2);
+    set_state(part_a_image, ST_SUCCESS);
+    set_state(part_b_image, ST_TESTING);
+    mock_fail_payload_part = BOOT_PART_A;
+
+    wolfBoot_start();
+
+    ck_assert_int_eq(mock_do_boot_called, 0);
+    ck_assert_int_eq(mock_records, 3);
+    ck_assert_uint_eq(mock_rec[0].phase, WOLFBOOT_FAILURE_PHASE_ROLLBACK);
+    ck_assert_uint_eq(mock_rec[0].cause, WOLFBOOT_FAILURE_CAUSE_NOT_CONFIRMED);
+    ck_assert_uint_eq(mock_rec[0].partition, 1);
+    ck_assert_uint_eq(mock_rec[0].fw_version, 4);
+    ck_assert_uint_eq(mock_rec[1].phase, WOLFBOOT_FAILURE_PHASE_BOOT);
+    ck_assert_uint_eq(mock_rec[1].cause, WOLFBOOT_FAILURE_CAUSE_READ);
+    ck_assert_uint_eq(mock_rec[1].partition, 0);
+    ck_assert_uint_eq(mock_rec[1].fw_version, 5);
+    ck_assert_uint_eq(mock_rec[2].phase, WOLFBOOT_FAILURE_PHASE_RECOVERY);
+    ck_assert_uint_eq(mock_rec[2].cause, WOLFBOOT_FAILURE_CAUSE_READ);
+    ck_assert_uint_eq(mock_rec[2].partition, 0);
+}
+END_TEST
+#endif
+
 
 Suite *wolfboot_suite(void)
 {
@@ -709,6 +800,11 @@ Suite *wolfboot_suite(void)
     tcase_add_test(tc, test_confirmed_policy_before_trial);
     tcase_add_test(tc, test_confirmed_policy_before_unstaged_slot);
     tcase_add_test(tc, test_unreadable_confirmed_slot_still_boots_trial);
+#endif
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+    tcase_add_test(tc, test_diag_refused_slot_is_recorded);
+    tcase_add_test(tc, test_diag_unconfirmed_slot_is_recorded);
+    tcase_add_test(tc, test_diag_each_failure_is_recorded_once);
 #endif
     suite_add_tcase(s, tc);
 
