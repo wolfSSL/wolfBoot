@@ -3147,6 +3147,7 @@ ifeq ($(FIPS),1)
         $(WCDIR)/port/arm/armv8-sha256-asm_c.o \
         $(WCDIR)/port/arm/armv8-sha512-asm_c.o \
         $(WCDIR)/port/arm/armv8-sha3-asm_c.o \
+        $(patsubst %.c,%.o,$(wildcard $(WCDIR)/port/arm/armv8-sha1-asm_c.c)) \
         $(WCDIR)/sp_arm64.o
     endif
   endif
