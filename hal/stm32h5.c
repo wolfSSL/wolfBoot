@@ -684,7 +684,6 @@ static void periph_unsecure(void)
     RCC_APB1L_CLOCK_ER |= UART3_APB1L_CLOCK_ER_VAL;
 
 
-    PWR_CR2 |= PWR_CR2_IOSV;
     /* Un-secure User LED GPIO pins */
 #ifdef STM32H573I_DK
     GPIO_SECCFGR(GPIOI_BASE) &= ~(1 << LED_BOOT_PIN);  /* PI8 - Discovery board - Orange Led */

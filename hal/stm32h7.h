@@ -53,6 +53,7 @@
 #define APB1_CLOCK_LER      (*(volatile uint32_t *)(RCC_BASE + 0xE8))  /* RM0433 - 8.7.45 - RCC_APB1LENR */
 #define APB1_CLOCK_HER      (*(volatile uint32_t *)(RCC_BASE + 0xEC))  /* RM0433 - 8.7.46 */
 #define APB2_CLOCK_ER       (*(volatile uint32_t *)(RCC_BASE + 0xF0))  /* RM0433 - 8.7.47 */
+#define APB4_CLOCK_ER       (*(volatile uint32_t *)(RCC_BASE + 0xF4))  /* RM0433 - RCC_APB4ENR */
 #define AHB3_CLOCK_ER       (*(volatile uint32_t *)(RCC_BASE + 0xD4))  /* RM0433 - 8.7.40 */
 
 #define RCC_CR_PLL1RDY              (1 << 25)
@@ -118,7 +119,7 @@
 
 #define SYSCFG_BASE          (0x58000400) /* RM0433 - Table 8 */
 #define SYSCFG_PMCR          (*(volatile uint32_t *)(SYSCFG_BASE + 0x04))  /* RM0433 - 5.8.4 */
-#define SYSCFG_PWRCR         (*(volatile uint32_t *)(SYSCFG_BASE + 0x04))  /* RM0433 - 5.8.4 */
+#define SYSCFG_PWRCR         (*(volatile uint32_t *)(SYSCFG_BASE + 0x2C))  /* RM0433 - SYSCFG_PWRCR */
 #define SYSCFG_UR0           (*(volatile uint32_t *)(SYSCFG_BASE + 0x300))  /* RM0433 - 12.3.1.2 */
 #define SYSCFG_PWRCR_ODEN    (1 << 0)
 #define SYSCFG_UR0_BKS       (1 << 0)   /* bank swap */

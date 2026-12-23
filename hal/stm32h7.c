@@ -442,6 +442,8 @@ static void clock_pll_on(int powersave)
     /* Delay after setting the voltage scaling */
     reg32 = PWR_D3CR;
 #ifndef STM32H7_SMPS_ONLY
+    APB4_CLOCK_ER |= SYSCFG_APB4_CLOCK_ER_VAL;
+    reg32 = APB4_CLOCK_ER;
     SYSCFG_PWRCR |= SYSCFG_PWRCR_ODEN;
     /* Delay after setting the voltage scaling */
     reg32 = PWR_D3CR;

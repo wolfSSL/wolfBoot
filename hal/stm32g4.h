@@ -84,7 +84,7 @@
 #define PWR_CR1_VOS_SHIFT         9
 #define PWR_CR1_VOS_MASK          (0x3 << PWR_CR1_VOS_SHIFT)
 #define PWR_CR1_VOS_RANGE1        (0x1 << PWR_CR1_VOS_SHIFT)
-#define PWR_CR5_R1MODE            (1 << 0)    /* 0 = Range 1 Boost */
+#define PWR_CR5_R1MODE            (1 << 8)    /* 0 = Range 1 Boost */
 #define PWR_SR2_VOSF              (1 << 10)
 
 
