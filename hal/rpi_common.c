@@ -377,7 +377,7 @@ void* _sbrk(int incr)
 /* Bring-up diagnostic: exception handler invoked from simple_el2_vectors in
  * src/boot_aarch64_start.S. Dumps the fault syndrome so a data/instruction
  * abort shows up over UART instead of hanging silently. Built only with
- * DEBUG + DEBUG_UART. ESR_EL2[31:26] = exception class; vector is the 0-15 slot
+ * DEBUG + DEBUG_UART. ESR[31:26] = exception class; vector is the 0-15 slot
  * in the table, so >= 8 means the fault came from a lower EL. */
 void simple_el2_fault_handler(unsigned long esr, unsigned long elr,
     unsigned long far, unsigned long vector);
@@ -385,11 +385,11 @@ void simple_el2_fault_handler(unsigned long esr, unsigned long elr,
     unsigned long far, unsigned long vector)
 {
     wolfBoot_printf("\n*** " RPI_BOARD " EXCEPTION *** vector=%d\n", (int)vector);
-    wolfBoot_printf("ESR_EL2=0x%08x EC=0x%02x\n",
+    wolfBoot_printf("ESR=0x%08x EC=0x%02x\n",
         (unsigned)esr, (unsigned)((esr >> 26) & 0x3F));
-    wolfBoot_printf("ELR_EL2=0x%08x%08x\n",
+    wolfBoot_printf("ELR=0x%08x%08x\n",
         (unsigned)(elr >> 32), (unsigned)elr);
-    wolfBoot_printf("FAR_EL2=0x%08x%08x\n",
+    wolfBoot_printf("FAR=0x%08x%08x\n",
         (unsigned)(far >> 32), (unsigned)far);
 }
 #endif /* DEBUG && DEBUG_UART */

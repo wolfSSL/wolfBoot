@@ -175,7 +175,7 @@ void simple_el2_fault_handler(unsigned long esr, unsigned long elr,
     from = (vector >= 8) ? "lower EL (payload)" : "current EL (wolfBoot)";
     pc = (uintptr_t)elr;
 
-    wolfBoot_printf("\n*** i.MX8MM EL2 EXCEPTION ***\n");
+    wolfBoot_printf("\n*** i.MX8MM EXCEPTION ***\n");
     wolfBoot_printf("vector=%d from %s\n", (int)vector, from);
     wolfBoot_printf("ESR=0x%08x EC=0x%02x ISS=0x%06x\n",
         (uint32_t)esr, (uint32_t)((esr >> 26) & 0x3F),
