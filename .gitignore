@@ -239,6 +239,9 @@ tools/unit-tests/unit-loader-tpm-init
 tools/unit-tests/unit-update-ram-nofixed
 tools/unit-tests/unit-update-ram-noramboot
 tools/unit-tests/unit-update-flash-hwswap
+tools/unit-tests/unit-update-flash-diag
+tools/unit-tests/unit-update-flash-custom-trailer-diag
+tools/unit-tests/unit-update-flash-custom-trailer-enc-diag
 tools/unit-tests/unit-uart-flash
 tools/unit-tests/unit-max-space
 tools/unit-tests/unit-sdhci-disk-unaligned
