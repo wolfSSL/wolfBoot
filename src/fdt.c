@@ -1706,9 +1706,9 @@ int fit_ramdisk_loaded(void)
  *
  * Returns 0 on success, -1 if the ramdisk node was found but the load
  * failed, or if `dts` is NULL - a ramdisk the kernel is never told
- * about is not a success. Callers log and continue unless they are
- * built with WOLFBOOT_FIT_RAMDISK_REQUIRED. */
-int fit_load_ramdisk(fdt_ctx* ctx, const char* ramdisk_node, fdt_ctx* dts)
+ * about is not a success. */
+int fit_load_ramdisk_ex(fdt_ctx* ctx, const char* ramdisk_node, fdt_ctx* dts,
+    int* lenp)
 {
     int rd_size = 0;
     uint8_t* rd_ptr;
@@ -1756,12 +1756,16 @@ int fit_load_ramdisk(fdt_ctx* ctx, const char* ramdisk_node, fdt_ctx* dts)
         }
     }
 
-#ifdef WOLFBOOT_VERSAL2_EL3
-    extern void flush_dcache_range(uintptr_t start, uintptr_t end);
-    flush_dcache_range((uintptr_t)rd_dst, (uintptr_t)rd_dst + rd_size);
-#endif
+    if (lenp != NULL) {
+        *lenp = rd_size;
+    }
     fit_ramdisk_ok = 1;
     return 0;
+}
+
+int fit_load_ramdisk(fdt_ctx* ctx, const char* ramdisk_node, fdt_ctx* dts)
+{
+    return fit_load_ramdisk_ex(ctx, ramdisk_node, dts, NULL);
 }
 #endif /* WOLFBOOT_FIT_RAMDISK */
 

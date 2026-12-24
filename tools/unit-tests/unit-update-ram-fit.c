@@ -57,6 +57,7 @@ static int mock_ramdisk_ret;
 #ifdef WOLFBOOT_FIT_RAMDISK_REQUIRED
 enum linux_case {
     VALID_UPDATE, MISSING_UPDATE_RD, MISSING_BOTH_RD, FAILED_RD_LOAD,
+    FAILED_BOTH_LOADS,
     MISSING_UPDATE_NODE, KERNEL_AS_RD, WRONG_RD_TYPE, NO_RD_TYPE, LINUX_CASES
 };
 
@@ -72,7 +73,9 @@ static uint8_t firmware_dtb[WOLFBOOT_DTS_MAX_SIZE];
 __attribute__((section(".mock_dtb")))
 #endif
 static uint8_t dts_stage[WOLFBOOT_DTS_MAX_SIZE];
+#ifndef WOLFBOOT_LOAD_DTS_ADDRESS
 #define WOLFBOOT_LOAD_DTS_ADDRESS ((uintptr_t)dts_stage)
+#endif
 /* What the HAL hands back, and a blob fdt_open() refuses, so the "present
  * but unusable" branch can be reached without failing the size check too. */
 static void *mock_hal_dts;
@@ -173,15 +176,23 @@ void* fit_load_kernel(fdt_ctx* ctx, const char* kernel_node, int* lenp)
     return (void*)WOLFBOOT_LOAD_ADDRESS;
 }
 
+#ifdef WOLFBOOT_VERSAL2_EL3
+int fit_load_ramdisk_ex(fdt_ctx* ctx, const char* ramdisk_node, fdt_ctx* dts,
+    int* lenp)
+#else
 int fit_load_ramdisk(fdt_ctx* ctx, const char* ramdisk_node, fdt_ctx* dts)
+#endif
 {
     (void)ctx;
     (void)ramdisk_node;
     mock_ramdisk_calls++;
     mock_ramdisk_saw_get_dts = mock_get_dts_calls;
     mock_ramdisk_dts = dts;
+#ifdef WOLFBOOT_VERSAL2_EL3
+    *lenp = ctx->capacity == TEST_SIZE_SMALL ? 37 : 83;
+#endif
 #ifdef WOLFBOOT_FIT_RAMDISK_REQUIRED
-    if (ctx->capacity == TEST_SIZE_SMALL) {
+    if (ctx->capacity == TEST_SIZE_SMALL && update_case != FAILED_BOTH_LOADS) {
         return 0;
     }
 #endif
@@ -544,6 +555,11 @@ void flush_dcache_range(uintptr_t start, uintptr_t end)
             flushed |= 2;
         }
     }
+    else if (start == fit_ramdisk_address()) {
+        ck_assert_uint_eq(end - start,
+            wolfBoot_ramboot_part() == PART_BOOT ? 37 : 83);
+        flushed |= 8;
+    }
     else {
         ck_assert_uint_eq(start, (uintptr_t)wolfBoot_get_dts_address());
         ck_assert_uint_gt(end, start);
@@ -555,7 +571,7 @@ void flush_dcache_range(uintptr_t start, uintptr_t end)
 void versal2_bl31_handoff(uintptr_t atf, uintptr_t app)
 {
     if (wolfBoot_get_dts_address() != NULL) {
-        ck_assert_uint_eq(flushed, 7);
+        ck_assert_uint_eq(flushed, mock_ramdisk_dts != NULL ? 15 : 7);
     }
     else {
         ck_assert_uint_eq(flushed, 3);
@@ -588,7 +604,8 @@ static void prepare_el3(void)
 #ifdef WOLFBOOT_FIT_RAMDISK_REQUIRED
 START_TEST(test_el3_required_ramdisk)
 {
-    int fallback = _i != VALID_UPDATE && _i != FAILED_RD_LOAD;
+    int fallback = _i != VALID_UPDATE;
+    int failed_load = _i == FAILED_RD_LOAD || _i == FAILED_BOTH_LOADS;
 
     prepare_el3();
     mock_app = 0x24000000;
@@ -597,7 +614,7 @@ START_TEST(test_el3_required_ramdisk)
     if (_i != MISSING_BOTH_RD) {
         mock_ramdisk = "ramdisk-1";
     }
-    if (_i == FAILED_RD_LOAD) {
+    if (failed_load) {
         mock_ramdisk_ret = -1;
     }
     ck_assert_int_eq(add_payload(PART_UPDATE, 2, TEST_SIZE_LARGE), 0);
@@ -609,15 +626,16 @@ START_TEST(test_el3_required_ramdisk)
     else {
         ck_assert_int_eq(mock_fit_selections, 1);
     }
-    if (_i == MISSING_BOTH_RD) {
+    if (_i == MISSING_BOTH_RD || _i == FAILED_BOTH_LOADS) {
         ck_assert_int_ne(wolfBoot_panicked, 0);
-        ck_assert_int_eq(mock_loads, 0);
-        ck_assert_int_eq(mock_ramdisk_calls, 0);
+        ck_assert_int_eq(mock_loads, failed_load ? 4 : 0);
+        ck_assert_int_eq(mock_ramdisk_calls, failed_load ? 2 : 0);
         ck_assert_int_eq(mock_jumps, 0);
+        ck_assert_int_eq(flushed, 0);
     }
     else {
-        ck_assert_int_eq(mock_loads, 2);
-        ck_assert_int_eq(mock_ramdisk_calls, 1);
+        ck_assert_int_eq(mock_loads, failed_load ? 4 : 2);
+        ck_assert_int_eq(mock_ramdisk_calls, failed_load ? 2 : 1);
         ck_assert_ptr_nonnull(mock_ramdisk_dts);
         if (fallback) {
             ck_assert_int_eq(mock_boot_loads, 2);
@@ -627,14 +645,8 @@ START_TEST(test_el3_required_ramdisk)
             ck_assert_int_eq(mock_boot_loads, 0);
             ck_assert_int_eq(wolfBoot_ramboot_part(), PART_UPDATE);
         }
-        if (_i == FAILED_RD_LOAD) {
-            /* The shared RAM loader panics after slot selection. */
-            ck_assert_int_ne(wolfBoot_panicked, 0);
-        }
-        else {
-            ck_assert_int_eq(wolfBoot_panicked, 0);
-            ck_assert_int_eq(mock_jumps, 1);
-        }
+        ck_assert_int_eq(wolfBoot_panicked, 0);
+        ck_assert_int_eq(mock_jumps, 1);
     }
     cleanup_flash();
 }

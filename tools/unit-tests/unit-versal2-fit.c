@@ -26,19 +26,12 @@
 #include <string.h>
 #include "target.h"
 
-#define WOLFBOOT_ORIGIN 0x40000000
-#define VERSAL2_BL33_BASE WOLFBOOT_ORIGIN
-/* Scale the BL31 and DTB reservations to the host buffers. */
-#define VERSAL2_BL31_SIZE 8
-#define WOLFBOOT_DTS_MAX_SIZE 128
-#define WOLFBOOT_FIT_RAMDISK
-#define WOLFBOOT_LOAD_RAMDISK_ADDRESS ((uintptr_t)0x30000000)
-static uintptr_t kernel_override;
-#undef WOLFBOOT_LOAD_KERNEL_ADDRESS
-#define WOLFBOOT_LOAD_KERNEL_ADDRESS kernel_override
-#undef WOLFBOOT_LOAD_DTS_ADDRESS
-#define WOLFBOOT_LOAD_DTS_ADDRESS 0x1F000000
+#include "gzip.h"
 #include "../../hal/versal2_el3.h"
+
+uintptr_t kernel_override;
+uint32_t dtb_stage[WOLFBOOT_DTS_MAX_SIZE / 4];
+uint8_t ramdisk_stage[WOLFBOOT_FIT_MAX_RAMDISK] __attribute__((aligned(4)));
 
 static struct {
     uint8_t before[VERSAL2_BL31_SIZE];
@@ -327,7 +320,8 @@ END_TEST
 #endif
 
 enum linux_fixture {
-    LINUX_OK, DT_LOAD, DT_ENTRY, DT_GZIP, DT_BAD_HEADER, DT_TOO_BIG,
+    LINUX_OK, RD_GZIP, RD_BAD_GZIP, RD_TOO_BIG,
+    DT_LOAD, DT_ENTRY, DT_GZIP, DT_BAD_HEADER, DT_TOO_BIG,
     RD_OVER_APP, RD_OVER_ATF, RD_OVER_RUNTIME,
     RD_KERNEL, RD_BL31, RD_DTB, RD_WRONG_TYPE, RD_NO_TYPE, RD_MISSING,
     RD_NO_FDT, LINUX_COUNT
@@ -367,7 +361,16 @@ START_TEST(test_linux_layout)
     }
     images = fdt_path_offset(&fit, "/images");
     ck_assert_int_ge(images, 0);
-    if (_i != RD_MISSING) {
+    if (_i == RD_GZIP || _i == RD_BAD_GZIP) {
+        add_image(&fit, images, "ramdisk-1", kernel_gz,
+            sizeof(kernel_gz) - (_i == RD_BAD_GZIP), NULL, "gzip");
+    }
+    else if (_i == RD_TOO_BIG) {
+        static const uint8_t oversized[WOLFBOOT_FIT_MAX_RAMDISK + 1] = { 0 };
+        add_image(&fit, images, "ramdisk-1", oversized, sizeof(oversized),
+            NULL, "none");
+    }
+    else if (_i != RD_MISSING) {
         add_image(&fit, images, "ramdisk-1", "initrd", 6, NULL, "none");
     }
     add_image(&fit, images, "fdt-1", tree, len, NULL, "none");
@@ -412,17 +415,32 @@ START_TEST(test_linux_layout)
         strlen(ramdisk) + 1), 0);
     ck_assert_int_eq(fdt_open(&fit, staged.blob, sizeof(staged.blob)), 0);
     ret = versal2_el3_load(&fit, WOLFBOOT_ORIGIN + 0x54000, &selected);
-    if (_i == LINUX_OK) {
+    if (_i == LINUX_OK || _i == RD_GZIP) {
+        fdt_ctx staged_dtb;
+        int size = _i == RD_GZIP ? 11 : 6;
         ck_assert_int_eq(ret, 0);
-        ck_assert_str_eq(selected.flat_dt, "fdt-1");
-        ck_assert_str_eq(selected.ramdisk, "ramdisk-1");
+        ck_assert_ptr_eq(selected.dtb, dtb_stage);
+        ck_assert_int_eq(selected.ramdisk_size, size);
+        ck_assert_int_eq(memcmp(ramdisk_stage,
+            _i == RD_GZIP ? "kernel data" : "initrd", size), 0);
+        ck_assert_int_eq(fdt_open(&staged_dtb, selected.dtb,
+            WOLFBOOT_DTS_MAX_SIZE), 0);
+        node = fdt_path_offset(&staged_dtb, "/chosen");
+        ck_assert_int_ge(node, 0);
+        ck_assert_uint_eq((uintptr_t)fdt_getprop_address(&staged_dtb,
+            node, "linux,initrd-start"), rd);
+        ck_assert_uint_eq((uintptr_t)fdt_getprop_address(&staged_dtb,
+            node, "linux,initrd-end"), rd + size);
         ck_assert_int_eq(memcmp(output, "kernel data", 11), 0);
         ck_assert_int_eq(memcmp(bl31, "BL31", 4), 0);
     }
     else {
         ck_assert_int_ne(ret, 0);
-        for (i = 0; i < sizeof(output); i++) {
-            ck_assert_uint_eq(output[i], 0xa5);
+        /* The executable images were staged before ramdisk decoding. */
+        if (_i != RD_BAD_GZIP && _i != RD_TOO_BIG) {
+            for (i = 0; i < sizeof(output); i++) {
+                ck_assert_uint_eq(output[i], 0xa5);
+            }
         }
     }
 }

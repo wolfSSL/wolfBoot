@@ -5415,9 +5415,13 @@ This makes `wolfboot.elf` and the signed test app
 `test-app/image_v1_signed.bin`. Use
 `config/examples/versal2_vek385_linux.config` to boot Linux.
 
-Copy the matching example before running `make config`. It chooses
-which settings to prompt for before reading any answers. Switching to
-`versal2` at the target prompt skips the board settings on that pass.
+Both VEK385 examples move `WOLFBOOT_LOAD_DTS_ADDRESS` from `0x01800000`
+to `0x1F000000` to keep the DTB clear of OP-TEE memory. This also moves
+the DTB for existing EL2 applications, even when OP-TEE is disabled.
+
+Copy the matching example before running `make config` so it prompts for
+the Versal Gen 2 EL3 settings. Run `make clean` when changing boot modes
+or build options on the command line.
 
 ### Boot image
 
@@ -5712,11 +5716,8 @@ to the maximum uncompressed size in bytes.
 
 A ramdisk requires a FIT tree and a configured
 `WOLFBOOT_LOAD_RAMDISK_ADDRESS`. The Linux example requires both the tree
-and a separate image with `type = "ramdisk"` in the FIT. If either is
-missing or the ramdisk reference selects another image type, wolfBoot
-tries the other slot when available. In resume mode, if the tree is optional and
-absent from the FIT, wolfBoot looks for a standalone DTB before it
-hands off to BL31.
+and a separate image with `type = "ramdisk"` in the FIT. In resume mode,
+a FIT without a ramdisk can use a standalone DTB when the tree is optional.
 
 For direct EL2 entry, BL31 starts the application itself. This mode
 accepts only the application and BL31 and does not pass a DTB. For the
@@ -5736,9 +5737,10 @@ Repeat the bare-metal build above with `VERSAL2_BL33_BASE=0x30000000`.
 Whenever you switch modes, copy the matching `bl31.bin`, rebuild the
 FIT and sign it again.
 
-In both modes, wolfBoot selects a slot only after loading the application
-and BL31. If either image is missing, has an invalid layout or fails to
-load, wolfBoot tries the other slot when available.
+wolfBoot selects a slot after loading BL31, the application and any FIT
+device tree and ramdisk. If a required image is missing, a load fails or
+the ramdisk range cannot be written to the DTB, wolfBoot tries the other
+slot when available.
 
 ### VEK385 configuration
 

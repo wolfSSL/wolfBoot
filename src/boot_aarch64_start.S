@@ -2422,6 +2422,8 @@ imx95_catch_hex:
  */
 .global el3_jump_to_entry
 el3_jump_to_entry:
+    /* Keep asynchronous exceptions masked until BL31 installs its vectors. */
+    msr     daifset, #0xf
     mov     x19, x0                 /* preserve entry point across the loop */
 
     /* ---- 1. Clean & invalidate entire data cache to PoC by set/way ---- */

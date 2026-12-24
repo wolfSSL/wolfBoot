@@ -39,13 +39,14 @@ OUTPUT_ARCH(aarch64)
 ENTRY(_vector_table)
 
 /* Stack and heap sizes - larger for DDR boot */
-_STACK_SIZE = DEFINED(_STACK_SIZE) ? _STACK_SIZE : 0x10000;  /* 64KB stack */
 _HEAP_SIZE = DEFINED(_HEAP_SIZE) ? _HEAP_SIZE : 0x20000;     /* 128KB heap */
 
 _EL0_STACK_SIZE = DEFINED(_EL0_STACK_SIZE) ? _EL0_STACK_SIZE : 0x1000;
 _EL1_STACK_SIZE = DEFINED(_EL1_STACK_SIZE) ? _EL1_STACK_SIZE : 0x2000;
 /* Primary stack at EL2 */
 _EL2_STACK_SIZE = DEFINED(_EL2_STACK_SIZE) ? _EL2_STACK_SIZE : 0x8000;
+/* arch.mk reserves 64 KiB when wolfBoot starts at EL3. */
+_EL3_STACK_SIZE = DEFINED(_EL3_STACK_SIZE) ? _EL3_STACK_SIZE : 0x1000;
 
 /* Memory region: wolfBoot at WOLFBOOT_ORIGIN with 2 MB allocated. */
 MEMORY
@@ -215,7 +216,7 @@ SECTIONS
         . = ALIGN(64);
         /* Primary stack when wolfBoot starts at EL3. */
         _el3_stack_end = .;
-        . += _STACK_SIZE;
+        . += _EL3_STACK_SIZE;
         . = ALIGN(64);
         __el3_stack = .;
 

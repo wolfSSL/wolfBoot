@@ -50,6 +50,7 @@
 #error "VERSAL2_EL3=1 requires MMU"
 #endif
 #include "../hal/versal2_el3.h"
+#include "aarch64_arch.h"
 #endif
 /* wolfBoot at EL3 loads BL31 from the FIT ("atf") and hands off to it. */
 #if (defined(WOLFBOOT_ZYNQMP_FSBL) && defined(MMU)) || \
@@ -369,11 +370,12 @@ void RAMFUNCTION wolfBoot_start(void)
     uint8_t *dts_addr = NULL;
 #endif
 #if defined(MMU) || defined(WOLFBOOT_FDT)
+#if !defined(WOLFBOOT_VERSAL2_EL3) || defined(WOLFBOOT_RAW_DTB_FALLBACK)
     uint32_t dts_size = 0;
+#endif
     /* Validated view of the FIT staged at load_address. */
     fdt_ctx  fit_ctx;
-    int fit_ok;
-#ifdef WOLFBOOT_FIT_RAMDISK
+#if defined(WOLFBOOT_FIT_RAMDISK) && !defined(WOLFBOOT_VERSAL2_EL3)
     /* FIT ramdisk node, set once the FIT parses. The initrd fixup is
      * deferred until dts_addr is final. */
     const char *fit_ramdisk = NULL;
@@ -528,7 +530,7 @@ void RAMFUNCTION wolfBoot_start(void)
 #ifndef WOLFBOOT_SKIP_BOOT_VERIFY
         wolfBoot_printf("Firmware Valid (verification passed), loading FIT\n");
 #endif
-        /* Keep fallback available until both the application and BL31 load. */
+        /* Keep fallback available until the entire FIT has loaded. */
         ret = fdt_open(&fit_ctx, os_image.fw_base, os_image.fw_size);
         if (ret != 0) {
             wolfBoot_printf("EL3: expected a FIT with BL31 and application\n");
@@ -574,12 +576,7 @@ backup_on_failure:
             tried_update = 1;
         if (tried_boot && tried_update) {
             /* Never retry a slot that already failed this boot. */
-#ifdef WOLFBOOT_VERSAL2_EL3
             wolfBoot_printf("Both boot slots failed; no image to boot.\n");
-#else
-            wolfBoot_printf(
-                "Both images failed verification; no valid image to boot.\n");
-#endif
             ram_boot_panic();
             return;
         }
@@ -773,21 +770,23 @@ backup_on_failure:
 #endif
 
 #ifdef WOLFBOOT_VERSAL2_EL3
-    /* Only a successfully opened and loaded FIT leaves the slot loop. */
-    fit_ok = 1;
+    /* The slot loop has already staged the application, BL31 and any
+     * inline DTB and initrd. Publish only the selected slot's tree. */
+    load_address = (uint32_t*)selected.app.load;
+    bl31_entry = selected.atf.load;
+    dts_addr = selected.dtb;
+    if (dts_addr != NULL) {
+        fdt_set_dtb_authenticated(1);
+    }
+#ifdef WOLFBOOT_UBOOT_LEGACY
+    stage_entry_override = 1;
+#endif
 #else
     /* Limit the parser to the verified bytes staged at load_address. */
-    fit_ok = fdt_open(&fit_ctx, (void*)load_address, os_image.fw_size) == 0;
-#endif
-    if (fit_ok) {
+    if (fdt_open(&fit_ctx, (void*)load_address, os_image.fw_size) == 0) {
         fdt_ctx* fit = &fit_ctx;
-#ifdef WOLFBOOT_VERSAL2_EL3
-        const char *flat_dt = selected.flat_dt;
-        const char *ramdisk = selected.ramdisk;
-#else
         const char *kernel = NULL, *flat_dt = NULL, *ramdisk = NULL;
         const char *fpga = NULL;
-#endif
 #ifdef WOLFBOOT_EL3_BL31_HANDOFF
         void *atf_load;
 #endif
@@ -795,12 +794,6 @@ backup_on_failure:
         wolfBoot_printf("Flattened uImage Tree: Size %d\n",
             (int)fdt_size(fit));
 
-#ifdef WOLFBOOT_VERSAL2_EL3
-        load_address = (uint32_t*)selected.app.load;
-#ifdef WOLFBOOT_UBOOT_LEGACY
-        stage_entry_override = 1;
-#endif
-#else
         (void)fit_find_images(fit, &kernel, &flat_dt, &ramdisk, &fpga);
 #ifdef WOLFBOOT_FPGA_BITSTREAM
         /* Program the PL before booting so PL-dependent clocks and
@@ -825,14 +818,8 @@ backup_on_failure:
             stage_entry_override = 1;
 #endif
         }
-#endif /* WOLFBOOT_VERSAL2_EL3 */
 #ifdef WOLFBOOT_EL3_BL31_HANDOFF
-        /* BL31 is required on Versal Gen 2 and optional on ZynqMP. */
-#ifdef WOLFBOOT_VERSAL2_EL3
-        atf_load = (void*)selected.atf.load;
-#else
         atf_load = fit_load_image(fit, "atf", NULL);
-#endif
         if (atf_load != NULL) {
             bl31_entry = (uintptr_t)atf_load;
             wolfBoot_printf("FIT: BL31 (atf) loaded at %p\n", atf_load);
@@ -877,6 +864,7 @@ backup_on_failure:
         (void)ramdisk;
 #endif
     }
+#endif /* WOLFBOOT_VERSAL2_EL3 */
 #ifdef WOLFBOOT_RAW_DTB_FALLBACK
     /* Also reached when a FIT parsed but carried no usable `fdt`: the
      * device tree then comes from the boot firmware. */
@@ -967,7 +955,7 @@ backup_on_failure:
         }
     }
 #endif /* WOLFBOOT_RAW_DTB_FALLBACK */
-#ifdef WOLFBOOT_FIT_RAMDISK
+#if defined(WOLFBOOT_FIT_RAMDISK) && !defined(WOLFBOOT_VERSAL2_EL3)
     /* Deferred until dts_addr is final so the fixup lands on the tree the
      * kernel is handed. */
     if (fit_ramdisk != NULL) {
@@ -1065,6 +1053,10 @@ backup_on_failure:
         flush_dcache_range(bl31_entry, bl31_entry + selected.atf.limit);
         flush_dcache_range(selected.app.load,
             selected.app.load + selected.app.limit);
+        if (selected.ramdisk_size > 0) {
+            uintptr_t rd = fit_ramdisk_address();
+            flush_dcache_range(rd, rd + selected.ramdisk_size);
+        }
         if (dts_addr != NULL) {
             /* The initrd fixup may have grown the tree. */
             int size = wolfBoot_get_dts_size(dts_addr, WOLFBOOT_DTS_MAX_SIZE);

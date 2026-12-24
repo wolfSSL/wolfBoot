@@ -612,7 +612,8 @@ EL3_RESUME_TESTS=unit-update-ram-resume unit-update-ram-linux \
 EL3_RAM_TESTS=unit-update-ram-el3 $(EL3_RESUME_TESTS)
 # Place the mock DTB below BL31 regardless of the host .bss address.
 $(EL3_RAM_TESTS):CFLAGS+=-no-pie -DWOLFBOOT_VERSAL2_EL3 \
-	-DWOLFBOOT_ORIGIN=0x40000000 -D_end=mock_wb_end
+	-DWOLFBOOT_ORIGIN=0x40000000 -D_end=mock_wb_end \
+	-DWOLFBOOT_LOAD_DTS_ADDRESS=0x1000000
 $(EL3_RAM_TESTS):LDFLAGS+=-Wl,--defsym,mock_wb_end=0x40054000 \
 	-Wl,--section-start=.mock_dtb=0x1000000
 unit-update-ram-el3:CFLAGS+=-DVERSAL2_BL33_BASE=0x30000000
@@ -1707,10 +1708,13 @@ unit-update-ram: ../../include/target.h unit-update-ram.c
 
 # Stub the FDT/FIT API to test device-tree fallback, deferred initrd fixup
 # and Versal Gen 2 EL3 loading for direct handoff and EL2 resume.
-$(EL3_RAM_TESTS): ../../hal/versal2_el3.h ../../hal/versal2.h
+$(EL3_RAM_TESTS): ../../hal/versal2_el3.c ../../hal/versal2_el3.h \
+		../../hal/versal2.h
 $(RAM_FIT_TESTS) $(EL3_RAM_TESTS): ../../include/target.h \
 		unit-update-ram-fit.c ../../src/update_ram.c
-	gcc -o $@ unit-update-ram-fit.c ../../src/image.c $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sha256.c $(CFLAGS) $(LDFLAGS)
+	gcc -o $@ unit-update-ram-fit.c $(filter ../../hal/%.c,$^) \
+		../../src/image.c $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sha256.c \
+		$(CFLAGS) $(LDFLAGS)
 
 unit-update-ram-uboot: ../../include/target.h unit-update-ram-uboot.c
 	gcc -o $@ unit-update-ram-uboot.c ../../src/image.c ../../src/gpt.c $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sha256.c $(CFLAGS) $(LDFLAGS)
@@ -2371,13 +2375,14 @@ unit-wolfhal-uart-flash-intflash: unit-wolfhal-uart-flash.c \
 	  $(WOLFBOOT_LIB_WOLFHAL)/src/flash/flash.c \
 	  -I$(WOLFBOOT_LIB_WOLFHAL) -DUNIT_INTERNAL_FLASH $(CFLAGS) $(LDFLAGS)
 
-# Keep the two output buffers in the VEK385 low DDR address range.
+# Keep the host buffers in the VEK385 low DDR address range.
 EL3_FIT_TESTS=unit-versal2-fit unit-versal2-fit-linux
-$(EL3_FIT_TESTS):CFLAGS+=-DWOLFBOOT_VERSAL2_EL3 -DWOLFBOOT_GZIP_SINGLE_MEMBER
+$(EL3_FIT_TESTS):CFLAGS+=-DWOLFBOOT_VERSAL2_EL3 -DWOLFBOOT_GZIP_SINGLE_MEMBER \
+	-include versal2-fit-config.h
 unit-versal2-fit-linux:CFLAGS+=-DWOLFBOOT_FIT_RAMDISK_REQUIRED
 $(EL3_FIT_TESTS): ../../include/target.h unit-versal2-fit.c \
-		../../hal/versal2_el3.h ../../hal/versal2.h \
-		../../src/fdt.c ../../src/gzip.c
+		versal2-fit-config.h ../../hal/versal2_el3.c ../../hal/versal2_el3.h \
+		../../hal/versal2.h ../../src/fdt.c ../../src/gzip.c
 	gcc -o $@ $(filter %.c,$^) $(CFLAGS) -no-pie -DWOLFBOOT_FDT \
 		-DWOLFBOOT_GZIP -DWOLFBOOT_NO_PRINTF -ffunction-sections \
 		-fdata-sections $(LDFLAGS) -Wl,--gc-sections
