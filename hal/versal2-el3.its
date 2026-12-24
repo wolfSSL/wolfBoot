@@ -1,0 +1,3 @@
+/* Linux at EL2 after wolfBoot verifies BL31 at EL3. */
+/include/ "versal2.its"
+/include/ "versal2-bl31.dtsi"

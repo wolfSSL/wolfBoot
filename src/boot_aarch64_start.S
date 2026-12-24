@@ -245,6 +245,9 @@ InitEL3:
     orr    w1, w1, #(1 << 1)   /* Set IRQ bit (IRQs routed to EL3) */
     msr    SCR_EL3, x1
 
+    /* Cortex-A78AE reserves CPUACTLR_EL1 for Arm internal use
+     * (Arm 101779, section 3.2.38). */
+#if !defined(CORTEX_A78)
     /* Configure CPUACTLR_EL1 - CPU auxiliary control register
      * Read-modify-write to preserve any pre-configured bits and add prefetch settings.
      * Note: On Versal, BL31 will later apply additional errata workarounds after EL3 init:
@@ -259,6 +262,7 @@ InitEL3:
     orr    x0, x0, #(1 << 44)     /* Set ENDCCASCI bit */
 #endif
     msr    S3_1_C15_C2_0, x0      /* CPUACTLR_EL1 */
+#endif
 
     /* Program the counter frequency.
      * For the FSBL-replacement build, do NOT overwrite CNTFRQ_EL0: the BootROM
@@ -278,10 +282,13 @@ InitEL3:
     msr    CNTFRQ_EL0, x0
 #endif
 
+    /* Cortex-A78AE has no SMPEN field (Arm 101779, section 3.2.47). */
+#if !defined(CORTEX_A78)
     /* Enable hardware coherency between cores */
     mrs    x0, S3_1_c15_c2_1      /* Read EL1 CPU Extended Control Register */
     orr    x0, x0, #(1 << 6)      /* Set the SMPEN bit */
     msr    S3_1_c15_c2_1, x0      /* Write EL1 CPU Extended Control Register */
+#endif
     isb
 
     tlbi   ALLE3
@@ -1056,8 +1063,21 @@ _vector_table:
     b      SErrorInterruptHandler
 
 
-SynchronousInterruptHandler:
+/* After BL31 returns, EL2 has FP enabled and all four C handlers halt.
+ * Bypass the EL3 register accesses in the recoverable exception path. */
+.macro exception_entry handler
     saveregister
+#ifdef VERSAL2_EL2_RESUME
+    mrs    x0, CurrentEL
+    cmp    x0, #0x8
+    b.ne   1f
+    b      \handler
+1:
+#endif
+.endm
+
+SynchronousInterruptHandler:
+    exception_entry SynchronousInterrupt
 
 /* Check if the Synchronous abort is occurred due to floating point access. */
 #if defined(EL3_SECURE) && EL3_SECURE == 1
@@ -1120,7 +1140,7 @@ restorecontext:
 
 IRQInterruptHandler:
 
-    saveregister
+    exception_entry IRQInterrupt
 /* Save the status of SPSR, ELR and CPTR to stack */
 #if defined(EL3_SECURE) && EL3_SECURE == 1
     mrs    x0, CPTR_EL3
@@ -1198,7 +1218,7 @@ RestorePrevState:
 
 FIQInterruptHandler:
 
-    saveregister
+    exception_entry FIQInterrupt
 /* Save the status of SPSR, ELR and CPTR to stack */
 #if defined(EL3_SECURE) && EL3_SECURE == 1
     mrs    x0, CPTR_EL3
@@ -2384,7 +2404,7 @@ imx95_catch_hex:
 #endif /* TARGET_imx95_a55 && IMX95_HANDOFF_DUMP */
 #endif /* EL2_HYPERVISOR || WOLFBOOT_AARCH64_MMU_TEARDOWN */
 
-#if defined(WOLFBOOT_ZYNQMP_FSBL)
+#if defined(WOLFBOOT_ZYNQMP_FSBL) || defined(WOLFBOOT_VERSAL2_EL3)
 /*
  * void el3_jump_to_entry(uintptr_t entry)
  *
@@ -2402,6 +2422,8 @@ imx95_catch_hex:
  */
 .global el3_jump_to_entry
 el3_jump_to_entry:
+    /* Keep asynchronous exceptions masked until BL31 installs its vectors. */
+    msr     daifset, #0xf
     mov     x19, x0                 /* preserve entry point across the loop */
 
     /* ---- 1. Clean & invalidate entire data cache to PoC by set/way ---- */
@@ -2468,6 +2490,6 @@ el3_jump_to_entry:
 
     /* ---- 4. Branch to BL31 (does not return) ---- */
     br      x19
-#endif /* WOLFBOOT_ZYNQMP_FSBL */
+#endif /* WOLFBOOT_ZYNQMP_FSBL || WOLFBOOT_VERSAL2_EL3 */
 
 .end

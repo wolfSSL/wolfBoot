@@ -105,6 +105,18 @@ void boot_entry_C(void)
 {
     register unsigned int *dst, *src;
 
+#ifdef WOLFBOOT_VERSAL2_EL3
+    if (current_el() == 2) {
+#ifdef VERSAL2_EL2_RESUME
+        /* Resume before clearing the verified boot state. */
+        versal2_el2_resume();
+#else
+        wolfBoot_printf("EL3: unexpected EL2 entry, check BL31\n");
+#endif
+        wolfBoot_panic();
+    }
+#endif
+
     /* Initialize the BSS section to 0 */
     dst = &__bss_start__;
     while (dst < (unsigned int *)&__bss_end__) {
@@ -165,6 +177,14 @@ void RAMFUNCTION do_boot(const uint32_t *app_offset, const uint32_t* dts_offset)
 void RAMFUNCTION do_boot(const uint32_t *app_offset)
 #endif
 {
+#if defined(TARGET_versal2) && !defined(WOLFBOOT_VERSAL2_EL3)
+    /* EL3 builds already check both entries before loading the FIT images. */
+    if (!versal2_entry_aligned((uintptr_t)app_offset)) {
+        wolfBoot_printf("Unaligned application entry %p\n", (void*)app_offset);
+        wolfBoot_panic();
+        return;
+    }
+#endif
     wolfBoot_printf("do_boot: entry=%p, EL=%d\n", (void*)app_offset,
         current_el());
 #ifdef MMU
@@ -336,33 +356,44 @@ void RAMFUNCTION arch_reboot(void)
 
 #if defined(EL3_SECURE) && EL3_SECURE == 1 && defined(DEBUG_UART)
 
-/* EL3 exception reporting. Without this, a data abort / SError taken at EL3
- * lands in the silent wfi stub below and looks like a hang. Print the syndrome
- * so the fault class (ESR_EL3.EC) and faulting address (FAR_EL3) are visible.
- * Gated on DEBUG_UART so release EL3 targets keep the minimal silent stub. */
-static void print_exception_info_el3(const char *type)
+/* BL31 can return to the same image at EL2 with EL3 registers inaccessible. */
+static void print_exception_info(const char *type)
 {
-    unsigned long esr = 0, elr = 0, far = 0;
-    __asm__ volatile("mrs %0, ESR_EL3" : "=r"(esr));
-    __asm__ volatile("mrs %0, ELR_EL3" : "=r"(elr));
-    __asm__ volatile("mrs %0, FAR_EL3" : "=r"(far));
-    wolfBoot_printf("\n*** %s EXCEPTION (EL3) ***\n", type);
-    wolfBoot_printf("ESR_EL3: 0x%08x%08x\n",
+    unsigned long esr, elr, far;
+    unsigned int el = 3;
+
+#ifdef VERSAL2_EL2_RESUME
+    el = current_el();
+    if (el == 2) {
+        __asm__ volatile("mrs %0, ESR_EL2" : "=r"(esr));
+        __asm__ volatile("mrs %0, ELR_EL2" : "=r"(elr));
+        __asm__ volatile("mrs %0, FAR_EL2" : "=r"(far));
+    }
+    else
+#endif
+    {
+        __asm__ volatile("mrs %0, ESR_EL3" : "=r"(esr));
+        __asm__ volatile("mrs %0, ELR_EL3" : "=r"(elr));
+        __asm__ volatile("mrs %0, FAR_EL3" : "=r"(far));
+    }
+    (void)el; /* DEBUG_UART can be enabled without printf. */
+    wolfBoot_printf("\n*** %s EXCEPTION (EL%u) ***\n", type, el);
+    wolfBoot_printf("ESR_EL%u: 0x%08x%08x\n", el,
         (uint32_t)(esr >> 32), (uint32_t)esr);
-    wolfBoot_printf("ELR_EL3: 0x%08x%08x\n",
+    wolfBoot_printf("ELR_EL%u: 0x%08x%08x\n", el,
         (uint32_t)(elr >> 32), (uint32_t)elr);
-    wolfBoot_printf("FAR_EL3: 0x%08x%08x\n",
+    wolfBoot_printf("FAR_EL%u: 0x%08x%08x\n", el,
         (uint32_t)(far >> 32), (uint32_t)far);
 }
 
 void SynchronousInterrupt(void)
-    { print_exception_info_el3("SYNCHRONOUS"); while (1) { __asm__ volatile("wfi"); } }
+    { print_exception_info("SYNCHRONOUS"); while (1) { __asm__ volatile("wfi"); } }
 void IRQInterrupt(void)
-    { print_exception_info_el3("IRQ"); while (1) { __asm__ volatile("wfi"); } }
+    { print_exception_info("IRQ"); while (1) { __asm__ volatile("wfi"); } }
 void FIQInterrupt(void)
-    { print_exception_info_el3("FIQ"); while (1) { __asm__ volatile("wfi"); } }
+    { print_exception_info("FIQ"); while (1) { __asm__ volatile("wfi"); } }
 void SErrorInterrupt(void)
-    { print_exception_info_el3("SERROR"); while (1) { __asm__ volatile("wfi"); } }
+    { print_exception_info("SERROR"); while (1) { __asm__ volatile("wfi"); } }
 
 #elif defined(DEBUG_UART) && defined(EL2_HYPERVISOR) && EL2_HYPERVISOR == 1
 

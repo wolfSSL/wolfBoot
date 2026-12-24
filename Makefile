@@ -626,6 +626,11 @@ ASFLAGS:=$(CFLAGS)
 
 all: $(SECONDARY_PRIVATE_KEY) $(MAIN_TARGET)
 
+# Generate the board settings before parallel compilation starts.
+ifeq ($(TARGET),versal2)
+$(OBJS): | include/target.h
+endif
+
 # Every object (including the wolfBoot sources that include smX.h via
 # encrypt.h/wolfboot.h) needs the symlinks before the first compile. An
 # EXPLICIT order-only rule on $(OBJS) merges with the %.o: %.c recipe; a

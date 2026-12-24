@@ -386,6 +386,37 @@ int fdt_fixup_initrd(fdt_ctx* ctx, uint64_t start, uint64_t size);
 /* Flattened uImage Tree (FIT)                                         */
 /* ------------------------------------------------------------------ */
 
+/* This sanity limit does not describe the space at a load address.
+ * Pass the available space to fit_load_image_ex() or fit_load_image_to(). */
+#ifndef WOLFBOOT_FIT_MAX_DECOMP
+#define WOLFBOOT_FIT_MAX_DECOMP (256U * 1024U * 1024U)
+#endif
+#ifndef WOLFBOOT_FIT_MAX_KERNEL
+#define WOLFBOOT_FIT_MAX_KERNEL WOLFBOOT_FIT_MAX_DECOMP
+#endif
+#ifndef WOLFBOOT_FIT_MAX_RAMDISK
+#define WOLFBOOT_FIT_MAX_RAMDISK WOLFBOOT_FIT_MAX_DECOMP
+#endif
+
+/* Zero leaves placement to the FIT. Keep unset board options undefined. */
+static inline uintptr_t fit_kernel_address(void)
+{
+#ifdef WOLFBOOT_LOAD_KERNEL_ADDRESS
+    return WOLFBOOT_LOAD_KERNEL_ADDRESS;
+#else
+    return 0;
+#endif
+}
+
+static inline uintptr_t fit_ramdisk_address(void)
+{
+#ifdef WOLFBOOT_LOAD_RAMDISK_ADDRESS
+    return WOLFBOOT_LOAD_RAMDISK_ADDRESS;
+#else
+    return 0;
+#endif
+}
+
 /* Boot configuration and the sub-image names it references. Output
  * pointers may be NULL. Returns the configuration name, or NULL.
  *
@@ -428,6 +459,9 @@ void* fit_load_kernel(fdt_ctx* ctx, const char* kernel_node, int* lenp);
  * `dts`. Returns 0 on success, -1 on load failure or when `dts` is NULL,
  * since a staged ramdisk is useless unless the tree names it. */
 int fit_load_ramdisk(fdt_ctx* ctx, const char* ramdisk_node, fdt_ctx* dts);
+/* Also report the loaded size in bytes on success when lenp is non-NULL. */
+int fit_load_ramdisk_ex(fdt_ctx* ctx, const char* ramdisk_node, fdt_ctx* dts,
+    int* lenp);
 
 /* 1 once fit_load_ramdisk() has staged a ramdisk and written its range to
  * the device tree, so a later fixup pass can tell that range from one the

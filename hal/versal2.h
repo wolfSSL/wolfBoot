@@ -1,7 +1,7 @@
 /* versal2.h
  *
- * AMD Versal Gen 2 (VEK385, Cortex-A78AE). Boot: PLM -> BL31 (EL3) ->
- * wolfBoot (EL2) -> Linux; in QEMU a trampoline stands in for BL31.
+ * AMD Versal Gen 2 (VEK385, Cortex-A78AE). BL31 starts wolfBoot at EL2
+ * by default. With VERSAL2_EL3=1, wolfBoot starts first and loads BL31.
  *
  * Copyright (C) 2026 wolfSSL Inc.
  *
@@ -34,17 +34,20 @@ extern "C" {
 #include <stdint.h>
 #endif /* __ASSEMBLER__ */
 
-/* BL31 owns EL3. wolfBoot runs at EL2; the app starts at EL2 or EL1. */
+/* BL31 owns EL3. wolfBoot runs at EL2; the app starts at EL2 or EL1.
+ * With VERSAL2_EL3=1, wolfBoot starts at EL3 and hands off to BL31. */
+#ifdef WOLFBOOT_VERSAL2_EL3
+#define EL3_SECURE     1
+#define WOLFBOOT_AARCH64_DCACHE_RANGE
+#else
 #define EL3_SECURE     0
+#endif
 #define EL2_HYPERVISOR 1
 #define EL1_NONSECURE  1
 
 /* No guest hypervisor, no FPU trapping (the A78AE FPU is always on). */
 #define HYP_GUEST      0
 #define FPU_TRAP       0
-
-/* Cortex-A78: erratum 855873 workaround (as on Gen 1 Versal). */
-#define CONFIG_ARM_ERRATA_855873 1
 
 /* BL31 owns the interrupt controller (GIC). wolfBoot only polls, so it
  * must not touch it. */
@@ -95,5 +98,62 @@ extern "C" {
 #ifndef TIMER_CLK_FREQ
     #define TIMER_CLK_FREQ          100000000UL  /* 100 MHz */
 #endif
+
+/* TF-A starts BL33 at EL2. Point it back at wolfBoot for the normal
+ * application handoff, or directly at a fixed EL2 payload. */
+#ifdef WOLFBOOT_VERSAL2_EL3
+#ifndef VERSAL2_BL33_BASE
+    #error "VERSAL2_EL3=1 needs VERSAL2_BL33_BASE (TF-A PRELOADED_BL33_BASE)"
+#elif defined(WOLFBOOT_ORIGIN) && VERSAL2_BL33_BASE == WOLFBOOT_ORIGIN
+    #define VERSAL2_EL2_RESUME
+#elif defined(BOOT_EL1) || defined(WOLFBOOT_FIT_RAMDISK_REQUIRED)
+    #error "EL1 and Linux require VERSAL2_BL33_BASE=WOLFBOOT_ORIGIN"
+#endif
+#endif
+
+#ifndef __ASSEMBLER__
+/* AArch64 instructions start on four-byte boundaries. */
+static inline int versal2_entry_aligned(uint64_t entry)
+{
+    return (entry & 3U) == 0;
+}
+
+/* BL31 and the application must both be outside wolfBoot. Only direct
+ * entry requires the application to be at TF-A's BL33 address. */
+static inline int versal2_el3_handoff_ok(uint64_t bl31_entry,
+                                         uint64_t app_entry,
+                                         uint64_t bl33_base,
+                                         uint64_t wb_lo,
+                                         uint64_t wb_hi)
+{
+    if (!versal2_entry_aligned(bl31_entry) ||
+            !versal2_entry_aligned(app_entry)) {
+        return 0;
+    }
+    if (bl31_entry == 0) {
+        return 0;
+    }
+    if (app_entry == 0 || (app_entry >= wb_lo && app_entry < wb_hi)) {
+        return 0;
+    }
+    if (bl33_base != wb_lo && app_entry != bl33_base) {
+        return 0;
+    }
+    if (bl31_entry == app_entry) {
+        return 0;
+    }
+    if (bl31_entry >= wb_lo && bl31_entry < wb_hi) {
+        return 0;
+    }
+    return 1;
+}
+
+#ifdef WOLFBOOT_VERSAL2_EL3
+void versal2_bl31_handoff(uintptr_t bl31_entry, uintptr_t app_entry);
+#ifdef VERSAL2_EL2_RESUME
+void versal2_el2_resume(void);
+#endif
+#endif
+#endif /* !__ASSEMBLER__ */
 
 #endif /* _VERSAL2_H_ */

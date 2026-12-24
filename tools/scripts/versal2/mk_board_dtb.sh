@@ -5,7 +5,7 @@
 # soc-prebuilt-firmware, the same file as the system.dtb in the board
 # BIF). It goes in the Linux FIT.
 #
-# Changes, nothing else:
+# Changes:
 #   1. /chosen/bootargs: console on UART1 (the UART wolfBoot uses) and
 #      rdinit=/init (the FIT ramdisk is the root filesystem).
 #   2. Memory: low DDR only (0 - 2 GB). The high DDR regions and the CMA
@@ -14,13 +14,22 @@
 #      board TF-A build). AMD's DTB reserves only 0x1000000 - 0x1600000.
 #   4. OSPI partitions: wolfBoot BOOT / UPDATE / SWAP, as in
 #      versal2_vek385_linux.config, in place of AMD's layout.
+#   5. With --optee, reserve secure DDR and describe the OP-TEE interface.
 #
-# Usage:
-#   ./mk_board_dtb.sh <AMD VEK385 DTB> <out DTB>
+# Usage: ./mk_board_dtb.sh [--optee] <AMD VEK385 DTB> <out DTB>
 #
 set -euo pipefail
-IN="${1:?usage: mk_board_dtb.sh <AMD VEK385 DTB> <out DTB>}"
-OUT="${2:?usage: mk_board_dtb.sh <AMD VEK385 DTB> <out DTB>}"
+OPTEE=0
+if [[ ${1:-} == --optee ]]; then
+    OPTEE=1
+    shift
+fi
+if [[ $# != 2 || $1 == -* ]]; then
+    echo "usage: mk_board_dtb.sh [--optee] <AMD VEK385 DTB> <out DTB>" >&2
+    exit 2
+fi
+IN=$1
+OUT=$2
 OSPI=/axi/spi@f1010000
 PARTS=$OSPI/flash@0/partitions
 
@@ -66,6 +75,23 @@ add_part() {
 add_part fa40000 20000 swap
 add_part 49c0000 2c00000 update
 add_part 1dc0000 2c00000 boot
+
+# 5. OP-TEE updates the firmware DTB. Linux uses a separate tree in the
+# FIT, so mirror the default PLATFORM=versal2 memory range and SMC node.
+if [[ $OPTEE == 1 ]]; then
+    TEE_MEM=/reserved-memory/optee_core@1800000
+    fdtput -c "$OUT" "$TEE_MEM"
+    fdtput -t x "$OUT" "$TEE_MEM" reg 0 1800000 0 8000000
+    fdtput "$OUT" "$TEE_MEM" no-map
+    fdtput -c "$OUT" /firmware/optee
+    fdtput -t s "$OUT" /firmware/optee compatible linaro,optee-tz
+    fdtput -t s "$OUT" /firmware/optee method smc
+    if [ "$(fdtget -t x "$OUT" "$TEE_MEM" reg)" != "0 1800000 0 8000000" ] ||
+            ! fdtget "$OUT" "$TEE_MEM" no-map >/dev/null; then
+        echo "invalid OP-TEE reservation" >&2
+        exit 4
+    fi
+fi
 
 # Check
 dtc -I dtb -O dts -q "$OUT" > /dev/null || { echo "bad DTB"; exit 4; }

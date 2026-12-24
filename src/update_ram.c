@@ -45,6 +45,24 @@
 #if defined(WOLFBOOT_ZYNQMP_FSBL) && defined(MMU)
 #include "../hal/zynqmp_atf.h"
 #endif
+#ifdef WOLFBOOT_VERSAL2_EL3
+#ifndef MMU
+#error "VERSAL2_EL3=1 requires MMU"
+#endif
+#include "../hal/versal2_el3.h"
+#include "aarch64_arch.h"
+#endif
+/* wolfBoot at EL3 loads BL31 from the FIT ("atf") and hands off to it. */
+#if (defined(WOLFBOOT_ZYNQMP_FSBL) && defined(MMU)) || \
+    defined(WOLFBOOT_VERSAL2_EL3)
+#define WOLFBOOT_EL3_BL31_HANDOFF
+#endif
+
+/* Direct BL33 entry passes no DTB. A boot hook may still consume one. */
+#if !defined(WOLFBOOT_VERSAL2_EL3) || defined(VERSAL2_EL2_RESUME) || \
+    defined(WOLFBOOT_HOOK_PREBOOT) || defined(WOLFBOOT_HOOK_BOOT)
+#define WOLFBOOT_RAW_DTB_FALLBACK
+#endif
 
 extern void hal_flash_dualbank_swap(void);
 /* DTS helpers declared in include/image.h under (MMU || WOLFBOOT_FDT). */
@@ -52,8 +70,9 @@ extern void hal_flash_dualbank_swap(void);
 extern uint32_t kernel_load_addr;
 extern uint32_t dts_load_addr;
 
-#if defined(__WOLFBOOT) && defined(WOLFBOOT_LOAD_ADDRESS)
-extern uint8_t _end[];  /* linker symbol: end of wolfBoot BSS */
+#if (defined(__WOLFBOOT) && defined(WOLFBOOT_LOAD_ADDRESS)) || \
+    defined(WOLFBOOT_VERSAL2_EL3)
+extern uint8_t _end[];  /* linker symbol: end of wolfBoot */
 #endif
 
 #if ((defined(EXT_FLASH) && defined(NO_XIP)) || \
@@ -351,14 +370,17 @@ void RAMFUNCTION wolfBoot_start(void)
     uint8_t *dts_addr = NULL;
 #endif
 #if defined(MMU) || defined(WOLFBOOT_FDT)
+#if !defined(WOLFBOOT_VERSAL2_EL3) || defined(WOLFBOOT_RAW_DTB_FALLBACK)
     uint32_t dts_size = 0;
+#endif
     /* Validated view of the FIT staged at load_address. */
     fdt_ctx  fit_ctx;
-#ifdef WOLFBOOT_FIT_RAMDISK
+#if defined(WOLFBOOT_FIT_RAMDISK) && !defined(WOLFBOOT_VERSAL2_EL3)
     /* FIT ramdisk node, set once the FIT parses. The initrd fixup is
      * deferred until dts_addr is final. */
     const char *fit_ramdisk = NULL;
 #endif
+#ifdef WOLFBOOT_RAW_DTB_FALLBACK
     /* HDR_DEVICE_TREE_DIGEST snapshot, taken before the raw DTB is loaded. */
     uint8_t  dts_digest[WOLFBOOT_SHA_DIGEST_SIZE];
     uint8_t *dts_tlv = NULL;
@@ -368,12 +390,16 @@ void RAMFUNCTION wolfBoot_start(void)
     /* FDT header peek (fdt_peek_size needs >= 40 bytes, 4-byte aligned) */
     uint8_t  dts_hdr[64] __attribute__((aligned(4)));
 #endif
+#endif /* WOLFBOOT_RAW_DTB_FALLBACK */
 #endif
-#if defined(WOLFBOOT_ZYNQMP_FSBL) && defined(MMU)
+#ifdef WOLFBOOT_EL3_BL31_HANDOFF
     /* When wolfBoot is the FSBL, the boot FIT carries an "atf" (BL31)
      * sub-image. If present, hand off to BL31 instead of jumping to the
      * kernel directly. */
     uintptr_t bl31_entry = 0;
+#ifdef WOLFBOOT_VERSAL2_EL3
+    struct versal2_fit selected;
+#endif
 #endif
 #ifdef RAM_COMMIT_CONFIRMED
     trial_part = wolfBoot_dualboot_candidate();
@@ -417,7 +443,7 @@ void RAMFUNCTION wolfBoot_start(void)
         if (active < 0) { /* panic if no images available */
             wolfBoot_printf("No valid image found!\n");
             ram_boot_panic();
-            break;
+            return;
         }
     #if defined(WOLFBOOT_DUALBOOT) && defined(WOLFBOOT_FIXED_PARTITIONS)
         wolfBoot_printf("Trying %s partition at %p\n",
@@ -487,7 +513,6 @@ void RAMFUNCTION wolfBoot_start(void)
             goto backup_on_failure;
         }
         BENCHMARK_END("done");
-
 #endif
 
 #ifdef RAM_COMMIT_CONFIRMED
@@ -499,6 +524,21 @@ void RAMFUNCTION wolfBoot_start(void)
             commit_part = -1;
             active = trial_part;
             continue;
+        }
+#endif
+#ifdef WOLFBOOT_VERSAL2_EL3
+#ifndef WOLFBOOT_SKIP_BOOT_VERIFY
+        wolfBoot_printf("Firmware Valid (verification passed), loading FIT\n");
+#endif
+        /* Keep fallback available until the entire FIT has loaded. */
+        ret = fdt_open(&fit_ctx, os_image.fw_base, os_image.fw_size);
+        if (ret != 0) {
+            wolfBoot_printf("EL3: expected a FIT with BL31 and application\n");
+            goto backup_on_failure;
+        }
+        ret = versal2_el3_load(&fit_ctx, (uintptr_t)_end, &selected);
+        if (ret != 0) {
+            goto backup_on_failure;
         }
 #endif
         {
@@ -528,34 +568,27 @@ backup_on_failure:
         if (!wolfBoot_fallback_is_possible()) {
             wolfBoot_printf("Impossible recovery with fallback.\n");
             ram_boot_panic();
-            break;
+            return;
         }
         if (active == PART_BOOT)
             tried_boot = 1;
         else
             tried_update = 1;
         if (tried_boot && tried_update) {
-            /* Both partitions were tried and both failed: the images that
-             * made fallback look possible are invalid, and nothing left to
-             * boot. */
-            wolfBoot_printf(
-                "Both images failed verification; no valid image to boot.\n");
+            /* Never retry a slot that already failed this boot. */
+            wolfBoot_printf("Both boot slots failed; no image to boot.\n");
             ram_boot_panic();
-            break;
+            return;
         }
         /* Switch to the other partition */
         active ^= 1;
         wolfBoot_printf("Active is now: %d\n", active);
         continue;
     }
-#ifdef UNIT_TEST
-    if (wolfBoot_panicked != 0) {
-        wolfBoot_printf("panic!\n");
-        return;
-    }
-#endif
 
+#ifndef WOLFBOOT_VERSAL2_EL3
     wolfBoot_printf("Firmware Valid\n");
+#endif
 #if defined(WOLFBOOT_DUALBOOT) && defined(WOLFBOOT_FIXED_PARTITIONS)
     ramboot_part = active;
 #endif
@@ -718,6 +751,7 @@ backup_on_failure:
 #endif
 
 #if defined(MMU) || defined(WOLFBOOT_FDT)
+#ifdef WOLFBOOT_RAW_DTB_FALLBACK
     /* Snapshot the digest from the verified header before os_image can be
      * reused for the DTS partition below. (FIT DTBs are covered by the FIT.) */
     dts_tlv_len = wolfBoot_get_signed_header(&os_image, HDR_DEVICE_TREE_DIGEST,
@@ -733,16 +767,27 @@ backup_on_failure:
             dts_digest_present = -1;
         }
     }
+#endif
 
-    /* Is this a Flattened uImage Tree (FIT) image (FDT format)? The
-     * capacity handed to the parser is the number of verified bytes
-     * staged at load_address, so a FIT that overstates its own size is
-     * rejected here rather than read past. */
+#ifdef WOLFBOOT_VERSAL2_EL3
+    /* The slot loop has already staged the application, BL31 and any
+     * inline DTB and initrd. Publish only the selected slot's tree. */
+    load_address = (uint32_t*)selected.app.load;
+    bl31_entry = selected.atf.load;
+    dts_addr = selected.dtb;
+    if (dts_addr != NULL) {
+        fdt_set_dtb_authenticated(1);
+    }
+#ifdef WOLFBOOT_UBOOT_LEGACY
+    stage_entry_override = 1;
+#endif
+#else
+    /* Limit the parser to the verified bytes staged at load_address. */
     if (fdt_open(&fit_ctx, (void*)load_address, os_image.fw_size) == 0) {
         fdt_ctx* fit = &fit_ctx;
         const char *kernel = NULL, *flat_dt = NULL, *ramdisk = NULL;
         const char *fpga = NULL;
-#if defined(WOLFBOOT_ZYNQMP_FSBL) && defined(MMU)
+#ifdef WOLFBOOT_EL3_BL31_HANDOFF
         void *atf_load;
 #endif
 
@@ -773,10 +818,7 @@ backup_on_failure:
             stage_entry_override = 1;
 #endif
         }
-#if defined(WOLFBOOT_ZYNQMP_FSBL) && defined(MMU)
-        /* Load BL31 (ARM Trusted Firmware) to its DDR exec address. Its entry
-         * point is the FIT `load`/`entry` address returned here. Optional: if
-         * absent, fall through to the normal direct boot. */
+#ifdef WOLFBOOT_EL3_BL31_HANDOFF
         atf_load = fit_load_image(fit, "atf", NULL);
         if (atf_load != NULL) {
             bl31_entry = (uintptr_t)atf_load;
@@ -822,6 +864,8 @@ backup_on_failure:
         (void)ramdisk;
 #endif
     }
+#endif /* WOLFBOOT_VERSAL2_EL3 */
+#ifdef WOLFBOOT_RAW_DTB_FALLBACK
     /* Also reached when a FIT parsed but carried no usable `fdt`: the
      * device tree then comes from the boot firmware. */
     if (dts_addr == NULL) {
@@ -910,7 +954,8 @@ backup_on_failure:
             }
         }
     }
-#ifdef WOLFBOOT_FIT_RAMDISK
+#endif /* WOLFBOOT_RAW_DTB_FALLBACK */
+#if defined(WOLFBOOT_FIT_RAMDISK) && !defined(WOLFBOOT_VERSAL2_EL3)
     /* Deferred until dts_addr is final so the fixup lands on the tree the
      * kernel is handed. */
     if (fit_ramdisk != NULL) {
@@ -992,18 +1037,44 @@ backup_on_failure:
 #ifndef WOLFBOOT_SKIP_BOOT_VERIFY
     PART_SANITY_CHECK(&os_image);
 #endif
-#if defined(WOLFBOOT_ZYNQMP_FSBL) && defined(MMU)
+#ifdef WOLFBOOT_EL3_BL31_HANDOFF
     if (bl31_entry != 0) {
         /* Hand off to BL31 (resident EL3 monitor). BL31 starts the kernel
-         * (BL33) at EL2; the DTB is forwarded via PMU_GLOBAL scratch (see
-         * hal/zynqmp_atf.c). Does not return. */
+         * (BL33) at EL2. Does not return. */
         wolfBoot_printf("Handing off to BL31 at %p (kernel %p)\n",
             (void*)bl31_entry, (void*)load_address);
+#ifdef WOLFBOOT_ZYNQMP_FSBL
+        /* The DTB is forwarded via PMU_GLOBAL scratch (hal/zynqmp_atf.c). */
         zynqmp_atf_handoff(bl31_entry, (uintptr_t)load_address,
             (uintptr_t)dts_addr, ZYNQMP_ATF_EL2);
+#else
+        /* On VEK385 the set/way sweep alone can leave stale data at EL2.
+         * Clean the loaded ranges by address before changing worlds. */
+        flush_dcache_range(bl31_entry, bl31_entry + selected.atf.limit);
+        flush_dcache_range(selected.app.load,
+            selected.app.load + selected.app.limit);
+        if (selected.ramdisk_size > 0) {
+            uintptr_t rd = fit_ramdisk_address();
+            flush_dcache_range(rd, rd + selected.ramdisk_size);
+        }
+        if (dts_addr != NULL) {
+            /* The initrd fixup may have grown the tree. */
+            int size = wolfBoot_get_dts_size(dts_addr, WOLFBOOT_DTS_MAX_SIZE);
+            if (size > 0) {
+                flush_dcache_range((uintptr_t)dts_addr,
+                    (uintptr_t)dts_addr + (uint32_t)size);
+            }
+        }
+        versal2_bl31_handoff(bl31_entry, (uintptr_t)load_address);
+        return;
+#endif
     }
 #endif
-#if defined(MMU) || defined(WOLFBOOT_FDT)
+#ifdef WOLFBOOT_VERSAL2_EL3
+    /* The slot loader already checked that the FIT contains BL31. */
+    wolfBoot_printf("EL3: no BL31 handoff address\n");
+    wolfBoot_panic();
+#elif defined(MMU) || defined(WOLFBOOT_FDT)
     /* Match the do_boot() signature condition in src/boot_riscv.c. */
     do_boot((uint32_t*)load_address,
             (uint32_t*)dts_addr);
