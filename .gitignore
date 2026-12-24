@@ -757,6 +757,13 @@ tools/unit-tests/mpfs250_wdt_extract.h
 tools/unit-tests/unit-mpfs-wdt
 tools/unit-tests/unit-mpfs-wdt-os-owned
 tools/unit-tests/unit-mpfs-wdt-mmode-os-owned
+tools/unit-tests/mpfs250_pmp_extract.h
+tools/unit-tests/unit-mpfs-pmp
+tools/unit-tests/unit-mpfs-pmp-seg-high
+tools/unit-tests/unit-mpfs-pmp-amp
+tools/unit-tests/unit-mpfs-pmp-amp-seg-high
+tools/unit-tests/riscv_misaligned_extract.h
+tools/unit-tests/unit-riscv-misaligned
 tools/unit-tests/hifive1_hfrosccfg_extract.h
 tools/unit-tests/keystore_api_extract.h
 tools/unit-tests/keystore_emitted.c

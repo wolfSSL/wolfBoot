@@ -187,6 +187,7 @@ void sbi_hart_mark_started(unsigned long hartid)
 
 #define CLINT_MTIME (*(volatile uint64_t *)(CLINT_BASE + 0xBFF8UL))
 #define MSTATUS_MPRV_BIT (1UL << 17)
+#define MSTATUS_MXR_BIT  (1UL << 19)
 
 /* Per-hart M-mode trap stacks, in the OS-invisible reserved DDR region: in
  * L2-scratch BSS a dirty frame line can be evicted mid-trap. */
@@ -245,28 +246,40 @@ static unsigned long sbi_hartid(void)
     return id;
 }
 
+/* One naturally aligned load as the trapped context.  `bits` is
+ * MSTATUS_MPRV_BIT, with MSTATUS_MXR_BIT to read execute-only pages. */
+#define SBI_MPRV_LOAD(name, type, op) \
+static int name(unsigned long a, unsigned long bits, type *v) \
+{ \
+    unsigned long mtvec_save, mstatus_save, tmp, val; \
+    unsigned long hart = sbi_hartid(); \
+\
+    sbi_mprv_fault[hart] = 0; \
+    __asm__ volatile( \
+        "la    %[tmp], sbi_mprv_trap\n" \
+        "csrrw %[mtvec], mtvec, %[tmp]\n" \
+        "csrrs %[mstatus], mstatus, %[mprv]\n" \
+        ".option push\n" \
+        ".option norvc\n" \
+        op "   %[val], 0(%[addr])\n" \
+        ".option pop\n" \
+        "csrw  mstatus, %[mstatus]\n" \
+        "csrw  mtvec, %[mtvec]\n" \
+        : [mtvec] "=&r"(mtvec_save), [mstatus] "=&r"(mstatus_save), \
+          [tmp] "=&r"(tmp), [val] "=&r"(val) \
+        : [addr] "r"(a), [mprv] "r"(bits) \
+        : "memory", "t0", "t1"); \
+    *v = (type)val; \
+    return (sbi_mprv_fault[hart] != 0UL) ? -1 : 0; \
+}
+
+SBI_MPRV_LOAD(sbi_mprv_load, uint8_t, "lbu")
+SBI_MPRV_LOAD(sbi_mprv_load16, uint16_t, "lhu")
+SBI_MPRV_LOAD(sbi_mprv_load32, uint32_t, "lwu")
+
 static int sbi_mprv_lb(unsigned long a, uint8_t *v)
 {
-    unsigned long mtvec_save, mstatus_save, tmp, val;
-    unsigned long hart = sbi_hartid();
-
-    sbi_mprv_fault[hart] = 0;
-    __asm__ volatile(
-        "la    %[tmp], sbi_mprv_trap\n"
-        "csrrw %[mtvec], mtvec, %[tmp]\n"
-        "csrrs %[mstatus], mstatus, %[mprv]\n"
-        ".option push\n"
-        ".option norvc\n"
-        "lbu   %[val], 0(%[addr])\n"
-        ".option pop\n"
-        "csrw  mstatus, %[mstatus]\n"
-        "csrw  mtvec, %[mtvec]\n"
-        : [mtvec] "=&r"(mtvec_save), [mstatus] "=&r"(mstatus_save),
-          [tmp] "=&r"(tmp), [val] "=&r"(val)
-        : [addr] "r"(a), [mprv] "r"(MSTATUS_MPRV_BIT)
-        : "memory", "t0", "t1");
-    *v = (uint8_t)val;
-    return (sbi_mprv_fault[hart] != 0UL) ? -1 : 0;
+    return sbi_mprv_load(a, MSTATUS_MPRV_BIT, v);
 }
 
 static int sbi_mprv_sb(unsigned long a, uint8_t v)
@@ -332,6 +345,11 @@ int sbi_copy_from_smode(uint8_t *dst, unsigned long src, unsigned long len)
     return 0;
 }
 
+int sbi_read32_from_smode(uint32_t *dst, unsigned long src)
+{
+    return sbi_mprv_load32(src, MSTATUS_MPRV_BIT, dst);
+}
+
 int sbi_copy_to_smode(unsigned long dst, const uint8_t *src, unsigned long len)
 {
     unsigned long i;
@@ -354,70 +372,82 @@ long __attribute__((weak)) sbi_hal_vendor_ecall(unsigned long fid,
     return SBI_ERR_NOT_SUPPORTED;
 }
 
-#define MSTATUS_MXR_BIT (1UL << 19)
-
-/* Guest-context byte accessors: MPRV borrows the trapped context's
- * translation, and MXR additionally permits reading execute-only pages. */
-static uint8_t sbi_guest_lb(unsigned long a)
+/* Instruction parcel at `a`, as the trapped context would fetch it. */
+static int sbi_guest_ifetch16(unsigned long a, uint32_t *v)
 {
-    uint8_t v;
-    csr_set_bits(mstatus, MSTATUS_MPRV_BIT);
-    v = *(const volatile uint8_t *)a;
-    csr_clr_bits(mstatus, MSTATUS_MPRV_BIT);
-    return v;
+    uint16_t parcel = 0;
+
+    if (sbi_mprv_load16(a, MSTATUS_MPRV_BIT | MSTATUS_MXR_BIT, &parcel) != 0) {
+        return -1;
+    }
+    *v = parcel;
+    return 0;
 }
 
-static void sbi_guest_sb(unsigned long a, uint8_t v)
+unsigned long sbi_redirect_trap(unsigned long cause, unsigned long epc,
+    unsigned long tval);
+
+/* Hand the OS the fault an sbi_mprv_* access just took on its behalf: mcause
+ * and mtval still describe it.  A failed fetch is reported as a fetch fault. */
+static unsigned long sbi_guest_fault(unsigned long epc, int fetch)
 {
-    csr_set_bits(mstatus, MSTATUS_MPRV_BIT);
-    *(volatile uint8_t *)a = v;
-    csr_clr_bits(mstatus, MSTATUS_MPRV_BIT);
+    unsigned long cause = csr_read(mcause);
+    unsigned long tval = csr_read(mtval);
+
+    if (fetch != 0) {
+        cause = (cause == CAUSE_LOAD_PAGE_FAULT) ? CAUSE_FETCH_PAGE_FAULT :
+            CAUSE_FETCH_ACCESS;
+    }
+    return sbi_redirect_trap(cause, epc, tval);
 }
 
-static uint16_t sbi_guest_ifetch16(unsigned long a)
+/* Instruction at `epc`: its length, or 0 when the fetch faults. */
+static unsigned long sbi_guest_insn(unsigned long epc, uint32_t *insn)
 {
-    uint16_t v;
-    csr_set_bits(mstatus, MSTATUS_MPRV_BIT | MSTATUS_MXR_BIT);
-    v = *(const volatile uint16_t *)a;
-    csr_clr_bits(mstatus, MSTATUS_MPRV_BIT | MSTATUS_MXR_BIT);
-    return v;
+    uint32_t insn_hi = 0;
+
+    if ((epc & 3UL) == 0UL) {
+        if (sbi_mprv_load32(epc, MSTATUS_MPRV_BIT | MSTATUS_MXR_BIT,
+                            insn) != 0) {
+            return 0;
+        }
+        if ((*insn & 3U) == 3U) {
+            return 4;
+        }
+        *insn &= 0xFFFFU;
+        return 2;
+    }
+    if (sbi_guest_ifetch16(epc, insn) != 0) {
+        return 0;
+    }
+    if ((*insn & 3U) != 3U) {
+        return 2;
+    }
+    if (sbi_guest_ifetch16(epc + 2U, &insn_hi) != 0) {
+        return 0;
+    }
+    *insn |= insn_hi << 16;
+    return 4;
 }
 
-/* Emulate a misaligned load or store from S/U mode byte-wise, as OpenSBI does.
- * Integer and common compressed forms only; AMO and FP return 0 (fatal). */
-unsigned long sbi_misaligned_ldst(unsigned long *regs, unsigned long epc,
-    unsigned long tval, unsigned long cause)
+/* Access size of an integer or common compressed load or store, 0 for any
+ * other instruction.  `reg` is the register loaded or stored. */
+static unsigned long sbi_decode_ldst(uint32_t insn, int store, uint32_t *reg,
+    int *sign)
 {
-    uint32_t insn;
-    unsigned long ilen;
-    unsigned long addr = tval;
-    unsigned long val = 0;
     unsigned long n = 0;
-    unsigned long i;
-    uint32_t rd = 0;
-    uint32_t rs2 = 0;
     uint32_t f3;
-    int sign = 0;
-    int store;
 
-    store = (cause == 6UL) ? 1 : 0;
-    insn = (uint32_t)sbi_guest_ifetch16(epc);
+    *reg = 0;
+    *sign = 0;
     if ((insn & 3U) == 3U) {
-        insn |= ((uint32_t)sbi_guest_ifetch16(epc + 2U)) << 16;
-        ilen = 4U;
-    }
-    else {
-        ilen = 2U;
-    }
-
-    if (ilen == 4U) {
         f3 = (insn >> 12) & 7U;
         if ((store == 0) && ((insn & 0x7FU) == 0x03U)) {
             /* LH/LW/LD/LHU/LWU */
-            rd = (insn >> 7) & 0x1FU;
+            *reg = (insn >> 7) & 0x1FU;
             switch (f3) {
-            case 1: n = 2; sign = 1; break;
-            case 2: n = 4; sign = 1; break;
+            case 1: n = 2; *sign = 1; break;
+            case 2: n = 4; *sign = 1; break;
             case 3: n = 8; break;
             case 5: n = 2; break;
             case 6: n = 4; break;
@@ -426,7 +456,7 @@ unsigned long sbi_misaligned_ldst(unsigned long *regs, unsigned long epc,
         }
         else if ((store != 0) && ((insn & 0x7FU) == 0x23U)) {
             /* SH/SW/SD */
-            rs2 = (insn >> 20) & 0x1FU;
+            *reg = (insn >> 20) & 0x1FU;
             switch (f3) {
             case 1: n = 2; break;
             case 2: n = 4; break;
@@ -445,12 +475,12 @@ unsigned long sbi_misaligned_ldst(unsigned long *regs, unsigned long epc,
         f3 = (insn >> 13) & 7U;
         if (q == 0U) {
             if ((store == 0) && (f3 == 2U || f3 == 3U)) {
-                rd = 8U + ((insn >> 2) & 7U);
+                *reg = 8U + ((insn >> 2) & 7U);
                 n = (f3 == 2U) ? 4U : 8U;
-                sign = (f3 == 2U) ? 1 : 0;
+                *sign = (f3 == 2U) ? 1 : 0;
             }
             else if ((store != 0) && (f3 == 6U || f3 == 7U)) {
-                rs2 = 8U + ((insn >> 2) & 7U);
+                *reg = 8U + ((insn >> 2) & 7U);
                 n = (f3 == 6U) ? 4U : 8U;
             }
             else {
@@ -459,12 +489,12 @@ unsigned long sbi_misaligned_ldst(unsigned long *regs, unsigned long epc,
         }
         else if (q == 2U) {
             if ((store == 0) && (f3 == 2U || f3 == 3U)) {
-                rd = (insn >> 7) & 0x1FU;
+                *reg = (insn >> 7) & 0x1FU;
                 n = (f3 == 2U) ? 4U : 8U;
-                sign = (f3 == 2U) ? 1 : 0;
+                *sign = (f3 == 2U) ? 1 : 0;
             }
             else if ((store != 0) && (f3 == 6U || f3 == 7U)) {
-                rs2 = (insn >> 2) & 0x1FU;
+                *reg = (insn >> 2) & 0x1FU;
                 n = (f3 == 6U) ? 4U : 8U;
             }
             else {
@@ -475,16 +505,51 @@ unsigned long sbi_misaligned_ldst(unsigned long *regs, unsigned long epc,
             return 0;
         }
     }
+    return n;
+}
+
+/* Emulate a misaligned load or store from S/U mode byte-wise, as OpenSBI does.
+ * Integer and common compressed forms only; AMO and FP return 0 (unhandled).
+ * When a byte access faults the OS gets that fault and retries from epc. */
+unsigned long sbi_misaligned_ldst(unsigned long *regs, unsigned long epc,
+    unsigned long tval, unsigned long cause)
+{
+    uint32_t insn = 0;
+    uint8_t byte = 0;
+    unsigned long ilen;
+    unsigned long addr = tval;
+    unsigned long val = 0;
+    unsigned long n = 0;
+    unsigned long i;
+    uint32_t reg = 0;
+    int sign = 0;
+    int store;
+
+    store = (cause == 6UL) ? 1 : 0;
+    ilen = sbi_guest_insn(epc, &insn);
+    if (ilen == 0UL) {
+        return sbi_guest_fault(epc, 1);
+    }
+
+    n = sbi_decode_ldst(insn, store, &reg, &sign);
+    if (n == 0UL) {
+        return 0;
+    }
 
     if (store != 0) {
-        val = (rs2 != 0U) ? regs[rs2] : 0UL;
+        val = (reg != 0U) ? regs[reg] : 0UL;
         for (i = 0; i < n; i++) {
-            sbi_guest_sb(addr + i, (uint8_t)(val >> (8U * i)));
+            if (sbi_mprv_sb(addr + i, (uint8_t)(val >> (8U * i))) != 0) {
+                return sbi_guest_fault(epc, 0);
+            }
         }
     }
     else {
         for (i = 0; i < n; i++) {
-            val |= ((unsigned long)sbi_guest_lb(addr + i)) << (8U * i);
+            if (sbi_mprv_lb(addr + i, &byte) != 0) {
+                return sbi_guest_fault(epc, 0);
+            }
+            val |= ((unsigned long)byte) << (8U * i);
         }
         if (sign != 0) {
             if (n == 2U) {
@@ -494,9 +559,42 @@ unsigned long sbi_misaligned_ldst(unsigned long *regs, unsigned long epc,
                 val = (unsigned long)(long)(int)val;
             }
         }
-        if (rd != 0U) {
-            regs[rd] = val;
+        if (reg != 0U) {
+            regs[reg] = val;
         }
+    }
+    return epc + ilen;
+}
+
+/* Platform hook for a denied store; weak default declines. */
+int __attribute__((weak)) sbi_hal_guest_store(unsigned long va,
+    unsigned long val, unsigned long n)
+{
+    (void)va;
+    (void)val;
+    (void)n;
+    return -1;
+}
+
+/* Offer a store the PMP denied to the platform.  Returns the resume address, or
+ * 0 when the OS is to get the fault. */
+unsigned long sbi_denied_store(unsigned long *regs, unsigned long epc,
+    unsigned long tval)
+{
+    uint32_t insn = 0;
+    uint32_t reg = 0;
+    unsigned long ilen;
+    unsigned long n;
+    int sign = 0;
+
+    ilen = sbi_guest_insn(epc, &insn);
+    if (ilen == 0UL) {
+        return 0;
+    }
+    n = sbi_decode_ldst(insn, 1, &reg, &sign);
+    if (n == 0UL || sbi_hal_guest_store(tval, (reg != 0U) ? regs[reg] : 0UL,
+                                        n) != 0) {
+        return 0;
     }
     return epc + ilen;
 }

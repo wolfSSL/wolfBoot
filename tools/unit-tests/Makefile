@@ -202,6 +202,9 @@ TESTS+=unit-raspi3-uart-rx
 TESTS+=unit-mpfs-wdt
 TESTS+=unit-mpfs-wdt-os-owned
 TESTS+=unit-mpfs-wdt-mmode-os-owned
+TESTS+=unit-mpfs-pmp unit-mpfs-pmp-seg-high unit-mpfs-pmp-amp
+TESTS+=unit-mpfs-pmp-amp-seg-high
+TESTS+=unit-riscv-misaligned
 TESTS+=unit-t10xx-qe-firmware
 TESTS+=unit-t10xx-flash-status
 TESTS+=unit-p1021-erase-advance
@@ -2387,6 +2390,56 @@ unit-mpfs-wdt-mmode-os-owned: unit-mpfs-wdt.c mpfs250_wdt_extract.h | mpfs-wdt-g
 	gcc -o $@ unit-mpfs-wdt.c $(CFLAGS) -DMPFS_WDT_NODES_KEEP \
 		-DWOLFBOOT_RISCV_MMODE $(LDFLAGS)
 
+# unit-mpfs-pmp runs the real S-mode deny list of hal/mpfs250.c through the
+# register builder in include/riscv_pmp.h and evaluates the result per address.
+mpfs250_pmp_extract.h: ../../hal/mpfs250.h ../../hal/mpfs250.c
+	grep -hE '^#define (MPFS_CORE_CPLX|MPFS_MPU_SEG|MPFS_L2_CTRL_OS|MPFS_L2_FLUSH64|MPFS_MSTACK_FENCE|SBI_MSTACK|L2_SCRATCH|L2_NUM_SCRATCH|L2_WAY_BYTE)[A-Z_]*[[:space:]]' $< > $@
+	sed -n '/^static const uint32_t mpfs_ddr_window_seg/,/^};/p' \
+		../../hal/mpfs250.c >> $@
+	sed -n '/^static int mpfs_pmp_add_ddr(/,/^}/p' ../../hal/mpfs250.c >> $@
+	sed -n '/^int hal_smode_pmp_regions(/,/^}/p' ../../hal/mpfs250.c >> $@
+	sed -n '/^int sbi_hal_guest_store(/,/^}/p' ../../hal/mpfs250.c | \
+		grep -v '__asm__' >> $@
+	@for s in SBI_MSTACK_BASE L2_SCRATCH_SIZE mpfs_ddr_window_seg \
+		mpfs_pmp_add_ddr hal_smode_pmp_regions sbi_hal_guest_store; do grep -q "$$s" $@ || \
+		{ echo "$@: $$s not extracted"; false; }; done
+
+MPFS_PMP_HDRS:=../../include/riscv_pmp.h ../../hal/mpfs250_amp.h
+
+unit-mpfs-pmp: unit-mpfs-pmp.c mpfs250_pmp_extract.h $(MPFS_PMP_HDRS)
+	gcc -o $@ unit-mpfs-pmp.c $(CFLAGS) $(LDFLAGS)
+
+unit-mpfs-pmp-seg-high: unit-mpfs-pmp.c mpfs250_pmp_extract.h $(MPFS_PMP_HDRS)
+	gcc -o $@ unit-mpfs-pmp.c $(CFLAGS) -DTEST_SEG_HIGH $(LDFLAGS)
+
+# AMP memory low enough to show in all six windows: the longest list.
+unit-mpfs-pmp-amp: unit-mpfs-pmp.c mpfs250_pmp_extract.h $(MPFS_PMP_HDRS)
+	gcc -o $@ unit-mpfs-pmp.c $(CFLAGS) -DMPFS_AMP_HART=4 \
+		-DMPFS_AMP_MEM_BASE=0x81C00000 -DMPFS_AMP_MEM_SIZE=0x400000 $(LDFLAGS)
+
+unit-mpfs-pmp-amp-seg-high: unit-mpfs-pmp.c mpfs250_pmp_extract.h \
+		$(MPFS_PMP_HDRS)
+	gcc -o $@ unit-mpfs-pmp.c $(CFLAGS) -DTEST_SEG_HIGH -DMPFS_AMP_HART=4 \
+		-DMPFS_AMP_MEM_BASE=0x81C00000 -DMPFS_AMP_MEM_SIZE=0x400000 $(LDFLAGS)
+
+# unit-riscv-misaligned runs the real sbi_misaligned_ldst() from
+# src/riscv_sbi.c over mocked guest accesses, some of which fault.
+riscv_misaligned_extract.h: ../../src/riscv_sbi.c ../../hal/riscv.h
+	grep -hE '^#define CAUSE_' ../../hal/riscv.h > $@
+	sed -n '/^static int sbi_guest_ifetch16(/,/^}/p' $< >> $@
+	sed -n '/^static unsigned long sbi_guest_fault(/,/^}/p' $< >> $@
+	sed -n '/^static unsigned long sbi_guest_insn(/,/^}/p' $< >> $@
+	sed -n '/^static unsigned long sbi_decode_ldst(/,/^}/p' $< >> $@
+	sed -n '/^unsigned long sbi_misaligned_ldst(/,/^}/p' $< >> $@
+	sed -n '/^unsigned long sbi_denied_store(/,/^}/p' $< >> $@
+	@for s in CAUSE_LOAD_PAGE_FAULT sbi_guest_ifetch16 sbi_guest_fault \
+		sbi_guest_insn sbi_decode_ldst sbi_misaligned_ldst \
+		sbi_denied_store; do grep -q "$$s" $@ || \
+		{ echo "$@: $$s not extracted"; false; }; done
+
+unit-riscv-misaligned: unit-riscv-misaligned.c riscv_misaligned_extract.h
+	gcc -o $@ unit-riscv-misaligned.c $(CFLAGS) $(LDFLAGS)
+
 # unit-t10xx-qe-firmware runs the real qe_check_firmware() from
 # hal/nxp_t10xx.c (the per-microcode code_offset was never
 # bounded against the declared image, so a self-consistent blob could
@@ -3364,6 +3417,8 @@ GENERATED_SRC:=aurix_erased_extract.h elf_store_extract.h \
 	imx95_ele_extract.h imx95_disk_extract.h \
 	hifive1_flash_write_extract.h nvm_cache_scrub_extract.h \
 	mpfs250_wdt_extract.h \
+	mpfs250_pmp_extract.h \
+	riscv_misaligned_extract.h \
 	nxp_ls1028a_host.c nxp_p1021_host.c nxp_t10xx_fixup_extract.h \
 	p1021_erase_extract.h p1021_erase_fn_extract.h \
 	p1021_read_extract.h p1021_read_fn_extract.h \
