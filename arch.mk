@@ -325,6 +325,8 @@ ifeq ($(ARCH),AARCH64)
       # FIT sizing reads ISIZE from the final gzip trailer.
       CFLAGS+=-DWOLFBOOT_VERSAL2_EL3 -DWOLFBOOT_GZIP_SINGLE_MEMBER
       CFLAGS+=-DVERSAL2_BL33_BASE=$(VERSAL2_BL33_BASE)
+      LDFLAGS+=-Wl,--defsym,_EL3_STACK_SIZE=0x10000
+      OBJS+=hal/versal2_el3.o
       ifneq ($(strip $(VERSAL2_BL31_SIZE)),)
         CFLAGS+=-DVERSAL2_BL31_SIZE=$(VERSAL2_BL31_SIZE)
       endif

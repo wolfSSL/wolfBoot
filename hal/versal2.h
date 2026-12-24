@@ -38,6 +38,7 @@ extern "C" {
  * With VERSAL2_EL3=1, wolfBoot starts at EL3 and hands off to BL31. */
 #ifdef WOLFBOOT_VERSAL2_EL3
 #define EL3_SECURE     1
+#define WOLFBOOT_AARCH64_DCACHE_RANGE
 #else
 #define EL3_SECURE     0
 #endif
@@ -148,7 +149,6 @@ static inline int versal2_el3_handoff_ok(uint64_t bl31_entry,
 }
 
 #ifdef WOLFBOOT_VERSAL2_EL3
-void flush_dcache_range(uintptr_t start, uintptr_t end);
 void versal2_bl31_handoff(uintptr_t bl31_entry, uintptr_t app_entry);
 #ifdef VERSAL2_EL2_RESUME
 void versal2_el2_resume(void);
