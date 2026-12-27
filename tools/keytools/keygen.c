@@ -1475,8 +1475,7 @@ static void keygen_ml_dsa(const char *priv_fname, uint32_t id_mask)
         }
         else {
             /* Export public key in raw format */
-            if (export_pubkey_file(priv_fname, pub,
-                                   KEYSTORE_PUBKEY_SIZE_ML_DSA) != 0) {
+            if (export_pubkey_file(priv_fname, pub, pub_len) != 0) {
                 fprintf(stderr, "Unable to export public key to file\n");
                 exit_code = 1;
                 goto cleanup;

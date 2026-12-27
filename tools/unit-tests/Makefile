@@ -415,6 +415,7 @@ run: $(TESTS)
 	python3 unit-sign-policy-tlv.py || exit 1
 	python3 unit-sign-custom-tlv-large.py || exit 1
 	python3 unit-sign-custom-tlv-pubkey-der.py || exit 1
+	python3 unit-keygen-ml-dsa-export.py || exit 1
 	python3 unit-sign-dts.py || exit 1
 	python3 unit-psoc-e8-boot-header.py || exit 1
 
