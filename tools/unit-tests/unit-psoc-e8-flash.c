@@ -177,14 +177,21 @@ static unsigned int cyc_pos;
 static uint32_t cyc_free;
 static uint64_t cyc_total;
 
-/* Scripted values first, then a free-running counter. */
-static uint32_t cyccnt(void)
+static uint32_t cyc_slot;
+
+/* Scripted values first, then a free-running counter. A write lands in the
+ * slot and is discarded. */
+static uint32_t *cyccnt(void)
 {
-    if (cyc_pos < cyc_n)
-        return cyc_script[cyc_pos++];
-    cyc_free += 1000U;
-    cyc_total += 1000U;
-    return cyc_free;
+    if (cyc_pos < cyc_n) {
+        cyc_slot = cyc_script[cyc_pos++];
+    }
+    else {
+        cyc_free += 1000U;
+        cyc_total += 1000U;
+        cyc_slot = cyc_free;
+    }
+    return &cyc_slot;
 }
 
 static uint32_t mock_sl_ctl[8];
@@ -212,7 +219,7 @@ static uint32_t *div_ctl(void)
 #undef PERI_GR_SL_CTL2
 #define DEMCR                   mock_demcr
 #define DWT_CTRL                mock_dwt_ctrl
-#define DWT_CYCCNT              cyccnt()
+#define DWT_CYCCNT              (*cyccnt())
 #define PERI_GR_SL_CTL(g)       mock_sl_ctl[(g)]
 #define PERI_GR_SL_CTL2(g)      mock_sl_ctl2[(g)]
 #undef PERI_PCLK_DIV_16_5_CTL
@@ -567,11 +574,15 @@ START_TEST(test_timer_wrap)
     uint64_t b;
 
     reset_mocks();
+    /* Counter already running: the first read is the baseline */
+    mock_dwt_ctrl = DWT_CTRL_CYCCNTENA;
     cyc_script[0] = 0xFFFFF000U;
-    cyc_script[1] = 0x00001000U;
-    cyc_n = 2;
+    cyc_script[1] = 0xFFFFF000U;
+    cyc_script[2] = 0x00001000U;
+    cyc_n = 3;
     a = hal_get_timer_us();
     b = hal_get_timer_us();
+    ck_assert_uint_ne(mock_demcr & DEMCR_TRCENA, 0);
     ck_assert(b > a);
     ck_assert_uint_eq(b - a, (0x2000U) / (PSOC_E8_CPU_HZ / 1000000UL));
 }
