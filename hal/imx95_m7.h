@@ -135,22 +135,7 @@ static inline void imx95_dcache_clean(const void *addr, uint32_t len)
  * cost gets measured: exact, free to read, and needing no peripheral.
  * ------------------------------------------------------------------------- */
 
-#define CORE_DEMCR    (*(volatile uint32_t *)0xE000EDFCUL)
-#define DEMCR_TRCENA  (1UL << 24)
-#define DWT_CTRL      (*(volatile uint32_t *)0xE0001000UL)
-#define DWT_CYCCNTENA (1UL << 0)
-#define DWT_CYCCNT    (*(volatile uint32_t *)0xE0001004UL)
-
-/* Idempotent: a second caller must not restart a counter someone else is
- * already extending to 64 bits. */
-static inline void imx95_dwt_init(void)
-{
-    if ((DWT_CTRL & DWT_CYCCNTENA) != 0UL)
-        return;
-    CORE_DEMCR |= DEMCR_TRCENA;
-    DWT_CYCCNT = 0;
-    DWT_CTRL |= DWT_CYCCNTENA;
-}
+#include "hal/cortexm_dwt.h"
 
 /* The M7 core clock on this part. Only used to turn cycle counts into
  * microseconds for the boot benchmark; override for a different clock. */

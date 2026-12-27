@@ -496,37 +496,15 @@ static void clock_psi_off(void)
 #endif /* WOLFBOOT_RESTORE_CLOCK */
 
 #if defined(BOOT_BENCHMARK) && defined(__WOLFBOOT)
-#define DEMCR         (*(volatile uint32_t *)(0xE000EDFCUL))
-#define DEMCR_TRCENA  (1UL << 24)
-#define DWT_CTRL      (*(volatile uint32_t *)(0xE0001000UL))
-#define DWT_CYCCNTENA (1UL << 0)
-#define DWT_CYCCNT    (*(volatile uint32_t *)(0xE0001004UL))
+#include "hal/cortexm_dwt.h"
 #define SYSCLK_MHZ    (144U)
 #define HSIDIV3_MHZ   (48U)
 
-/* DWT cycle counter scaled by SYSCLK. CYCCNT wraps every ~29 s at 144 MHz;
- * the elapsed cycles are accumulated here, so callers must read more often
- * than that. */
+/* DWT cycle counter scaled by SYSCLK */
 uint64_t hal_get_timer_us(void)
 {
-    static uint32_t last;
-    static uint64_t cycles;
-    static int started;
-    uint32_t now;
-
-    /* DWT_CTRL survives a system reset but DEMCR.TRCENA does not, so
-     * CYCCNTENA alone does not mean the counter runs */
-    if (!started) {
-        DEMCR |= DEMCR_TRCENA;
-        DWT_CTRL |= DWT_CYCCNTENA;
-        last = DWT_CYCCNT;
-        started = 1;
-    }
-    now = DWT_CYCCNT;
-    cycles += (uint32_t)(now - last);
-    last = now;
     /* clock_psi_on() leaves SYSCLK on HSIDIV3 if HSE or PSI fails to start */
-    return cycles / (((RCC_CFGR1 & RCC_CFGR1_SWS_MASK) == RCC_CFGR1_SWS_PSIS) ?
+    return dwt_cycles() / (((RCC_CFGR1 & RCC_CFGR1_SWS_MASK) == RCC_CFGR1_SWS_PSIS) ?
         SYSCLK_MHZ : HSIDIV3_MHZ);
 }
 #endif

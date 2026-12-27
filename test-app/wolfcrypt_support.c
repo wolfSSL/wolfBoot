@@ -93,7 +93,7 @@
         __asm__ volatile ("cpsid i" ::: "memory");
 
         if (!m7_cyc_inited) {
-            imx95_dwt_init();
+            dwt_init();
             m7_cyc_hi = 0;
             m7_cyc_last = 0;
             m7_cyc_inited = 1;

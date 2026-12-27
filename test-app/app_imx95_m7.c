@@ -135,7 +135,7 @@ void main(void)
     /* Confirm this image booted so wolfBoot does not roll it back. */
     wolfBoot_success();
 
-    imx95_dwt_init();
+    dwt_init();
     while (1) {
         status[1] = ++heartbeat;
         imx95_dcache_clean((const void *)&status[1], sizeof(uint32_t));

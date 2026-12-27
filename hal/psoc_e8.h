@@ -238,13 +238,6 @@
 #define AIRCR_VKEY              (0x05FAUL << 16)
 #define AIRCR_SYSRESETREQ       (1UL << 2)
 
-/* CM33 cycle counter, the time base for hal_get_timer_us(). */
-#define DEMCR                   (*(volatile uint32_t *)(0xE000EDFCUL))
-#define DEMCR_TRCENA            (1UL << 24)
-#define DWT_CTRL                (*(volatile uint32_t *)(0xE0001000UL))
-#define DWT_CTRL_CYCCNTENA      (1UL << 0)
-#define DWT_CYCCNT              (*(volatile uint32_t *)(0xE0001004UL))
-
 /* SPI NOR commands. */
 #define NOR_CMD_RDSR            (0x05U)
 #define NOR_CMD_CLPEF           (0x82U)   /* clear program/erase failure */

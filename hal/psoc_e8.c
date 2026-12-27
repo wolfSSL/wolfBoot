@@ -27,6 +27,7 @@
 #include "hal.h"
 #include "printf.h"
 #include "hal/psoc_e8.h"
+#include "hal/cortexm_dwt.h"
 #include "spi_drv.h"
 #include "spi_flash.h"
 #include <target.h>
@@ -479,21 +480,9 @@ int RAMFUNCTION hal_flash_write(uint32_t address, const uint8_t *data, int len)
 
 #endif /* !NONSECURE_APP */
 
-/* Extend the cycle counter to 64 bits. Each read recovers at most one wrap,
- * about 21 s at 200 MHz. */
 uint64_t hal_get_timer_us(void)
 {
-    static uint64_t hi;
-    static uint32_t last;
-    uint32_t now;
-
-    DEMCR |= DEMCR_TRCENA;
-    DWT_CTRL |= DWT_CTRL_CYCCNTENA;
-    now = DWT_CYCCNT;
-    if (now < last)
-        hi += 0x100000000ULL;
-    last = now;
-    return (hi + now) / (PSOC_E8_CPU_HZ / 1000000UL);
+    return dwt_cycles() / (PSOC_E8_CPU_HZ / 1000000UL);
 }
 
 void RAMFUNCTION psoc_e8_delay_us(uint32_t us)
