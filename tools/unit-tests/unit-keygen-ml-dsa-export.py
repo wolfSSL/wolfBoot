@@ -35,15 +35,17 @@ KEYTOOLS = os.path.join(ROOT, "tools", "keytools")
 KEYGEN = os.path.join(KEYTOOLS, "keygen")
 
 
-def ensure_keygen():
-    if os.path.exists(KEYGEN):
-        return True
+def build_keygen():
+    # Always run make: it rebuilds keygen if its sources changed.
     try:
-        subprocess.run(["make", "keygen"], cwd=KEYTOOLS, check=True,
-                       capture_output=True, text=True)
-    except (subprocess.CalledProcessError, OSError):
-        return False
-    return os.path.exists(KEYGEN)
+        res = subprocess.run(["make", "keygen"], cwd=KEYTOOLS,
+                             stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True)
+    except OSError as e:
+        return str(e)
+    if res.returncode != 0:
+        return res.stdout
+    return None
 
 
 def check_level(level):
@@ -74,9 +76,11 @@ def check_level(level):
 
 
 def main():
-    if not ensure_keygen():
-        print("SKIP unit-keygen-ml-dsa-export: keygen not available")
-        return 0
+    err = build_keygen()
+    if err is not None:
+        print("FAIL unit-keygen-ml-dsa-export: could not build keygen:")
+        print(err)
+        return 1
 
     failed = False
     for level in sorted(KEY_SIZES):
