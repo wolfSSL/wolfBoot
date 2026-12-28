@@ -85,6 +85,27 @@ jobs:
         run: python3 tools/keytools/test_ecc521_import.py
 
 
+      # ML-DSA public key sizes when the run level differs from the build level
+      - name: ML-DSA public keys, keygen built for level 2
+        run: |
+          make -C tools/keytools clean
+          make -C tools/keytools keygen ML_DSA_LEVEL=2
+          python3 tools/keytools/test_ml_dsa_level.py 2
+
+      - name: ML-DSA public keys, keygen built for level 5
+        run: |
+          make -C tools/keytools clean
+          make -C tools/keytools keygen ML_DSA_LEVEL=5
+          python3 tools/keytools/test_ml_dsa_level.py 5
+
+      - name: ML-DSA public keys, keygen built for level 5 from .config
+        run: |
+          make -C tools/keytools clean
+          cp config/examples/sim-ml-dsa5.config .config
+          make keytools
+          python3 tools/keytools/test_ml_dsa_level.py 5
+
+
       # ED25519
       - name: make clean
         run: |

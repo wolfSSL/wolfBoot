@@ -868,6 +868,16 @@ jobs:
         run: |
           ./wolfboot.elf get_version
 
+      - name: Regenerate the secondary key from a two-key keystore
+        run: |
+          dd if=keystore.der of=primary_before.der bs=1 skip=16 count=1952
+          mv wolfboot_signing_second_private_key.der old_second_key.der
+          make
+          test -s wolfboot_signing_second_private_key.der
+          dd if=keystore.der of=primary_after.der bs=1 skip=16 count=1952
+          cmp primary_before.der primary_after.der
+          ./wolfboot.elf get_version
+
       # 64 Bit simulator, Hybrid auth LMS + ECDSA, both orderings, and
       # XMSS + ECDSA. These need WOLFBOOT_UNIVERSAL_KEYSTORE, which is what
       # makes the keystore slot wider than a stateful hash-based public key.
