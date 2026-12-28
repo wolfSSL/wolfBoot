@@ -59,15 +59,17 @@ Usage: `keygen [OPTIONS] [-g new-keypair.der] [-i existing-pubkey.der] [...]`
 The following options are supported:
 
 - `-g privkey.der` to generate a new keypair, add the public key to the keystore and save the private key in a new file `privkey.der`
-- `-i existing.der` to import an existing public key from `existing.der`
+- `-i existing.der` to import an existing public key from `existing.der`. ML-DSA public keys are imported in raw format only.
 - `--der` save generated private key in DER format.
-- `--exportpubkey` to export the public key (corresponding to the private key generated with `-g`) to a DER file. This option only has an effect if used in conjunction with the `-g` option.
+- `--exportpubkey` to export the public key (corresponding to the private key generated with `-g`) to a file. ML-DSA public keys are written in raw format unless `--der` is also given, or keygen was built with `RENESAS_KEY` set to 1, 2 or 3, where DER is the default. This option only has an effect if used in conjunction with the `-g` option.
 - `--nolocalkeys` to generate a keystore entry with zeroized key material. This option is only useful on platforms that support using an external key by reference, such as wolfHSM. Only has an effect if used in conjunction with the `-g` option.
 - `--no-overwrite` to avoid prompt warning that keyfiles files already exist. This option ensures existing files are not overwritten.
 
 Arguments are not exclusive, and can be repeated more than once to populate a keystore with multiple keys.
 
 One option must be specified to select the algorithm enabled in the keystore (e.g. `--ed25519` or `--rsa3072`). See the section "Public key signature options" for the sign tool for the available options.
+
+For ML-DSA, set `ML_DSA_LEVEL` to 2, 3 or 5 in the environment to select the security category of the keys to generate or import. Without it, keygen uses the level it was built for: `make keytools` takes `ML_DSA_LEVEL` from `.config`, and the default is 2. After changing the level, run `make -C tools/keytools clean` to rebuild the tools. The ML-DSA private key file is always raw, with the private key followed by the public key, even with `--der`.
 
 The files generate by the keygen tool is the following:
 

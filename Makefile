@@ -782,7 +782,8 @@ endif
 $(SECONDARY_PRIVATE_KEY): $(PRIVATE_KEY) keystore.der
 	$(Q)$(MAKE) keytools_check
 	$(Q)rm -f src/keystore.c
-	$(Q)dd if=keystore.der of=pubkey_1.der bs=1 skip=16
+	$(Q)dd if=keystore.der of=pubkey_1.der bs=1 skip=16 \
+		count=$$(od -An -tu4 -j12 -N4 keystore.der | tr -d ' ')
 	$(Q)(test $(SIGN_SECONDARY) = NONE) || ($(SIGN_ENV) "$(KEYGEN_TOOL)" \
 		$(KEYGEN_OPTIONS) -i pubkey_1.der $(SECONDARY_KEYGEN_OPTIONS) \
 		-g $(SECONDARY_PRIVATE_KEY)) || true
@@ -790,7 +791,8 @@ $(SECONDARY_PRIVATE_KEY): $(PRIVATE_KEY) keystore.der
 
 keytools:
 	@echo "Building key tools"
-	@$(MAKE) -C tools/keytools -j
+	@$(MAKE) -C tools/keytools -j \
+		$(if $(ML_DSA_LEVEL),ML_DSA_LEVEL=$(ML_DSA_LEVEL))
 
 squashelf:
 	@echo "Building squashelf tool"

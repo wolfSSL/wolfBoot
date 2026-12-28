@@ -105,6 +105,9 @@
 
 #include "wolfboot/wolfboot.h"
 
+#if ML_DSA_LEVEL != 2 && ML_DSA_LEVEL != 3 && ML_DSA_LEVEL != 5
+    #error "ML_DSA_LEVEL must be 2, 3 or 5"
+#endif
 
 /* Globals */
 static FILE *fpub, *fpub_image;
@@ -439,6 +442,21 @@ static int export_pubkey_file(const char *prvKeyFile, uint8_t *pubDer, size_t pu
     return 0;
 }
 
+/* The environment overrides the level the tool was built for. */
+static int get_ml_dsa_level(void)
+{
+    const char *env = getenv("ML_DSA_LEVEL");
+
+    if (env == NULL)
+        return ML_DSA_LEVEL;
+    if (strcmp(env, "2") != 0 && strcmp(env, "3") != 0 &&
+            strcmp(env, "5") != 0) {
+        fprintf(stderr, "error: invalid ML_DSA_LEVEL: %s\n", env);
+        keygen_die(1);
+    }
+    return atoi(env);
+}
+
 static uint32_t get_pubkey_size(uint32_t keyType)
 {
     uint32_t size = 0;
@@ -487,33 +505,20 @@ static uint32_t get_pubkey_size(uint32_t keyType)
             size = KEYSTORE_PUBKEY_SIZE_XMSS;
             break;
         case AUTH_KEY_ML_DSA:
-        {
-            char *env_ml_dsa_level = getenv("ML_DSA_LEVEL");
-            if (env_ml_dsa_level == NULL) {
-                fprintf(stderr, "warning: ML_DSA_LEVEL environment variable"
-                       " not set, assuming level 2\n");
-                size = ML_DSA_L2_PUBKEY_SIZE;
-            } else {
-                int level = atoi(env_ml_dsa_level);
-                switch (level) {
-                    case 2:
-                        size = ML_DSA_L2_PUBKEY_SIZE;
-                        break;
-                    case 3:
-                        size = ML_DSA_L3_PUBKEY_SIZE;
-                        break;
-                    case 5:
-                        size = ML_DSA_L5_PUBKEY_SIZE;
-                        break;
-                    default:
-                        fprintf(stderr, "error: invalid ML_DSA_LEVEL: %d\n", level);
-                        exit(1);
-                }
+            switch (get_ml_dsa_level()) {
+                case 2:
+                    size = ML_DSA_L2_PUBKEY_SIZE;
+                    break;
+                case 3:
+                    size = ML_DSA_L3_PUBKEY_SIZE;
+                    break;
+                case 5:
+                    size = ML_DSA_L5_PUBKEY_SIZE;
+                    break;
             }
             break;
         default:
             size = 0;
-        }
     }
     return size;
 }
@@ -1300,13 +1305,9 @@ static void keygen_ml_dsa(const char *priv_fname, uint32_t id_mask)
     word32      pub_len = 0;
     int         ml_dsa_priv_len = 0;
     int         ml_dsa_pub_len = 0;
-    int         ml_dsa_level = ML_DSA_LEVEL;
+    int         ml_dsa_level = get_ml_dsa_level();
     int         exit_code = 0;
     int         key_init = 0;
-    char *      env_ml_dsa_level = getenv("ML_DSA_LEVEL");
-    if (env_ml_dsa_level != NULL) {
-        ml_dsa_level = atoi(env_ml_dsa_level);
-    }
 
     fprintf(stderr, "info: using DSA level %d\n", ml_dsa_level);
 
@@ -1475,8 +1476,7 @@ static void keygen_ml_dsa(const char *priv_fname, uint32_t id_mask)
         }
         else {
             /* Export public key in raw format */
-            if (export_pubkey_file(priv_fname, pub,
-                                   KEYSTORE_PUBKEY_SIZE_ML_DSA) != 0) {
+            if (export_pubkey_file(priv_fname, pub, ml_dsa_pub_len) != 0) {
                 fprintf(stderr, "Unable to export public key to file\n");
                 exit_code = 1;
                 goto cleanup;
@@ -1613,6 +1613,7 @@ static void key_import(uint32_t ktype, const char *fname, uint32_t id_mask)
     uint8_t buf[KEYSLOT_MAX_PUBKEY_SIZE];
     FILE* file;
     int readLen = 0;
+    int moreData = 0;
     uint32_t keySz = 0;
     ecc_key eccKey[1];
     ed25519_key ed25519Key[1];
@@ -1635,6 +1636,14 @@ static void key_import(uint32_t ktype, const char *fname, uint32_t id_mask)
         exit(6);
     }
 
+    if (ktype == AUTH_KEY_ML_DSA) {
+        moreData = (fgetc(file) != EOF);
+        if (ferror(file)) {
+            fprintf(stderr, "Fatal error: could not read file %s\n", fname);
+            exit(6);
+        }
+    }
+
     fclose(file);
 
     /* parse the key if it has a header */
@@ -1647,11 +1656,24 @@ static void key_import(uint32_t ktype, const char *fname, uint32_t id_mask)
     }
 
     if ((ktype == AUTH_KEY_ECC256 || ktype == AUTH_KEY_ECC384 ||
-            ktype == AUTH_KEY_ECC521 || ktype == AUTH_KEY_SM2) &&
+            ktype == AUTH_KEY_ECC521 || ktype == AUTH_KEY_SM2 ||
+            ktype == AUTH_KEY_ML_DSA) &&
             readLen < (int)keySz) {
         fprintf(stderr, "Fatal error: public key %s is shorter than %u bytes\n",
                 fname, (unsigned int)keySz);
         exit(6);
+    }
+
+    if (ktype == AUTH_KEY_ML_DSA) {
+        /* Raw keys only. A padded keystore slot has zeros past the key. */
+        int i;
+        for (i = (int)keySz; i < readLen && buf[i] == 0; i++)
+            ;
+        if (moreData || i < readLen) {
+            fprintf(stderr, "Fatal error: %s is not a raw ML-DSA public key"
+                    " of %u bytes\n", fname, (unsigned int)keySz);
+            exit(6);
+        }
     }
 
     if (readLen > (int)keySz) {
