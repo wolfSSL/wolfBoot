@@ -617,6 +617,14 @@ jobs:
       config-file: ./config/examples/mcxn.config
       board-name: frdmmcxn947
 
+  nxp_mcxn947t_test:
+    uses: ./.github/workflows/test-build-mcux-sdk-manifests.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/mcxn.config
+      board-name: frdmmcxn947t
+      make-args: "MCUXPRESSO_CPU=MCXN947TVDF_cm33_core0"
+
   nxp_mcxn_tz_test:
     uses: ./.github/workflows/test-build-mcux-sdk-manifests.yml
     with:

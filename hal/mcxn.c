@@ -36,6 +36,10 @@
 #include "fsl_reset.h"
 #include "loader.h"
 #include "PERI_AHBSC.h"
+#ifdef MCXN_CORE_OVERDRIVE
+#include "fsl_gdet.h"
+#include "fsl_spc.h"
+#endif
 
 #ifdef TZEN
 #include "hal/armv8m_tz.h"
@@ -176,6 +180,19 @@ uint32_t SystemCoreClock;
 #define MCXN_FLASH_S_ALIAS 0x10000000U
 #define MCXN_FLASH_SIZE    0x00200000U
 
+#if (WOLFBOOT_PARTITION_BOOT_ADDRESS % WOLFBOOT_SECTOR_SIZE) != 0 || \
+    (WOLFBOOT_PARTITION_UPDATE_ADDRESS % WOLFBOOT_SECTOR_SIZE) != 0 || \
+    (WOLFBOOT_PARTITION_SWAP_ADDRESS % WOLFBOOT_SECTOR_SIZE) != 0 || \
+    (WOLFBOOT_PARTITION_SIZE % WOLFBOOT_SECTOR_SIZE) != 0
+#error "MCXN partitions must be aligned to WOLFBOOT_SECTOR_SIZE"
+#endif
+
+#define MCXN_FLASH_PAGE_SIZE   128U
+#define MCXN_FLASH_PHRASE_SIZE 16U
+#define MCXN_CORE_SETTLE_LOOPS 20000U
+/* The levels are 1.0, 1.1 and 1.2 V; the SDK names them 0.1 V too low. */
+#define MCXN_GDET_1V2 2U
+
 /* Partitions may be linked at the Secure flash alias; the ROM flash API
  * takes the flash offset. */
 static uint32_t RAMFUNCTION mcxn_flash_offset(uint32_t address)
@@ -228,11 +245,70 @@ static void periph_unsecure(void)
 }
 #endif
 
+#if defined(__WOLFBOOT) && defined(MCXN_CORE_OVERDRIVE)
+static void mcxn_core_settle(void)
+{
+    volatile uint32_t i;
+
+    for (i = 0; i < MCXN_CORE_SETTLE_LOOPS; i++)
+        ;
+}
+
+/* The 150 MHz clock needs a 1.2 V core: at the 1.0 V reset level the MCXN947T
+ * faults fetching the ROM API. The digital glitch detectors report the change
+ * until they are tuned to the new voltage, which only works while they run,
+ * and that part zeroizes RAM and resets on the event. Mask those responses
+ * until the detectors are quiet again. */
+static void mcxn_core_overdrive(void)
+{
+    const spc_active_mode_dcdc_option_t dcdc = {
+        .DCDCVoltage = kSPC_DCDC_OverdriveVoltage,
+        .DCDCDriveStrength = kSPC_DCDC_NormalDriveStrength,
+    };
+    const spc_active_mode_core_ldo_option_t ldo = {
+        .CoreLDOVoltage = kSPC_CoreLDO_OverDriveVoltage,
+        .CoreLDODriveStrength = kSPC_CoreLDO_NormalDriveStrength,
+    };
+    const spc_sram_voltage_config_t sram = {
+        .operateVoltage = kSPC_sramOperateAt1P2V,
+        .requestVoltageUpdate = true,
+    };
+    uint32_t sel[ITRC_OUTX_SEL_COUNT][ITRC_OUTX_SEL_OUTX_SELY_COUNT];
+    uint32_t i, j;
+
+    for (i = 0; i < ITRC_OUTX_SEL_COUNT; i++) {
+        for (j = 0; j < ITRC_OUTX_SEL_OUTX_SELY_COUNT; j++) {
+            sel[i][j] = ITRC0->OUT_SEL[i][j];
+            ITRC0->OUT_SEL[i][j] = (sel[i][j] & ~ITRC_OUT_SEL_IN0_SELn_MASK) |
+                ITRC_OUT_SEL_IN0_SELn(2);
+        }
+    }
+
+    SPC_SetActiveModeDCDCRegulatorConfig(SPC0, &dcdc);
+    SPC_SetActiveModeCoreLDORegulatorConfig(SPC0, &ldo);
+    SPC_SetSRAMOperateVoltage(SPC0, &sram);
+    mcxn_core_settle();
+
+    GDET_ReconfigureVoltageMode(GDET0, MCXN_GDET_1V2);
+    GDET_ReconfigureVoltageMode(GDET1, MCXN_GDET_1V2);
+    mcxn_core_settle();
+
+    ITRC0->STATUS = ITRC_STATUS_IN0_STATUS_MASK;
+    for (i = 0; i < ITRC_OUTX_SEL_COUNT; i++) {
+        for (j = 0; j < ITRC_OUTX_SEL_OUTX_SELY_COUNT; j++)
+            ITRC0->OUT_SEL[i][j] = sel[i][j];
+    }
+}
+#endif
+
 void hal_init(void)
 {
 #ifdef __WOLFBOOT
     /* Single-byte RAM writes unpredictably fail when ECC is enabled */
     SYSCON->ECC_ENABLE_CTRL = 0;
+#ifdef MCXN_CORE_OVERDRIVE
+    mcxn_core_overdrive();
+#endif
     BOARD_InitBootClocks();
 #ifdef DEBUG_UART
     uart_init();
@@ -272,46 +348,59 @@ void hal_prepare_boot(void)
 }
 #endif
 
+/* Drop flash contents cached before an erase or program. The clear bit is
+ * sticky: the cache is held cleared until it is written back to 0. */
+static void RAMFUNCTION mcxn_flash_cache_clear(void)
+{
+    SYSCON->LPCAC_CTRL |= SYSCON_LPCAC_CTRL_CLR_LPCAC_MASK;
+    __DSB();
+    __ISB();
+    SYSCON->LPCAC_CTRL &= ~SYSCON_LPCAC_CTRL_CLR_LPCAC_MASK;
+}
+
+/* Each 16-byte phrase has its own ECC and can be programmed once per erase.
+ * The ROM only programs from a page base, so a write is padded with 0xFF, which
+ * leaves a phrase as it was, back to its page base. */
 int RAMFUNCTION hal_flash_write(uint32_t address, const uint8_t *data, int len)
 {
-    const uint32_t word_size = 4U;
-    int written = 0;
+    uint32_t page[MCXN_FLASH_PAGE_SIZE / sizeof(uint32_t)];
+    uint8_t *buf = (uint8_t *)page;
+    const volatile uint8_t *flash;
+    uint32_t base, head, chunk, end, i, primask;
+    status_t status;
 
-    address = mcxn_flash_offset(address);
     while (len > 0) {
-        if ((address & (word_size - 1U)) || (len < (int)word_size)) {
-            uint32_t aligned = address & ~(word_size - 1U);
-            uint32_t word;
-            uint32_t offset = address - aligned;
-            uint32_t copy = word_size - offset;
+        base = address & ~(MCXN_FLASH_PAGE_SIZE - 1U);
+        head = address - base;
+        chunk = MCXN_FLASH_PAGE_SIZE - head;
+        if (chunk > (uint32_t)len)
+            chunk = (uint32_t)len;
+        end = (head + chunk + MCXN_FLASH_PHRASE_SIZE - 1U) &
+            ~(MCXN_FLASH_PHRASE_SIZE - 1U);
 
-            if (copy > (uint32_t)len) {
-                copy = (uint32_t)len;
-            }
-
-            memcpy(&word, (void *)aligned, word_size);
-            memcpy(((uint8_t *)&word) + offset, data + written, copy);
-            if (FLASH_Program(&pflash, aligned, (uint8_t *)&word, word_size) !=
-                kStatus_FLASH_Success) {
+        flash = (const volatile uint8_t *)(uintptr_t)base;
+        for (i = head & ~(MCXN_FLASH_PHRASE_SIZE - 1U); i < end; i++) {
+            if (flash[i] != 0xFFU)
                 return -1;
-            }
-
-            address += copy;
-            len -= (int)copy;
-            written += (int)copy;
         }
-        else {
-            uint32_t chunk = (uint32_t)len & ~(word_size - 1U);
 
-            if (FLASH_Program(&pflash, address, (uint8_t *)data + written,
-                              chunk) != kStatus_FLASH_Success) {
-                return -1;
-            }
-
-            address += chunk;
-            len -= (int)chunk;
-            written += (int)chunk;
+        for (i = 0; i < end; i++) {
+            if (i >= head && i < head + chunk)
+                buf[i] = data[i - head];
+            else
+                buf[i] = 0xFFU;
         }
+
+        primask = DisableGlobalIRQ();
+        status = FLASH_Program(&pflash, mcxn_flash_offset(base), buf, end);
+        mcxn_flash_cache_clear();
+        EnableGlobalIRQ(primask);
+        if (status != kStatus_FLASH_Success)
+            return -1;
+
+        address += chunk;
+        data += chunk;
+        len -= (int)chunk;
     }
 
     return 0;
@@ -329,6 +418,8 @@ int RAMFUNCTION hal_flash_erase(uint32_t address, int len)
 {
     uint32_t sector_size = pflash_sector_size;
     uint32_t end;
+    uint32_t primask;
+    status_t status;
 
     if (sector_size == 0U) {
         sector_size = WOLFBOOT_SECTOR_SIZE;
@@ -343,14 +434,15 @@ int RAMFUNCTION hal_flash_erase(uint32_t address, int len)
     }
 
     while (address < end) {
-        if (FLASH_Erase(&pflash, address, sector_size,
-                        kFLASH_ApiEraseKey) != kStatus_FLASH_Success) {
+        primask = DisableGlobalIRQ();
+        status = FLASH_Erase(&pflash, address, sector_size,
+                             kFLASH_ApiEraseKey);
+        if (status == kStatus_FLASH_Success)
+            status = FLASH_VerifyErase(&pflash, address, sector_size);
+        mcxn_flash_cache_clear();
+        EnableGlobalIRQ(primask);
+        if (status != kStatus_FLASH_Success)
             return -1;
-        }
-        if (FLASH_VerifyErase(&pflash, address, sector_size) !=
-            kStatus_FLASH_Success) {
-            return -1;
-        }
         address += sector_size;
     }
 
