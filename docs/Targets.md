@@ -8431,7 +8431,7 @@ arm-none-eabi-gdb wolfboot.elf -ex "target remote :3333"
 
 The NXP S32K1xx family (S32K142, S32K144, S32K146, S32K148) are automotive-grade
 Cortex-M4F microcontrollers. wolfBoot support has been tested on the S32K142 with
-256KB Flash and 32KB SRAM.
+256KB Flash and 32KB SRAM, and on the S32K148EVB.
 
 **Key Features:**
 - ARM Cortex-M4F core at up to 112 MHz (HSRUN mode) or 80 MHz (RUN mode)
@@ -8459,6 +8459,7 @@ Example configuration files:
 - [/config/examples/nxp-s32k146.config](/config/examples/nxp-s32k146.config) - S32K146 (1MB Flash, 128KB SRAM)
 - [/config/examples/nxp-s32k148.config](/config/examples/nxp-s32k148.config) - S32K148 (1.5MB Program Flash + 512KB FlexNVM, 256KB SRAM)
 - [/config/examples/nxp-s32k148-benchmark.config](/config/examples/nxp-s32k148-benchmark.config) - S32K148 with the wolfCrypt test and benchmark in the test application (see [NXP MCXE247: wolfCrypt test and benchmark](#nxp-mcxe247-wolfcrypt-test-and-benchmark))
+- [/config/examples/nxp-s32k148-wolfip.config](/config/examples/nxp-s32k148-wolfip.config) - S32K148EVB with an ADTJA1101-RMII automotive Ethernet adapter and the wolfIP network test in the test application (see [NXP MCXE247: Network test](#nxp-mcxe247-network-test))
 
 ```sh
 # Copy configuration (example for S32K142)
@@ -8486,7 +8487,7 @@ The following build options are available for the S32K1xx HAL:
 | `WATCHDOG_TIMEOUT_MS` | Watchdog timeout in milliseconds when `WATCHDOG` is enabled (default: 1000ms). |
 | `S32K1XX_CLOCK_HSRUN` | Removed: the build stops with an error. wolfBoot does not run in HSRUN, because flash cannot be programmed or erased there. An application enters HSRUN at 112 MHz with `s32k1xx_clock_hsrun()` (see `S32K1XX_HSRUN_SPEED_TEST`). |
 | `S32K1XX_CLOCK_80MHZ` | Run wolfBoot at 80 MHz (RUN mode) from the external crystal through the SPLL, instead of the 48 MHz FIRC. The crystal frequency is `S32K1XX_SOSC_FREQ` (default 8 MHz); a crystal that cannot reach the 320 and 224 MHz VCO frequencies directly needs the SPLL input divider `S32K1XX_SPLL_PREDIV` (1 for 16 MHz). The clock is switched back before the application starts; the s32k1xx test-app switches to 80 MHz again with `s32k1xx_clock_80mhz()`. Each wait for the crystal, the SPLL lock, the clock switch and the power mode is bounded (`S32K1XX_WAIT_LOOPS` status reads, at least about 60 ms); if one times out, wolfBoot prints a message and carries on at 48 MHz on the FIRC, and the clock functions return an error. Tested on the MCXE247 and the S32K148EVB. |
-| `S32K1XX_HSRUN_SPEED_TEST` | With `S32K1XX_CLOCK_80MHZ` and the wolfIP speed test, the test-app `network` command runs in HSRUN at 112 MHz (bus 56 MHz, flash 28 MHz) with `s32k1xx_clock_hsrun()` and returns to RUN at 80 MHz with `s32k1xx_clock_run()` when the server stops, so flash writes from the console still work. Tested on the MCXE247 only. |
+| `S32K1XX_HSRUN_SPEED_TEST` | With `S32K1XX_CLOCK_80MHZ` and the wolfIP speed test, the test-app `network` command runs in HSRUN at 112 MHz (bus 56 MHz, flash 28 MHz) with `s32k1xx_clock_hsrun()` and returns to RUN at 80 MHz with `s32k1xx_clock_run()` when the server stops, so flash writes from the console still work. Tested on the MCXE247 and the S32K148EVB. |
 | `S32K1XX_CODE_CACHE` | Enable the 4 KB LMEM code cache for flash while wolfBoot runs. It is invalidated after every sector erase and once per `hal_flash_write()` call, and disabled before the application starts (unless that last invalidate times out: PCCCR must not be written while a cache command runs, so the cache is then left on); the s32k1xx test-app enables it again with `s32k1xx_code_cache_enable()`. The waits for the cache commands are bounded like the clock waits: a cache that does not finish its invalidate stays off at start-up, and fails the flash command that needed it. Tested on the MCXE247 and the S32K148EVB. |
 | `FAST_MEMCPY_UNALIGNED` | With `FAST_MEMCPY` on a Cortex-M (GCC), `memcpy` copies words even when the source and destination alignments differ, using unaligned word loads. Only for targets that never `memcpy` from peripheral registers, where unaligned loads are not allowed. The linker script must not place one object across a memory map region boundary, such as 0x20000000 (an unaligned access across it is UNPREDICTABLE); the s32k1xx scripts keep SRAM_L and SRAM_U as separate regions. `mcxe247.config` sets it; it about doubles the wolfIP test rates. |
 | `DEBUG_UART` | Enable LPUART debug output. |
@@ -8591,7 +8592,7 @@ The S32K1xx test application (`test-app/app_s32k1xx.c`) provides a feature-rich 
 | `trigger` | Set update flag if update image is in flash |
 | `update` | Receive firmware via XMODEM and trigger update |
 | `timestamp` | Show current system time (ms) |
-| `network` | Run the wolfIP network test (MCXE247 only) |
+| `network` | Run the wolfIP network test (MCXE247 and S32K148) |
 | `wolfcrypt` | Run the wolfCrypt test |
 | `benchmark` | Run the wolfCrypt benchmark |
 | `csec` | Test and time AES and CMAC on CSEc |
@@ -8599,12 +8600,14 @@ The S32K1xx test application (`test-app/app_s32k1xx.c`) provides a feature-rich 
 | `csecflash` | Test and time CSEc CMAC over program flash |
 | `reboot` | Perform software reset |
 
-Note: `network` is available on the MCXE247 only, and requires
-`ENABLE_WOLFIP=1` and, optionally, `WOLFIP_SPEED_TEST=1` or
-`WOLFBOOT_TEST_TFTP=1`. `wolfcrypt` and `benchmark` need
-`WOLFCRYPT_TEST=1` and `WOLFCRYPT_BENCHMARK=1`. `csec`, `she` and
-`csecflash` are in the CSEc build of the MCXE247 and S32K148 benchmark
-configurations (`S32K1XX_CSEC=1`); see below.
+Note: `network` is available on the MCXE247 and the S32K148, and
+requires `ENABLE_WOLFIP=1` (on the S32K148EVB also
+`-DNXP_MCXE_ENET_BOARD_S32K148EVB`, as `nxp-s32k148-wolfip.config` sets)
+and, optionally, `WOLFIP_SPEED_TEST=1` or `WOLFBOOT_TEST_TFTP=1`.
+`wolfcrypt` and `benchmark` need `WOLFCRYPT_TEST=1` and
+`WOLFCRYPT_BENCHMARK=1`. `csec`, `she` and `csecflash` are in the CSEc
+build of the MCXE247 and S32K148 benchmark configurations
+(`S32K1XX_CSEC=1`); see below.
 
 **UART Configuration:**
 - LPUART1: PTC7 (TX), PTC6 (RX)
@@ -8653,7 +8656,7 @@ cmd>
 ### NXP S32K1XX: TODO
 
 - [ ] **XMODEM improvements**: ISR-based UART RX for reliable high-speed transfers
-- [ ] **SPLL + SOSC on the S32K14x**: `S32K1XX_CLOCK_80MHZ` and `s32k1xx_clock_hsrun()` are tested on the MCXE247 only; validate them on the S32K142-S32K148 boards
+- [ ] **SPLL + SOSC on the S32K14x**: `S32K1XX_CLOCK_80MHZ` and `s32k1xx_clock_hsrun()` are tested on the MCXE247 and the S32K148EVB; validate them on the S32K142-S32K146 boards
 - [ ] **Hardware crypto acceleration**: Integrate CSEc (Cryptographic Services Engine) for hardware-accelerated crypto operations
 - [ ] **FlexNVM/EEPROM support**: Add support for FlexNVM partitioning and EEPROM emulation
 - [ ] **CAN/LIN bootloader**: Add firmware update over CAN or LIN bus for automotive applications
@@ -8811,6 +8814,19 @@ The `network` command then acquires a DHCP lease, fetches the file into RAM
 priority: with both options set to 1, the command runs the TFTP fetch and the
 speed server is never started. With both set to 0 it only acquires a DHCP
 lease.
+
+`nxp-s32k148-wolfip.config` runs the same test on an S32K148EVB (rev B),
+which has the same ENET, with an NXP ADTJA1101-RMII adapter on its J16
+connector. The adapter carries a TJA1101 100BASE-T1 (automotive Ethernet)
+PHY, which the driver sets up over MDIO instead of auto-negotiating
+(`NXP_MCXE_ENET_BOARD_S32K148EVB`; see the driver README). The adapter needs
+12 V on the EVB. Its master/slave jumper sets the PHY role, and the link
+partner, for example a RAD-Moon 2 media converter to 100BASE-TX, must be set
+to 100BASE-T1 with the other role. Through a RAD-Moon 2 and a switch at
+112 MHz, the S32K148EVB and the FRDM-MCXE247 give the same rates: TCP about
+48 Mbit/s received and 45 sent, and UDP at line rate (95.7 received, 95.4
+sent). A direct cable from the board or the RAD-Moon to a PC lowers the TCP
+send rate to about 28 Mbit/s.
 
 ### NXP MCXE247: wolfCrypt test and benchmark
 

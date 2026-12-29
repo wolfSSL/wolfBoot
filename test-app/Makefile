@@ -1935,8 +1935,9 @@ APP_STRING_RAMFUNCTION:='-DRAMFUNCTION=__attribute__((used,section(".ramcode"),l
 
 # Optional wolfIP network stack in the test-app.
 #   ENABLE_WOLFIP=1       wolfIP ethernet port (nxp_fman, nxp_enetc on LS1028A,
-#                         nxp_mcxe_enet on MCXE247 or nxp_mcxe_emac on
-#                         MCXE31B) + a link/PHY smoke test.
+#                         nxp_mcxe_enet on MCXE247 and S32K148 or
+#                         nxp_mcxe_emac on MCXE31B) + a link/PHY smoke
+#                         test.
 #   WOLFBOOT_TEST_TFTP=1  additionally pull in wolfIP core + TFTP client for
 #                         the full network TFTP-fetch test.
 # Point WOLFBOOT_LIB_WOLFIP at a wolfIP checkout, e.g.
@@ -1952,8 +1953,15 @@ ifeq ($(ENABLE_WOLFIP),1)
     WOLFIP_PORT_OBJ:=nxp_enetc.o
     CFLAGS+=-DWOLFIP_PORT_ENETC
   else ifeq ($(TARGET),s32k1xx)
-    ifneq ($(MCXE247),1)
-      $(error ENABLE_WOLFIP=1 on s32k1xx is only supported on MCXE247)
+    ifneq ($(MCXE247)$(S32K148),1)
+      $(error ENABLE_WOLFIP=1 on s32k1xx is only supported on MCXE247 and S32K148)
+    endif
+    ifeq ($(S32K148),1)
+      # The driver defaults to the FRDM-MCXE247 ENET pins and PHY reset; a
+      # custom board may set its pins in a header instead
+      ifeq ($(filter -DNXP_MCXE_ENET_BOARD_% -DNXP_MCXE_ENET_PINS%,$(CFLAGS_EXTRA)),)
+        $(warning ENABLE_WOLFIP=1 on S32K148 uses the FRDM-MCXE247 ENET pins: set -DNXP_MCXE_ENET_BOARD_S32K148EVB or NXP_MCXE_ENET_PINS)
+      endif
     endif
     # The network test needs the UART
     ifneq ($(DEBUG_UART),1)
