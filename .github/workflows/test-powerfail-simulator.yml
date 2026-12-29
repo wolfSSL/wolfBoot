@@ -209,6 +209,8 @@ jobs:
           tools/scripts/sim-sunnyday-update.sh
           make clean && make test-sim-external-flash-with-enc-update
           tools/scripts/sim-update-fallback.sh
+          make clean && make test-sim-external-flash-with-enc-update
+          tools/scripts/sim-update-powerfail-resume.sh
 
       # TEST with DELTA updates
       - name: make clean
