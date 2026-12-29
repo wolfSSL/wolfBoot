@@ -453,9 +453,19 @@ static void prepare_flash(void)
     ret = mmap_file("/tmp/wolfboot-unit-swap.bin", (void *)MOCK_ADDRESS_SWAP,
             WOLFBOOT_SECTOR_SIZE, NULL);
     ck_assert(ret >= 0);
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+    ret = mmap_file("/tmp/wolfboot-unit-diag.bin",
+            (void *)(uintptr_t)WOLFBOOT_DIAGNOSTICS_ADDRESS,
+            WOLFBOOT_DIAGNOSTICS_SECTORS * WOLFBOOT_SECTOR_SIZE, NULL);
+    ck_assert(ret >= 0);
+#endif
     hal_flash_unlock();
     hal_flash_erase(WOLFBOOT_PARTITION_BOOT_ADDRESS, WOLFBOOT_PARTITION_SIZE);
     hal_flash_erase(WOLFBOOT_PARTITION_UPDATE_ADDRESS, WOLFBOOT_PARTITION_SIZE);
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+    hal_flash_erase(WOLFBOOT_DIAGNOSTICS_ADDRESS,
+        WOLFBOOT_DIAGNOSTICS_SECTORS * WOLFBOOT_SECTOR_SIZE);
+#endif
     hal_flash_lock();
 #ifdef CUSTOM_PARTITION_TRAILER
     memset(mock_trailer, 0xFF, sizeof(mock_trailer));
@@ -467,6 +477,10 @@ static void cleanup_flash(void)
     munmap((void *)MOCK_ADDRESS_UPDATE, WOLFBOOT_PARTITION_SIZE);
     munmap((void *)MOCK_ADDRESS_BOOT, WOLFBOOT_PARTITION_SIZE);
     munmap((void *)MOCK_ADDRESS_SWAP, WOLFBOOT_SECTOR_SIZE);
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+    munmap((void *)(uintptr_t)WOLFBOOT_DIAGNOSTICS_ADDRESS,
+        WOLFBOOT_DIAGNOSTICS_SECTORS * WOLFBOOT_SECTOR_SIZE);
+#endif
 }
 
 /* Write the boot trailer: state byte followed by the 4-byte magic */
@@ -1181,6 +1195,9 @@ START_TEST (test_fallback_iv_image_roundtrips)
 }
 END_TEST
 
+/* These tests call wolfBoot_swap_and_final_erase(), which only the standard
+ * trailer uses */
+#ifndef CUSTOM_PARTITION_TRAILER
 #ifdef CUSTOM_ENCRYPT_KEY
 /* The final swap must not stage the custom-provider key in plaintext in
  * the BOOT staging sector: the provider holds the key across the trailer
@@ -1255,6 +1272,7 @@ START_TEST (test_final_swap_key_persist_failure)
 }
 END_TEST
 #endif
+#endif /* !CUSTOM_PARTITION_TRAILER */
 
 static int buf_is_zero(const uint8_t *buf, size_t len)
 {
@@ -1577,23 +1595,89 @@ START_TEST (test_custom_trailer_power_cut)
 }
 END_TEST
 
-/* Cut the power at every custom trailer write of a rollback: the image that
- * failed to confirm must never come back */
+/* Install v2 and boot it once without confirming it: the next boot rolls
+ * back */
+static void rollback_cut_setup(void)
+{
+    reset_mock_stats();
+    prepare_flash();
+    add_payload(PART_BOOT, 1, TEST_SIZE_SMALL);
+    add_payload(PART_UPDATE, 2, TEST_SIZE_SMALL);
+    wolfBoot_update_trigger();
+    wolfBoot_start();
+    ck_assert_uint_eq(wolfBoot_current_firmware_version(), 2);
+}
+
+/* Boot after a power cut during the rollback of v2, unless the rollback
+ * finished (done). v1 must run confirmed, and v2 must never come back. The
+ * rollback is recorded once, with the version of v2. If record_may_be_lost is
+ * set, the power cut may also have lost the record. */
+static void rollback_cut_check(const char *at, int done, int record_may_be_lost)
+{
+    uint8_t st;
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+    struct wolfBoot_failure_record rec;
+#endif
+
+    if (!done)
+        wolfBoot_start();
+    ck_assert_msg(!wolfBoot_panicked, "%s: panic", at);
+    ck_assert_msg(wolfBoot_current_firmware_version() == 1,
+        "%s: version %u", at, wolfBoot_current_firmware_version());
+    ck_assert_int_eq(wolfBoot_get_partition_state(PART_BOOT, &st), 0);
+    ck_assert_msg(st == IMG_STATE_SUCCESS, "%s: BOOT state 0x%x", at, st);
+    wolfBoot_start();
+    ck_assert_msg(wolfBoot_current_firmware_version() == 1,
+        "%s: rejected image reinstalled", at);
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+    if (record_may_be_lost) {
+        ck_assert_msg(wolfBoot_get_failure_count() <= 1, "%s: %d records",
+            at, wolfBoot_get_failure_count());
+    }
+    else {
+        ck_assert_msg(wolfBoot_get_failure_count() == 1, "%s: %d records",
+            at, wolfBoot_get_failure_count());
+    }
+    /* The record has the version of the image that failed, not of the
+     * image restored to BOOT */
+    if (wolfBoot_get_failure_count() == 1) {
+        ck_assert_int_eq(wolfBoot_get_failure(0, &rec), 0);
+        ck_assert_uint_eq(rec.phase, WOLFBOOT_FAILURE_PHASE_ROLLBACK);
+        ck_assert_msg(rec.fw_version == 2, "%s: recorded version %u", at,
+            rec.fw_version);
+    }
+#else
+    (void)record_may_be_lost;
+#endif
+}
+
+/* True when the last flash power cut hit the failure records */
+static int powercut_in_failure_records(void)
+{
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+    return (mock_powercut_addr >= (uintptr_t)WOLFBOOT_DIAGNOSTICS_ADDRESS) &&
+        (mock_powercut_addr < (uintptr_t)WOLFBOOT_DIAGNOSTICS_ADDRESS +
+            WOLFBOOT_DIAGNOSTICS_SECTORS * WOLFBOOT_SECTOR_SIZE);
+#else
+    return 0;
+#endif
+}
+
+/* Cut the power at every custom trailer write of a rollback, then at every
+ * flash operation: the image that failed to confirm must never come back */
 START_TEST (test_custom_trailer_rollback_power_cut)
 {
+    char at[48];
     int cut;
+    int torn;
     int done = 0;
+    int final_step_started;
+    int swap_cuts = 0;
+    int no_header_cuts = 0;
     uint8_t st;
 
     for (cut = 1; !done; cut++) {
-        reset_mock_stats();
-        prepare_flash();
-        add_payload(PART_BOOT, 1, TEST_SIZE_SMALL);
-        add_payload(PART_UPDATE, 2, TEST_SIZE_SMALL);
-        wolfBoot_update_trigger();
-        wolfBoot_start();
-        ck_assert_uint_eq(wolfBoot_current_firmware_version(), 2);
-        /* v2 not confirmed: this boot rolls back */
+        rollback_cut_setup();
         trailer_cut_countdown = cut;
         if (setjmp(trailer_cut_jmp) == 0) {
             wolfBoot_start();
@@ -1603,20 +1687,64 @@ START_TEST (test_custom_trailer_rollback_power_cut)
             locked = ext_locked = 1;
         }
         trailer_cut_countdown = 0;
-        if (!done)
-            wolfBoot_start();
-        ck_assert_msg(!wolfBoot_panicked, "cut %d: panic", cut);
-        ck_assert_msg(wolfBoot_current_firmware_version() == 1,
-            "cut %d: version %u", cut, wolfBoot_current_firmware_version());
-        ck_assert_int_eq(wolfBoot_get_partition_state(PART_BOOT, &st), 0);
-        ck_assert_msg(st == IMG_STATE_SUCCESS, "cut %d: BOOT state 0x%x",
-            cut, st);
-        wolfBoot_start();
-        ck_assert_msg(wolfBoot_current_firmware_version() == 1,
-            "cut %d: rejected image reinstalled", cut);
+        /* The final step first sets UPDATE to FINAL_ROLLBACK, then BOOT to
+         * SUCCESS. If the trailers have neither state after the power cut,
+         * the final step has written nothing yet. */
+        final_step_started = !done &&
+            (((wolfBoot_get_partition_state(PART_UPDATE, &st) == 0) &&
+              (st == IMG_STATE_FINAL_ROLLBACK)) ||
+             ((wolfBoot_get_partition_state(PART_BOOT, &st) == 0) &&
+              (st == IMG_STATE_SUCCESS)));
+        if (!done && !final_step_started)
+            swap_cuts++;
+        /* When the final step has written something, the next boot only
+         * completes the final step and does not write the record: there can
+         * be no record. Otherwise the next boot restarts or resumes the swap
+         * and writes the record. Without a power cut, the rollback writes
+         * it. */
+        snprintf(at, sizeof(at), "trailer write %d", cut);
+        rollback_cut_check(at, done, final_step_started);
         cleanup_flash();
     }
     ck_assert_int_gt(cut, 2);
+    /* Some power cuts came before the final step wrote anything */
+    ck_assert_int_gt(swap_cuts, 0);
+
+    /* The final step writes only the trailers, so a power cut at a flash
+     * operation comes before the final step, while the record is written, or
+     * after the record. Before the final step, the next boot restarts or
+     * resumes the swap and writes the record. Only a cut while the record is
+     * written can lose it. */
+    done = 0;
+    for (cut = 0; !done; cut++) {
+        for (torn = 0; (torn < 4) && !done; torn++) {
+            rollback_cut_setup();
+            mock_flash_ops = 0;
+            mock_powercut_torn = torn;
+            mock_powercut_at = cut;
+            if (setjmp(mock_powercut_jmp) == 0) {
+                wolfBoot_start();
+                mock_powercut_at = -1;
+                done = 1;
+            }
+            else {
+                locked = ext_locked = 1;
+                /* Without the magic at its start, BOOT has no valid header:
+                 * the power was cut while the first sector of BOOT was being
+                 * copied */
+                if (*(volatile uint32_t *)(uintptr_t)
+                        WOLFBOOT_PARTITION_BOOT_ADDRESS != WOLFBOOT_MAGIC)
+                    no_header_cuts++;
+            }
+            snprintf(at, sizeof(at), "flash op %d, torn mode %d", cut, torn);
+            rollback_cut_check(at, done,
+                !done && powercut_in_failure_records());
+            cleanup_flash();
+        }
+    }
+    mock_powercut_torn = 0;
+    /* Some power cuts left BOOT without a valid header */
+    ck_assert_int_gt(no_header_cuts, 0);
 }
 END_TEST
 #endif
@@ -2048,6 +2176,41 @@ START_TEST (test_update_then_rollback_smaller)
     roundtrip_run(TEST_SIZE_SMALL / 2);
 }
 END_TEST
+
+#if !defined(DISABLE_BACKUP) && defined(WOLFBOOT_PERSIST_FAILURE_STATUS)
+/* The rollback of an image that never confirmed is recorded once, with the
+ * version of that image */
+START_TEST (test_rollback_records_failure)
+{
+    struct wolfBoot_failure_record rec;
+
+    reset_mock_stats();
+    prepare_flash();
+    add_payload(PART_BOOT, 1, TEST_SIZE_SMALL);
+    add_payload(PART_UPDATE, 2, TEST_SIZE_SMALL);
+    wolfBoot_update_trigger();
+    wolfBoot_start();
+    ck_assert(!wolfBoot_panicked);
+    ck_assert_uint_eq(wolfBoot_current_firmware_version(), 2);
+    ck_assert_int_eq(wolfBoot_get_failure_count(), 0);
+    /* v2 not confirmed: this boot rolls back */
+    wolfBoot_start();
+    ck_assert(!wolfBoot_panicked);
+    ck_assert_uint_eq(wolfBoot_current_firmware_version(), 1);
+    ck_assert_int_eq(wolfBoot_get_failure_count(), 1);
+    ck_assert_int_eq(wolfBoot_get_failure(0, &rec), 0);
+    ck_assert_uint_eq(rec.phase, WOLFBOOT_FAILURE_PHASE_ROLLBACK);
+    ck_assert_uint_eq(rec.cause, WOLFBOOT_FAILURE_CAUSE_NOT_CONFIRMED);
+    ck_assert_uint_eq(rec.partition, PART_BOOT);
+    ck_assert_uint_eq(rec.fw_version, 2);
+    /* The restored image is confirmed: nothing more to record */
+    wolfBoot_start();
+    ck_assert_uint_eq(wolfBoot_current_firmware_version(), 1);
+    ck_assert_int_eq(wolfBoot_get_failure_count(), 1);
+    cleanup_flash();
+}
+END_TEST
+#endif
 
 #if !defined(DISABLE_BACKUP) && !defined(DELTA_UPDATES) && \
     !defined(EXT_ENCRYPTED) && !defined(CUSTOM_PARTITION_TRAILER)
@@ -3682,6 +3845,10 @@ Suite *wolfboot_suite(void)
     !defined(EXT_ENCRYPTED) && !defined(CUSTOM_PARTITION_TRAILER)
     TCase *power_cut = tcase_create("Power cut during update");
 #endif
+#if !defined(DISABLE_BACKUP) && defined(CUSTOM_PARTITION_TRAILER)
+    TCase *custom_trailer_power_cut =
+        tcase_create("Custom trailer rollback power cut");
+#endif
     TCase *emergency_rollback_failure_due_to_bad_update = tcase_create("Emergency rollback failure due to bad update");
     TCase *empty_boot_partition_update = tcase_create("Empty boot partition update");
     TCase *empty_boot_but_update_sha_corrupted_denied = tcase_create("Empty boot partition but update SHA corrupted");
@@ -3714,11 +3881,13 @@ Suite *wolfboot_suite(void)
 #ifdef EXT_ENCRYPTED
     tcase_add_test(fallback_verify, test_fallback_image_verification_rejects_corruption);
     tcase_add_test(fallback_verify, test_fallback_iv_image_roundtrips);
+#ifndef CUSTOM_PARTITION_TRAILER
 #ifdef CUSTOM_ENCRYPT_KEY
     tcase_add_test(fallback_verify, test_final_swap_custom_key_not_staged);
 #else
     tcase_add_test(fallback_verify, test_final_swap_key_read_failure);
     tcase_add_test(fallback_verify, test_final_swap_key_persist_failure);
+#endif
 #endif
     tcase_add_test(fallback_verify, test_enc_handoff_wipes_cipher_context);
 #ifdef CUSTOM_ENCRYPT_KEY
@@ -3761,8 +3930,11 @@ Suite *wolfboot_suite(void)
 #endif
 #if !defined(DISABLE_BACKUP) && defined(CUSTOM_PARTITION_TRAILER)
     tcase_add_test(forward_update_samesize, test_custom_trailer_power_cut);
-    tcase_add_test(forward_update_samesize,
+    /* The rollback sweep boots thousands of times, longer than the 4 second
+     * default timeout of check */
+    tcase_add_test(custom_trailer_power_cut,
         test_custom_trailer_rollback_power_cut);
+    tcase_set_timeout(custom_trailer_power_cut, 600);
 #endif
 #if defined(PART_SWAP_EXT) && !defined(DISABLE_BACKUP)
     tcase_add_test(forward_update_samesize, test_update_resume_from_backup_flag);
@@ -3805,6 +3977,9 @@ Suite *wolfboot_suite(void)
     tcase_add_test(emergency_rollback, test_update_then_rollback_samesize);
     tcase_add_test(emergency_rollback, test_update_then_rollback_larger);
     tcase_add_test(emergency_rollback, test_update_then_rollback_smaller);
+#endif
+#if !defined(DISABLE_BACKUP) && defined(WOLFBOOT_PERSIST_FAILURE_STATUS)
+    tcase_add_test(emergency_rollback, test_rollback_records_failure);
 #endif
 #if !defined(DISABLE_BACKUP) && !defined(DELTA_UPDATES) && \
     !defined(EXT_ENCRYPTED) && !defined(CUSTOM_PARTITION_TRAILER)
@@ -3859,11 +4034,13 @@ Suite *wolfboot_suite(void)
 #ifdef EXT_ENCRYPTED
     tcase_add_test(fallback_verify, test_fallback_image_verification_rejects_corruption);
     tcase_add_test(fallback_verify, test_fallback_iv_image_roundtrips);
+#ifndef CUSTOM_PARTITION_TRAILER
 #ifdef CUSTOM_ENCRYPT_KEY
     tcase_add_test(fallback_verify, test_final_swap_custom_key_not_staged);
 #else
     tcase_add_test(fallback_verify, test_final_swap_key_read_failure);
     tcase_add_test(fallback_verify, test_final_swap_key_persist_failure);
+#endif
 #endif
     tcase_add_test(fallback_verify, test_enc_handoff_wipes_cipher_context);
 #ifdef CUSTOM_ENCRYPT_KEY
@@ -3894,6 +4071,9 @@ Suite *wolfboot_suite(void)
 #if !defined(DISABLE_BACKUP) && !defined(DELTA_UPDATES) && \
     !defined(EXT_ENCRYPTED) && !defined(CUSTOM_PARTITION_TRAILER)
     suite_add_tcase(s, power_cut);
+#endif
+#if !defined(DISABLE_BACKUP) && defined(CUSTOM_PARTITION_TRAILER)
+    suite_add_tcase(s, custom_trailer_power_cut);
 #endif
     suite_add_tcase(s, emergency_rollback_failure_due_to_bad_update);
     suite_add_tcase(s, empty_boot_partition_update);
