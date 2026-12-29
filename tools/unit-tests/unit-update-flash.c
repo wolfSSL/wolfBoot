@@ -1595,28 +1595,89 @@ START_TEST (test_custom_trailer_power_cut)
 }
 END_TEST
 
-/* Cut the power at every custom trailer write of a rollback: the image that
- * failed to confirm must never come back */
-START_TEST (test_custom_trailer_rollback_power_cut)
+/* Install v2 and boot it once without confirming it: the next boot rolls
+ * back */
+static void rollback_cut_setup(void)
 {
-    int cut;
-    int done = 0;
+    reset_mock_stats();
+    prepare_flash();
+    add_payload(PART_BOOT, 1, TEST_SIZE_SMALL);
+    add_payload(PART_UPDATE, 2, TEST_SIZE_SMALL);
+    wolfBoot_update_trigger();
+    wolfBoot_start();
+    ck_assert_uint_eq(wolfBoot_current_firmware_version(), 2);
+}
+
+/* Boot after a power cut during the rollback of v2, unless the rollback
+ * finished (done). v1 must run confirmed, and v2 must never come back. The
+ * rollback is recorded once, with the version of v2. If record_may_be_lost is
+ * set, the power cut may also have lost the record. */
+static void rollback_cut_check(const char *at, int done, int record_may_be_lost)
+{
     uint8_t st;
 #ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
     struct wolfBoot_failure_record rec;
-    int final_step_started;
-    int swap_cuts = 0;
 #endif
 
-    for (cut = 1; !done; cut++) {
-        reset_mock_stats();
-        prepare_flash();
-        add_payload(PART_BOOT, 1, TEST_SIZE_SMALL);
-        add_payload(PART_UPDATE, 2, TEST_SIZE_SMALL);
-        wolfBoot_update_trigger();
+    if (!done)
         wolfBoot_start();
-        ck_assert_uint_eq(wolfBoot_current_firmware_version(), 2);
-        /* v2 not confirmed: this boot rolls back */
+    ck_assert_msg(!wolfBoot_panicked, "%s: panic", at);
+    ck_assert_msg(wolfBoot_current_firmware_version() == 1,
+        "%s: version %u", at, wolfBoot_current_firmware_version());
+    ck_assert_int_eq(wolfBoot_get_partition_state(PART_BOOT, &st), 0);
+    ck_assert_msg(st == IMG_STATE_SUCCESS, "%s: BOOT state 0x%x", at, st);
+    wolfBoot_start();
+    ck_assert_msg(wolfBoot_current_firmware_version() == 1,
+        "%s: rejected image reinstalled", at);
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+    if (record_may_be_lost) {
+        ck_assert_msg(wolfBoot_get_failure_count() <= 1, "%s: %d records",
+            at, wolfBoot_get_failure_count());
+    }
+    else {
+        ck_assert_msg(wolfBoot_get_failure_count() == 1, "%s: %d records",
+            at, wolfBoot_get_failure_count());
+    }
+    /* The record has the version of the image that failed, not of the
+     * image restored to BOOT */
+    if (wolfBoot_get_failure_count() == 1) {
+        ck_assert_int_eq(wolfBoot_get_failure(0, &rec), 0);
+        ck_assert_uint_eq(rec.phase, WOLFBOOT_FAILURE_PHASE_ROLLBACK);
+        ck_assert_msg(rec.fw_version == 2, "%s: recorded version %u", at,
+            rec.fw_version);
+    }
+#else
+    (void)record_may_be_lost;
+#endif
+}
+
+/* True when the last flash power cut hit the failure records */
+static int powercut_in_failure_records(void)
+{
+#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
+    return (mock_powercut_addr >= (uintptr_t)WOLFBOOT_DIAGNOSTICS_ADDRESS) &&
+        (mock_powercut_addr < (uintptr_t)WOLFBOOT_DIAGNOSTICS_ADDRESS +
+            WOLFBOOT_DIAGNOSTICS_SECTORS * WOLFBOOT_SECTOR_SIZE);
+#else
+    return 0;
+#endif
+}
+
+/* Cut the power at every custom trailer write of a rollback, then at every
+ * flash operation: the image that failed to confirm must never come back */
+START_TEST (test_custom_trailer_rollback_power_cut)
+{
+    char at[48];
+    int cut;
+    int torn;
+    int done = 0;
+    int final_step_started;
+    int swap_cuts = 0;
+    int no_header_cuts = 0;
+    uint8_t st;
+
+    for (cut = 1; !done; cut++) {
+        rollback_cut_setup();
         trailer_cut_countdown = cut;
         if (setjmp(trailer_cut_jmp) == 0) {
             wolfBoot_start();
@@ -1626,7 +1687,6 @@ START_TEST (test_custom_trailer_rollback_power_cut)
             locked = ext_locked = 1;
         }
         trailer_cut_countdown = 0;
-#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
         /* The final step first sets UPDATE to FINAL_ROLLBACK, then BOOT to
          * SUCCESS. If the trailers have neither state after the power cut,
          * the final step has written nothing yet. */
@@ -1637,48 +1697,54 @@ START_TEST (test_custom_trailer_rollback_power_cut)
               (st == IMG_STATE_SUCCESS)));
         if (!done && !final_step_started)
             swap_cuts++;
-#endif
-        if (!done)
-            wolfBoot_start();
-        ck_assert_msg(!wolfBoot_panicked, "cut %d: panic", cut);
-        ck_assert_msg(wolfBoot_current_firmware_version() == 1,
-            "cut %d: version %u", cut, wolfBoot_current_firmware_version());
-        ck_assert_int_eq(wolfBoot_get_partition_state(PART_BOOT, &st), 0);
-        ck_assert_msg(st == IMG_STATE_SUCCESS, "cut %d: BOOT state 0x%x",
-            cut, st);
-        wolfBoot_start();
-        ck_assert_msg(wolfBoot_current_firmware_version() == 1,
-            "cut %d: rejected image reinstalled", cut);
-#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
         /* When the final step has written something, the next boot only
          * completes the final step and does not write the record: there can
          * be no record. Otherwise the next boot restarts or resumes the swap
          * and writes the record. Without a power cut, the rollback writes
          * it. */
-        if (final_step_started) {
-            ck_assert_msg(wolfBoot_get_failure_count() <= 1,
-                "cut %d: %d records", cut, wolfBoot_get_failure_count());
-        }
-        else {
-            ck_assert_msg(wolfBoot_get_failure_count() == 1,
-                "cut %d: %d records", cut, wolfBoot_get_failure_count());
-        }
-        /* The record has the version of the image that failed, not of the
-         * image restored to BOOT */
-        if (wolfBoot_get_failure_count() == 1) {
-            ck_assert_int_eq(wolfBoot_get_failure(0, &rec), 0);
-            ck_assert_uint_eq(rec.phase, WOLFBOOT_FAILURE_PHASE_ROLLBACK);
-            ck_assert_msg(rec.fw_version == 2, "cut %d: recorded version %u",
-                cut, rec.fw_version);
-        }
-#endif
+        snprintf(at, sizeof(at), "trailer write %d", cut);
+        rollback_cut_check(at, done, final_step_started);
         cleanup_flash();
     }
     ck_assert_int_gt(cut, 2);
-#ifdef WOLFBOOT_PERSIST_FAILURE_STATUS
     /* Some power cuts came before the final step wrote anything */
     ck_assert_int_gt(swap_cuts, 0);
-#endif
+
+    /* The final step writes only the trailers, so a power cut at a flash
+     * operation comes before the final step, while the record is written, or
+     * after the record. Before the final step, the next boot restarts or
+     * resumes the swap and writes the record. Only a cut while the record is
+     * written can lose it. */
+    done = 0;
+    for (cut = 0; !done; cut++) {
+        for (torn = 0; (torn < 4) && !done; torn++) {
+            rollback_cut_setup();
+            mock_flash_ops = 0;
+            mock_powercut_torn = torn;
+            mock_powercut_at = cut;
+            if (setjmp(mock_powercut_jmp) == 0) {
+                wolfBoot_start();
+                mock_powercut_at = -1;
+                done = 1;
+            }
+            else {
+                locked = ext_locked = 1;
+                /* Without the magic at its start, BOOT has no valid header:
+                 * the power was cut while the first sector of BOOT was being
+                 * copied */
+                if (*(volatile uint32_t *)(uintptr_t)
+                        WOLFBOOT_PARTITION_BOOT_ADDRESS != WOLFBOOT_MAGIC)
+                    no_header_cuts++;
+            }
+            snprintf(at, sizeof(at), "flash op %d, torn mode %d", cut, torn);
+            rollback_cut_check(at, done,
+                !done && powercut_in_failure_records());
+            cleanup_flash();
+        }
+    }
+    mock_powercut_torn = 0;
+    /* Some power cuts left BOOT without a valid header */
+    ck_assert_int_gt(no_header_cuts, 0);
 }
 END_TEST
 #endif
