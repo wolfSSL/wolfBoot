@@ -128,8 +128,8 @@ ifeq ($(TARGET),ti_hercules)
   CFLAGS+=-I"../include"
 else
   CFLAGS+=-Wall -ffreestanding -Wno-unused -ffunction-sections -fdata-sections
-  # Stack usage computation not supported on TriCore
-  ifneq ($(ARCH),AURIX)
+  # Stack usage computation not supported on TriCore or AVR32 GCC 4.4
+  ifeq ($(filter AURIX AVR32,$(ARCH)),)
     ifneq ($(TARGET),ti_am64x_r5)
       ifneq ($(USE_CLANG),1)
         CFLAGS+=-Wstack-usage=$(STACK_USAGE_LIMIT)
@@ -162,6 +162,9 @@ else
       # The flash driver must run from RAM: code flash cannot be read in P/E mode
       ../hal/renesas-rx.o: CFLAGS+=-DRAM_CODE -D__WOLFBOOT
     endif
+  else ifeq ($(ARCH),AVR32)
+    APP_OBJS:=app_$(TARGET).o ../test-app/libwolfboot.o ../src/boot_avr32.o \
+              ../src/boot_avr32_start.o ../hal/uart/uart_drv_$(TARGET).o
   else ifeq ($(WOLFHAL),1)
     APP_OBJS:=app_wolfhal.o led.o system.o timer.o ../test-app/libwolfboot.o
   else

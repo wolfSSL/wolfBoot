@@ -3342,6 +3342,30 @@ ifeq ($(TARGET),aarch64_efi)
   UPDATE_OBJS:=src/update_ram.o
 endif
 
+## AVR32 UC (UC3), big-endian
+ifeq ($(ARCH),AVR32)
+  AVR32_GCC_PATH?=~/Projects/tools/avr32/avr32-gnu-toolchain-linux_x86_64
+  CROSS_COMPILE?=$(AVR32_GCC_PATH)/bin/avr32-
+  AVR32_PART?=uc3l064
+  BIG_ENDIAN=1
+  # GCC 4.4.7 (AVR32 toolchain 3.4.3) has no -Wstack-usage
+  USE_GCC_HEADLESS=0
+  CFLAGS+=-mpart=$(AVR32_PART) -DARCH_AVR32 -ffreestanding -nostartfiles
+  CFLAGS+=-ffunction-sections -fdata-sections -fno-common -Wall -Wno-unused
+  # The toolchain's newlib stdint.h has no UINTPTR_MAX
+  CFLAGS+=-DUINTPTR_MAX=0xFFFFFFFFUL
+  # GCC 4.4 reports false strict-aliasing errors in sp_int.c
+  CFLAGS+=-fno-strict-aliasing
+  LDFLAGS+=-mpart=$(AVR32_PART) -nostartfiles -Wl,--gc-sections \
+           -Wl,-Map=wolfboot.map
+  LSCRIPT_FLAGS+=-T $(LSCRIPT)
+  OBJS+=src/boot_avr32_start.o src/boot_avr32.o
+  ifeq ($(SPMATH),1)
+    MATH_OBJS += $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sp_c32.o
+  endif
+  ARCH_FLASH_OFFSET=0x80000000
+endif
+
 ifeq ($(ARCH),sim)
   USE_GCC_HEADLESS=0
   LD = gcc
