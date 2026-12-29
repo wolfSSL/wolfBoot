@@ -21,6 +21,7 @@ This README describes configuration of supported targets.
 * [Intel x86-64 Intel FSP](#intel-x86_64-with-intel-fsp-support)
 * [Kontron VX3060-S2](#kontron-vx3060-s2)
 * [NAI 68INT6 (Intel Tiger Lake)](#nai-68int6-intel-tiger-lake)
+* [Microchip AVR32 UC3-L0](#microchip-avr32-uc3-l0)
 * [Microchip PIC32CK](#microchip-pic32ck)
 * [Microchip PIC32CZ](#microchip-pic32cz)
 * [Microchip PolarFire SoC](#microchip-polarfire-soc)
@@ -6234,6 +6235,61 @@ at addresses 0x400000 and 0x800000, authenticate, load to DRAM and stage from
 
 Ensure that the application is compiled to run from `LOAD_ADDRESS`.
 Check `test-app/ARM-sama5d3.ld` for details.
+
+## Microchip AVR32 UC3-L0
+
+Target board: UC3-L0 Xplained, with the AT32UC3L064 (Atmel, now Microchip): AVR32 UC3 core, big-endian, 64 KB of flash in 256-byte pages and 16 KB of SRAM.
+
+Build with the Microchip AVR32 GNU Toolchain 3.4.3 (GCC 4.4.7) and the AVR32 device headers (`avr32-headers-6.2.0.742.zip`, unpacked into the toolchain's `avr32/include`). `AVR32_GCC_PATH` points at the toolchain (default `~/Projects/tools/avr32/avr32-gnu-toolchain-linux_x86_64`). Its binutils assert in a non-C locale, so build with `LC_ALL=C`:
+
+```sh
+cp config/examples/uc3l0.config .config
+LC_ALL=C make
+```
+
+`hal/uc3l0.c` runs the CPU and both peripheral buses at 40 MHz (one flash wait state, high speed read mode, sequential and branch target buffers on) from DFLL0 at 80 MHz, locked to the board's 32.768 kHz crystal, and drives the FLASHCDW controller for page erase and write. The read buffers are off while the flash is unlocked: with them on, page writes are lost. Every DFLL lock is checked with the frequency meter (FREQM) against the crystal, within 1%, and a wrong frequency restarts the DFLL, up to 4 tries. If the DFLL never measures right, it stays on the internal RC120M oscillator divided by 4 (by 8 if high speed read mode does not start) and sets the console baud rate from the FREQM measurement of RC120M (one board measured about 8% fast). If the crystal does not start there is no reference to measure against, and the console runs at the nominal RC120M rate, which can be too far off for 57600 baud. The first boot after power-up also waits for the crystal startup count (131072 RCSYS cycles, about 1.1 s at 115 kHz).
+
+A boot with the test-app, from reset to the image marked successful, takes 4.2 s; most of it is the Ed25519 signature verify (3.6 s at 40 MHz).
+
+### UC3-L0 Flash Layout
+
+The board ships with a protected 8 KB UART bootloader at the start of flash, which starts the application at `0x80002000`. wolfBoot is linked there and keeps the factory bootloader:
+
+| Region | Address | Size |
+|--------|---------|------|
+| Factory UART bootloader | `0x80000000` | 8 KB |
+| wolfBoot | `0x80002000` | 16 KB |
+| BOOT partition | `0x80006000` | 0x4F00 (19.75 KB) |
+| UPDATE partition | `0x8000AF00` | 0x4F00 (19.75 KB) |
+| SWAP sector | `0x8000FE00` | 256 B |
+
+wolfBoot fits in 16 KB with `SIGN=ED25519` and `HASH=SHA256`: 16180 bytes with GCC 4.4.7 at `-Os`. `SIGN=ECC256` needs 19.5 KB and does not fit this layout. `DEBUG_UART=1` adds about 2 KB and does not fit either, so wolfBoot itself prints nothing; the test-app reports the partition versions and drives the update.
+
+### UC3-L0 Console
+
+USART2 on PA06 (TX) / PA07 (RX) is bridged by the board controller to its USB CDC port, at 57600 8N1. `test-app/app_uc3l0.c` prints the BOOT and UPDATE versions there and marks the running image successful. When the UPDATE partition holds a newer version, sending `u` triggers the update and reboots through the watchdog.
+
+### UC3-L0 Programming
+
+`make` produces `factory.bin`: wolfBoot followed by the signed test-app in the BOOT partition, starting at `0x80002000`. Convert it to Intel HEX so the programmer gets the address, then program it with Atmel FLIP's BatchISP through the factory bootloader (hold SW0 while plugging in USB to enter it):
+
+```sh
+LC_ALL=C avr32-objcopy -I binary -O ihex --change-addresses 0x80002000 \
+    factory.bin factory.hex
+batchisp -device AT32UC3L064 -hardware RS232 -port COMx -baudrate 115200 \
+    -operation erase f memory flash blankcheck loadbuffer factory.hex \
+    program verify start reset 0
+```
+
+or with a JTAG programmer (AVR ONE!, JTAGICE mkII, Atmel-ICE). A JTAG chip erase also removes the factory bootloader, which is what starts wolfBoot at `0x80002000`: erase and program only the pages from `0x80002000`, or program the bootloader back. A signed update goes at the UPDATE partition, `0x8000AF00`:
+
+```sh
+./tools/keytools/sign --ed25519 --sha256 test-app/image.bin wolfboot_signing_private_key.der 2
+```
+
+The BatchISP command above erases the whole application flash, wolfBoot and BOOT included, so program the update in the same session as `factory.hex` (merge `image_v2_signed.bin`, converted with `avr32-objcopy -I binary -O ihex --change-addresses 0x8000AF00`, into the HEX file), or program only the UPDATE pages over JTAG.
+
+A wolfCrypt test and benchmark for the AT32UC3L064 lives in wolfssl-examples, `embedded/avr32_uc3l0`.
 
 ## Microchip PIC32CK
 

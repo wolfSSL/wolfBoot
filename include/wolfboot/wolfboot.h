@@ -235,6 +235,18 @@ extern "C" {
 #define WOLFBOOT_HDR_GET_U16(p) \
     ((uint16_t)((((const uint8_t*)(p))[0] & 0xFF) | \
                ((((const uint8_t*)(p))[1] & 0xFF) << 8)))
+#elif defined(ARCH_AVR32)
+/* AVR32 faults on a word load at a 2-byte aligned address, so assemble the
+ * big-endian word a load would return; the caller's im2n()/im2ns() then
+ * swaps it as usual. */
+#define WOLFBOOT_HDR_GET_U32(p) \
+    (((uint32_t)((const uint8_t*)(p))[0] << 24) | \
+     ((uint32_t)((const uint8_t*)(p))[1] << 16) | \
+     ((uint32_t)((const uint8_t*)(p))[2] << 8)  | \
+     ((uint32_t)((const uint8_t*)(p))[3]))
+#define WOLFBOOT_HDR_GET_U16(p) \
+    ((uint16_t)((((const uint8_t*)(p))[0] << 8) | \
+               (((const uint8_t*)(p))[1])))
 #else
 #define WOLFBOOT_HDR_GET_U32(p) (*(const uint32_t*)(const void*)(p))
 #define WOLFBOOT_HDR_GET_U16(p) (*(const uint16_t*)(const void*)(p))
