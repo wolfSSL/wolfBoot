@@ -361,13 +361,9 @@ extern int tolower(int c);
 #if !defined(PKCS11_SMALL) && !defined(WOLFCRYPT_TEST) && !defined(WOLFCRYPT_BENCHMARK)
 #       define HAVE_ECC_CDH
 #endif
-        /* Don't force SP_MATH when a config selects SP_MATH_ALL (SPMATHALL=1,
-         * e.g. T1024/T1040); the two SP math backends are mutually exclusive. */
-#   if !defined(WOLFSSL_SP_MATH_ALL)
-#       define WOLFSSL_SP_MATH
-#       define WOLFSSL_SP_SMALL
-#   endif
-#       define WOLFSSL_HAVE_SP_ECC
+#       if !defined(USE_FAST_MATH) && !defined(WOLFBOOT_TZ_FWTPM)
+#           define WOLFSSL_HAVE_SP_ECC
+#       endif
 #       if !defined(WOLFBOOT_ENABLE_WOLFHSM_CLIENT) && \
            !defined(WOLFBOOT_ENABLE_WOLFHSM_SERVER)
 #           define WOLFSSL_KEY_GEN
@@ -759,6 +755,8 @@ extern int tolower(int c);
     #endif
 
     #ifdef WOLFTPM_MMIO
+        /* Freestanding x86 has no clock_gettime, even with host headers. */
+        #define WOLFTPM_NO_MONOTONIC_MS
         /* IO callback it above TIS and includes Address and if read/write */
         #define WOLFTPM_ADV_IO
     #endif
@@ -1137,7 +1135,10 @@ extern int tolower(int c);
        !defined(WOLFCRYPT_TEST) && !defined(WOLFCRYPT_BENCHMARK) && \
        !defined(WOLFCRYPT_MAX32666_TEST)
 #       define NO_WOLFSSL_MEMORY
-#       define WOLFSSL_NO_MALLOC
+        /* Fast Math RSA needs more stack than fwTPM has. Use its secure heap. */
+#       if !defined(WOLFBOOT_TZ_FWTPM) || !defined(USE_FAST_MATH)
+#           define WOLFSSL_NO_MALLOC
+#       endif
 #   endif
 #endif
 

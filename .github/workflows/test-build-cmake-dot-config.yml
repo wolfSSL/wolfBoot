@@ -32,6 +32,10 @@ jobs:
           - stm32l5.config
           - stm32u5.config
           - stm32wb.config
+        include:
+          # Compile both consumers of the generated PSA configuration.
+          - target: stm32h5-tz-psa.config
+            cmake_args: -DBUILD_TEST_APPS=ON
 
     steps:
       - uses: actions/checkout@v4
@@ -78,7 +82,8 @@ jobs:
             # Here we should see the .config file values read and displayed:
             cmake -S . -B "${BUILD_DIR}" \
               -DUSE_DOT_CONFIG=ON        \
-              -DWOLFBOOT_TARGET="${TARGET}" 2>&1 | tee "${LOG_FILE}"
+              -DWOLFBOOT_TARGET="${TARGET}" \
+              ${{ matrix.cmake_args }} 2>&1 | tee "${LOG_FILE}"
 
             # Config dot-config mode
             if grep -q -- "${KEYWORD}" "${LOG_FILE}"; then

@@ -1434,6 +1434,10 @@ static int wolfRNG_GetSeedCB(OS_Seed* os, uint8_t* seed, uint32_t sz)
 {
     int rc;
     (void)os;
+    /* StartAuthSession seeds the RNG for its salt before a session exists,
+     * so that request cannot use parameter encryption. */
+    if (wolftpm_session.handle.hndl == 0)
+        return wolfTPM2_GetRandom(&wolftpm_dev, seed, sz);
     /* enable parameter encryption for the RNG request */
     rc = wolfTPM2_SetAuthSession(&wolftpm_dev, 0, &wolftpm_session,
         (TPMA_SESSION_decrypt | TPMA_SESSION_encrypt |

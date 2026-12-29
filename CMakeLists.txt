@@ -602,6 +602,13 @@ if(WOLFCRYPT_TZ_PSA)
         WOLFSSL_PSA_ENGINE WC_ALLOW_ECC_ZERO_HASH WOLFSSL_AES_TOUCH_LINES
         WOLFPSA_CUSTOM_STORE NO_DES3 NO_DES3_TLS_SUITES
         WOLFCOSE_LEAN WOLFCOSE_ENABLE_EXT_SIGN)
+    if(WOLFBOOT_UDS_UID_FALLBACK_FORTEST)
+        if(WOLFBOOT_PRODUCTION OR HWPUF)
+            message(FATAL_ERROR "WOLFBOOT_UDS_UID_FALLBACK_FORTEST is incompatible with WOLFBOOT_PRODUCTION or HWPUF")
+        endif()
+        message(WARNING "WOLFBOOT_UDS_UID_FALLBACK_FORTEST derives the UDS from the public device UID for testing only")
+        list(APPEND WOLFBOOT_DEFS WOLFBOOT_UDS_UID_FALLBACK_FORTEST)
+    endif()
     if(WOLFBOOT_DICE_HW)
         list(APPEND WOLFBOOT_DEFS WOLFBOOT_DICE_HW)
         if(WOLFBOOT_TARGET STREQUAL "mcxn")
@@ -744,6 +751,15 @@ if(ARCH STREQUAL "ARM")
 
     if(${WOLFBOOT_TARGET} STREQUAL "stm32h5")
         set(ARCH_FLASH_OFFSET 0x08000000)
+        # Unoptimized secure services exceed the flash space before the key vault.
+        if((WOLFCRYPT_TZ_PSA OR WOLFCRYPT_TZ_PKCS11) AND
+           NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+            if(DEBUG)
+                set(CMAKE_BUILD_TYPE Debug)
+            else()
+                set(CMAKE_BUILD_TYPE Release)
+            endif()
+        endif()
         if(STM32H5_BOARD STREQUAL "h573i_dk")
             list(APPEND WOLFBOOT_DEFS STM32H573I_DK)
         endif()
@@ -1568,6 +1584,28 @@ target_include_directories(target BEFORE INTERFACE
                                     ${CMAKE_CURRENT_BINARY_DIR}
                                     ${CMAKE_CURRENT_SOURCE_DIR}/lib/wolfssl)
 
+if(WOLFCRYPT_TZ_PSA)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(WOLFPSA_TOOLS "${WOLFBOOT_ROOT}/lib/wolfPSA/tools")
+    set(WOLFPSA_CONFIG "${CMAKE_CURRENT_BINARY_DIR}/crypto_config_generated.h")
+    string(TOUPPER "${CMAKE_BUILD_TYPE}" _build_type)
+    separate_arguments(_psa_cflags NATIVE_COMMAND
+        "${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${_build_type}}")
+
+    # Probe the secure wolfCrypt build before any consumer of target.h.
+    # The generator preserves the header timestamp when the settings match.
+    add_custom_target(wolfpsa_config
+        BYPRODUCTS "${WOLFPSA_CONFIG}"
+        COMMAND "${Python3_EXECUTABLE}" "${WOLFPSA_TOOLS}/gen-crypto-config.py"
+            "${WOLFPSA_CONFIG}" "${CMAKE_C_COMPILER}" "${WOLFPSA_TOOLS}/psa_want_probe.c"
+            ${_psa_cflags}
+            "$<$<BOOL:${CMAKE_SYSROOT}>:--sysroot=${CMAKE_SYSROOT}>"
+            "-D$<JOIN:$<TARGET_PROPERTY:wolfcrypt,COMPILE_DEFINITIONS>,;-D>"
+            "-I$<JOIN:$<TARGET_PROPERTY:wolfcrypt,INCLUDE_DIRECTORIES>,;-I>"
+            "$<TARGET_PROPERTY:wolfcrypt,COMPILE_OPTIONS>"
+        COMMAND_EXPAND_LISTS VERBATIM)
+    add_dependencies(target wolfpsa_config)
+endif()
 
 #---------------------------------------------------------------------------------------------
 # keystore

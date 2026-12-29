@@ -1916,6 +1916,16 @@ endif
 
 ifeq ($(WOLFCRYPT_TZ_PKCS11),1)
   CFLAGS+=-DSECURE_PKCS11
+  ifneq (,$(filter mcxn mcxw,$(TARGET)))
+    # Fit the secure image below the key vault (MCXN) or NSC region (MCXW).
+    CFLAGS+=-DWOLFSSL_AES_SMALL_TABLES
+    ifeq ($(USE_GCC),1)
+      ifneq ($(USE_CLANG),1)
+        # Limit LTO to wolfPKCS11 and keep the TrustZone gateways separate.
+        $(WOLFBOOT_LIB_WOLFPKCS11)/src/%.o: private CFLAGS+=-flto
+      endif
+    endif
+  endif
   CFLAGS+=-DWOLFPKCS11_USER_SETTINGS
   CFLAGS+=-DWOLFSSL_PKCS11_RW_TOKENS
   CFLAGS+=-DCK_CALLABLE="__attribute__((cmse_nonsecure_entry))"
@@ -2046,6 +2056,14 @@ endif
 
 ifeq ($(WOLFCRYPT_TZ_FWTPM),1)
   CFLAGS+=-DWOLFBOOT_TZ_FWTPM
+  # fwTPM needs the full SP Montgomery API for RSA CRT. Only SPMATH=1
+  # links the accelerated ECC objects. SPMATHALL already selects full SP.
+  ifeq ($(SPMATH),1)
+    CFLAGS+=-DWOLFSSL_SP_MATH_ALL -DWOLFSSL_HAVE_SP_ECC
+  endif
+  ifneq (,$(filter 1,$(SPMATH) $(SPMATHALL)))
+    CFLAGS+=-DWOLFSSL_SP_SMALL
+  endif
   CFLAGS+=-DWOLFCRYPT_SECURE_MODE
   CFLAGS+=-DWOLFTPM_FWTPM
   CFLAGS+=-DFWTPM_NO_NV
@@ -2068,6 +2086,13 @@ ifeq ($(WOLFCRYPT_TZ_FWTPM),1)
   WOLFCRYPT_OBJS+=src/fwtpm_callable.o
   WOLFCRYPT_OBJS+=$(WOLFBOOT_LIB_WOLFTPM)/src/fwtpm/fwtpm.o
   WOLFCRYPT_OBJS+=$(WOLFBOOT_LIB_WOLFTPM)/src/fwtpm/fwtpm_command.o
+  ifeq ($(USE_GCC),1)
+    ifneq ($(USE_CLANG),1)
+      # GCC 15 misses that rc == 0 guards both the assignment and use of
+      # pcrIndex in PCR_Event. Keep the warning visible in this wolfTPM file.
+      $(WOLFBOOT_LIB_WOLFTPM)/src/fwtpm/fwtpm_command.o: private CFLAGS+=-Wno-error=maybe-uninitialized
+    endif
+  endif
   WOLFCRYPT_OBJS+=$(WOLFBOOT_LIB_WOLFTPM)/src/fwtpm/fwtpm_crypto.o
   WOLFCRYPT_OBJS+=$(WOLFBOOT_LIB_WOLFTPM)/src/fwtpm/fwtpm_nv.o
   WOLFCRYPT_OBJS+=$(WOLFBOOT_LIB_WOLFTPM)/src/tpm2_util.o

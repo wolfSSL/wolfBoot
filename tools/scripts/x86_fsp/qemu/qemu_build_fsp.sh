@@ -4,7 +4,9 @@ WORK_DIR=/tmp/qemu_fsp
 EDKII_TAG=edk2-stable202011
 EDKII_REPO=https://github.com/tianocore/edk2.git
 SBL_COMMIT_ID=c80d8d592cf127616daca5df03ac7731e78ffcc1
-SBL_PATCH_URL=https://github.com/slimbootloader/slimbootloader/raw/${SBL_COMMIT_ID}/Silicon/QemuSocPkg/FspBin/Patches/0001-Build-QEMU-FSP-2.0-binaries.patch
+SBL_PATCH=0001-Build-QEMU-FSP-2.0-binaries.patch
+SBL_PATCH_URL=https://raw.githubusercontent.com/slimbootloader/slimbootloader/${SBL_COMMIT_ID}/Silicon/QemuSocPkg/FspBin/Patches/${SBL_PATCH}
+SBL_PATCH_SHA256=d726428ef2612e20e54dbe78c54963e7c7c2d28999524b2dafbae7ade5d390ce
 SCRIPT_DIR=$(readlink -f "$(dirname "$0")")
 WOLFBOOT_DIR="$(pwd)"
 FSP_NAME=QEMU_FSP_DEBUG
@@ -51,8 +53,9 @@ download_edkii() {
 
 download_sbl_patch_and_patch_edkii() {
     (cd "$WORK_DIR/edk2" &&
-         curl -L -o 0001-Build-QEMU-FSP-2.0-binaries.patch ${SBL_PATCH_URL};
-         git $GIT_ID am --keep-cr --whitespace=nowarn 0001-Build-QEMU-FSP-2.0-binaries.patch)
+         curl -fsSL --retry 3 -o "$SBL_PATCH" "$SBL_PATCH_URL" &&
+         echo "$SBL_PATCH_SHA256  $SBL_PATCH" | sha256sum -c - &&
+         git $GIT_ID am --keep-cr --whitespace=nowarn "$SBL_PATCH")
     (cd "$WORK_DIR/edk2" &&
          git $GIT_ID am --keep-cr --whitespace=nowarn "${SCRIPT_DIR}"/0002-add-W-no-warnings-to-compile-with-gcc-12.patch "${SCRIPT_DIR}"/0003-disable-optmizaion-patch-for-edk2.patch "${SCRIPT_DIR}"/0004-fix-PatchFv-make-regex-match-both-8-and-16-length-ad.patch;
          mkdir -p MdeModulePkg/Library/BrotliCustomDecompressLib/brotli/c/include/)

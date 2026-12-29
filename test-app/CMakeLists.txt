@@ -182,7 +182,7 @@ if(BUILD_TEST_APPS)
         ../include
         ${CMAKE_CURRENT_BINARY_DIR})
 
-    if(TZEN)
+    if(TZEN AND NOT WOLFCRYPT_TZ_PSA)
         target_include_directories(image PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/wcs)
     endif()
 
@@ -198,7 +198,14 @@ if(BUILD_TEST_APPS)
             target_sources(image PRIVATE ${CMAKE_BINARY_DIR}/keystore.c)
             add_dependencies(image keystore)
         endif()
-        target_link_libraries(image PRIVATE wolfboothal target)
+        if(WOLFCRYPT_TZ_PSA)
+            # Use the non-secure HAL and the PSA entropy callback.
+            target_include_directories(image BEFORE PRIVATE wcs)
+            target_sources(image PRIVATE ../hal/${WOLFBOOT_TARGET}.c)
+            target_link_libraries(image PRIVATE target user_settings)
+        else()
+            target_link_libraries(image PRIVATE wolfboothal target)
+        endif()
     else()
         target_link_libraries(image PRIVATE wolfboot wolfboothal public_key target)
     endif()
@@ -214,6 +221,22 @@ if(BUILD_TEST_APPS)
         list(APPEND TEST_APP_COMPILE_DEFINITIONS WOLFBOOT_SECURE_CALLS)
     endif()
 
+    if(TZEN AND WOLFCRYPT_TZ_PSA)
+        target_compile_definitions(image PRIVATE WOLFSSL_HAVE_PSA)
+        target_include_directories(image PRIVATE
+            ../zephyr/include ../lib/wolfPSA/wolfpsa ../lib/wolfssl/wolfssl)
+        target_sources(image PRIVATE
+            hal_trng_psa.c
+            arm_tee_ns_interface_stub.c
+            ../zephyr/src/wolfboot_psa_ns_api.c
+            ../zephyr/src/arm_tee_attest_api.c
+            ../zephyr/src/arm_tee_crypto_api.c
+            ../lib/wolfssl/wolfcrypt/src/port/psa/psa.c
+            ../lib/wolfssl/wolfcrypt/src/port/psa/psa_aes.c
+            ../lib/wolfssl/wolfcrypt/src/port/psa/psa_hash.c
+            ../lib/wolfssl/wolfcrypt/src/port/psa/psa_pkcbs.c)
+    endif()
+
     if(TZEN AND WOLFCRYPT_TZ_PKCS11)
         list(APPEND TEST_APP_COMPILE_DEFINITIONS
             WOLFBOOT_PKCS11_APP
@@ -223,9 +246,15 @@ if(BUILD_TEST_APPS)
         if(PKCS11_TESTAPP)
             list(APPEND TEST_APP_COMPILE_DEFINITIONS WOLFBOOT_PKCS11_TESTAPP)
         endif()
-        set(WOLFSSL_PKCS11_SOURCES
+        set(WOLFSSL_TZ_APP_SOURCES
             test_pkcs11.c
             wcs/pkcs11_stub.c
+            ../lib/wolfssl/wolfcrypt/src/cryptocb.c
+            ../lib/wolfssl/wolfcrypt/src/wc_pkcs11.c)
+    endif()
+
+    if(TZEN AND (WOLFCRYPT_TZ_PKCS11 OR WOLFCRYPT_TZ_PSA))
+        list(APPEND WOLFSSL_TZ_APP_SOURCES
             ../lib/wolfssl/wolfcrypt/src/ecc.c
             ../lib/wolfssl/wolfcrypt/src/rsa.c
             ../lib/wolfssl/wolfcrypt/src/asn.c
@@ -241,8 +270,6 @@ if(BUILD_TEST_APPS)
             ../lib/wolfssl/wolfcrypt/src/tfm.c
             ../lib/wolfssl/wolfcrypt/src/sp_c32.c
             ../lib/wolfssl/wolfcrypt/src/sp_int.c
-            ../lib/wolfssl/wolfcrypt/src/cryptocb.c
-            ../lib/wolfssl/wolfcrypt/src/wc_pkcs11.c
             ../lib/wolfssl/wolfcrypt/src/memory.c
             ../lib/wolfssl/wolfcrypt/src/wolfmath.c
             ../lib/wolfssl/wolfcrypt/src/dh.c
@@ -251,9 +278,9 @@ if(BUILD_TEST_APPS)
             ../lib/wolfssl/wolfcrypt/src/wc_encrypt.c
             ../lib/wolfssl/wolfcrypt/src/wc_port.c
         )
-        target_sources(image PRIVATE ${WOLFSSL_PKCS11_SOURCES})
+        target_sources(image PRIVATE ${WOLFSSL_TZ_APP_SOURCES})
         if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-            set_source_files_properties(${WOLFSSL_PKCS11_SOURCES}
+            set_source_files_properties(${WOLFSSL_TZ_APP_SOURCES}
                 PROPERTIES COMPILE_OPTIONS "-Wno-stack-usage")
         endif()
         if(SPMATH AND NOT NO_ASM)

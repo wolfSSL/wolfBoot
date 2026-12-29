@@ -635,6 +635,21 @@ ifeq ($(WOLFSM_SHIM_NEEDED),1)
 $(OBJS): | $(WOLFSM_SHIM_HEADERS)
 endif
 
+ifeq ($(WOLFCRYPT_TZ_PSA),1)
+# Probe the secure world's wolfCrypt features before either world uses PSA.
+WOLFPSA_CONFIG := generated/wolfpsa/crypto_config_generated.h
+CFLAGS += -Igenerated/wolfpsa
+$(OBJS): $(WOLFPSA_CONFIG)
+$(WOLFPSA_CONFIG): include/target.h FORCE
+	$(Q)mkdir -p $(@D)
+	$(Q)python3 "$(WOLFBOOT_LIB_WOLFPSA)/tools/gen-crypto-config.py" $@ "$(CC)" \
+		"$(WOLFBOOT_LIB_WOLFPSA)/tools/psa_want_probe.c" $(CFLAGS)
+ifeq ($(FLASH_OTP_KEYSTORE),1)
+# The primer needs the generated keystore and cleans shared hash objects.
+tools/keytools/otp/otp-keystore-primer.bin: | wolfboot.elf
+endif
+endif
+
 stage1: stage1/loader_stage1.bin
 stage1/loader_stage1.bin: wolfboot.elf
 stage1/loader_stage1.bin: FORCE
@@ -1154,7 +1169,7 @@ secondary: $(SECONDARY_PRIVATE_KEY)
 
 %.o:%.c
 	@echo "\t[CC $(ARCH)] $@"
-	$(Q)$(CC) $(CFLAGS) -c $(OUTPUT_FLAG) $@ $^
+	$(Q)$(CC) $(CFLAGS) -c $(OUTPUT_FLAG) $@ $<
 
 # hal/s32g2_ddr.o links the DDR blob in by content: always rebuilt, since
 # make sees neither a removed blob nor a changed S32G2_DDR_BLOB path.
@@ -1166,7 +1181,7 @@ endif
 
 %.o:%.S
 	@echo "\t[AS $(ARCH)] $@"
-	$(Q)$(CC) $(CFLAGS) -c $(OUTPUT_FLAG) $@ $^
+	$(Q)$(CC) $(CFLAGS) -c $(OUTPUT_FLAG) $@ $<
 
 src/x86/fsp_s.o: $(FSP_S_BIN)
 	$(OBJCOPY) -I binary -O elf64-x86-64 -B i386 --rename-section .data=.fsp_s $^ $@
