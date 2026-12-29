@@ -50,8 +50,7 @@
     #error "DUALBANK_SWAP with TrustZone is not supported on this target"
 #endif
 
-#if defined (__ARM_FEATURE_CMSE) && (__ARM_FEATURE_CMSE == 3U) && (!defined(WOLFBOOT_PARTITION_FLAGS_HOME) || !defined(DISABLE_BACKUP))
-
+#if defined (__ARM_FEATURE_CMSE) && (__ARM_FEATURE_CMSE == 3U)
 
 static void RAMFUNCTION hal_flash_nonsecure_unlock(void)
 {
@@ -149,11 +148,7 @@ void hal_tz_claim_nonsecure_area(uint32_t address, int len)
         page_n++;
     }
 }
-#else
-#define claim_nonsecure_area(...) do{}while(0)
-#endif
 
-#if defined (__ARM_FEATURE_CMSE) && (__ARM_FEATURE_CMSE == 3U)
 void hal_tz_release_nonsecure_area(void)
 {
 #ifndef DUALBANK_SWAP
