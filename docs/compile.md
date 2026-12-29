@@ -791,6 +791,12 @@ its trailer. With split flags, `wolfBoot_update_trigger()` updates only the
 internal trailer. It leaves external progress flags untouched. Preserve
 those flags when resuming an interrupted update.
 
+The simulator examples cover [unencrypted updates with a write-once
+trailer](../config/examples/sim-partition-flags-home.config) and
+[AES128 updates with a single BOOT trailer](../config/examples/sim-encrypt-partition-flags-home-update.config).
+For encrypted images, [set the key and nonce](encrypted_partitions.md#api-usage-in-the-application)
+before triggering the update.
+
 **Power loss and rollback.** With either `FLAGS_HOME` or
 `PARTITION_FLAGS_HOME`, enabling external flash encryption (`EXT_ENCRYPTED`)
 or building without `NVM_FLASH_WRITEONCE` leaves a window during final
