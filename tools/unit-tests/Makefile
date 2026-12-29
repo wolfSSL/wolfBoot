@@ -1075,8 +1075,16 @@ unit-string-unaligned: ../../include/target.h unit-string.c
 		-U__ARM_FEATURE_UNALIGNED -D__ARM_FEATURE_UNALIGNED=1 \
 		-U__ARM_ARCH_PROFILE "-D__ARM_ARCH_PROFILE='M'" $(LDFLAGS)
 
-unit-arm-tee-psa-ipc: ../../include/target.h unit-arm-tee-psa-ipc.c ../../src/arm_tee_psa_ipc.c
-	gcc -o $@ unit-arm-tee-psa-ipc.c $(CFLAGS) -I$(WOLFBOOT_LIB_WOLFPSA)/wolfpsa \
+# The host tests have a different wolfCrypt configuration from the firmware.
+WOLFPSA_CONFIG := generated/wolfpsa/crypto_config_generated.h
+$(WOLFPSA_CONFIG): ../../include/target.h FORCE
+	mkdir -p $(@D)
+	python3 "$(WOLFBOOT_LIB_WOLFPSA)/tools/gen-crypto-config.py" $@ gcc \
+		"$(WOLFBOOT_LIB_WOLFPSA)/tools/psa_want_probe.c" $(CFLAGS)
+
+unit-arm-tee-psa-ipc: CFLAGS+=-I$(WOLFBOOT_LIB_WOLFPSA)/wolfpsa -Igenerated/wolfpsa
+unit-arm-tee-psa-ipc: $(WOLFPSA_CONFIG) unit-arm-tee-psa-ipc.c ../../src/arm_tee_psa_ipc.c
+	gcc -o $@ unit-arm-tee-psa-ipc.c $(CFLAGS) \
 		-ffunction-sections -fdata-sections \
 		$(LDFLAGS) -Wl,--gc-sections
 
@@ -3546,7 +3554,7 @@ CONDITIONAL_TESTS:=unit-efi-x86-open-image unit-linux-loader-e820 \
 	unit-xmc5200-flash
 
 clean: covclean
-	rm -f $(TESTS) $(CONDITIONAL_TESTS) $(GENERATED_SRC) *.o *.gcno *.gcda \
+	rm -f $(TESTS) $(CONDITIONAL_TESTS) $(GENERATED_SRC) $(WOLFPSA_CONFIG) *.o *.gcno *.gcda \
 		coverage.*
 
 # The extraction rules below build one header with several appending

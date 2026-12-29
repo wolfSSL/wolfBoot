@@ -20,14 +20,16 @@ CFLAGS+=-I./wcs
 CFLAGS+=-DFLASH_OTP_KEYSTORE -D__FLASH_OTP_PRIMER -DWOLFSSL_USER_SETTINGS -DWOLFCRYPT_SECURE_MODE
 PRI_KS_OBJS+=startup.o otp-keystore-primer.o ../../../src/keystore.o
 
+# Keep the primer's -O0 hash objects separate from wolfBoot's.
+vpath sha%.c $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src
 ifeq ($(HASH),SHA256)
-    PRI_KS_OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sha256.o
+    PRI_KS_OBJS+=sha256.o
 endif
 ifeq ($(HASH),SHA384)
-    PRI_KS_OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sha512.o
+    PRI_KS_OBJS+=sha512.o
 endif
 ifeq ($(HASH),SHA3)
-    PRI_KS_OBJS+=$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sha3.o
+    PRI_KS_OBJS+=sha3.o
 endif
 LSCRIPT=target.ld
 LDFLAGS+=$(CFLAGS) -T$(LSCRIPT) -lc -Wl,-Map=otp-keystore-primer.map

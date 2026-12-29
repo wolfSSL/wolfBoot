@@ -174,7 +174,8 @@ if(NOT WOLFBOOT_SMALL_STACK AND WOLFBOOT_TARGET STREQUAL "unit_test")
     list(REMOVE_DUPLICATES WOLFCRYPT_SOURCES)
 endif()
 
-if(WOLFCRYPT_TZ_PKCS11)
+# Both secure services offer RSA and ECC regardless of the image signature.
+if(WOLFCRYPT_TZ_PKCS11 OR WOLFCRYPT_TZ_PSA)
     list(APPEND WOLFCRYPT_SOURCES
         wolfssl/wolfcrypt/src/asn.c
         wolfssl/wolfcrypt/src/memory.c
@@ -206,13 +207,8 @@ endif()
 
 if(WOLFCRYPT_TZ_PSA)
     list(APPEND WOLFCRYPT_SOURCES
-        wolfssl/wolfcrypt/src/random.c
         wolfssl/wolfcrypt/src/wc_encrypt.c
-        wolfssl/wolfcrypt/src/aes.c
-        wolfssl/wolfcrypt/src/chacha.c
-        wolfssl/wolfcrypt/src/pwdbased.c
-        wolfssl/wolfcrypt/src/hmac.c
-        wolfssl/wolfcrypt/src/dh.c)
+        wolfssl/wolfcrypt/src/chacha.c)
     list(REMOVE_DUPLICATES WOLFCRYPT_SOURCES)
 endif()
 

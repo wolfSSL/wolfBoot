@@ -6,6 +6,7 @@
 WOLFBOOT_LIB_WOLFSSL?=../lib/wolfssl
 WOLFBOOT_LIB_WOLFSM?=../lib/wolfsm
 WOLFBOOT_LIB_WOLFTPM?=../lib/wolfTPM
+WOLFBOOT_LIB_WOLFPSA?=../lib/wolfPSA
 WOLFBOOT_LIB_WOLFHSM?=../lib/wolfHSM
 WOLFBOOT_LIB_WOLFIP?=../lib/wolfip
 WOLFSSL_LOCAL_OBJDIR?=wolfssl_obj
@@ -549,13 +550,18 @@ ifeq ($(TZEN),1)
             $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/rsa.o \
             $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/aes.o \
             $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/wolfmath.o \
-            $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sp_int.o \
-            $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sp_cortexm.o \
-            $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sp_c32.o \
             $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/wc_port.o \
             $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/wolfentropy.o \
             $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/dh.o \
             $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/wc_encrypt.o
+        ifeq ($(WOLFCRYPT_TZ_FWTPM),1)
+            WOLFCRYPT_APP_OBJS+=$(MATH_OBJS)
+        else
+            WOLFCRYPT_APP_OBJS+=\
+                $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sp_int.o \
+                $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sp_cortexm.o \
+                $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sp_c32.o
+        endif
         ifeq ($(WOLFCRYPT_TZ_PKCS11),1)
             CFLAGS+=-DWOLFSSL_USER_SETTINGS -DWOLFTPM_USER_SETTINGS
             CFLAGS+=-DWOLFBOOT_PKCS11_APP -DSECURE_PKCS11 -DWOLFBOOT_TZ_PKCS11
@@ -628,7 +634,8 @@ ifeq ($(TZEN),1)
     endif
     ifeq ($(WOLFCRYPT_TZ_PSA),1)
         CFLAGS+=-DWOLFCRYPT_TZ_PSA -DWOLFSSL_HAVE_PSA
-        CFLAGS+=-I../zephyr/include -I../lib/wolfPSA/wolfpsa
+        CFLAGS+=-I../zephyr/include -I"$(WOLFBOOT_LIB_WOLFPSA)/wolfpsa"
+        CFLAGS+=-I"$(WOLFBOOT_ROOT)/generated/wolfpsa"
         CFLAGS+=-I"$(WOLFBOOT_LIB_WOLFSSL)" -I"$(WOLFBOOT_LIB_WOLFSSL)/wolfssl"
         APP_OBJS+=hal_trng_psa.o
         APP_OBJS+=../zephyr/src/wolfboot_psa_ns_api.o
@@ -2105,6 +2112,10 @@ ifeq ($(WOLFSM_SHIM_NEEDED),1)
 $(APP_OBJS): | $(WOLFSM_SHIM_HEADERS)
 endif
 
+ifeq ($(WOLFCRYPT_TZ_PSA),1)
+$(APP_OBJS): $(WOLFBOOT_ROOT)/generated/wolfpsa/crypto_config_generated.h
+endif
+
 # squashelf if either ELF_FLASH_SCATTER==1 or TARGET==ti_am64x_r5
 ifneq (,$(filter 1,$(ELF_FLASH_SCATTER))$(filter ti_am64x_r5,$(TARGET)))
 SQUASHELF_TOOL = ../tools/squashelf/squashelf
@@ -2183,7 +2194,7 @@ board_$(BOARD).o: $(BOARD_DIR)/wolfHAL_board.c
 
 %.o:%.c
 	@echo "\t[CC-$(ARCH)] $@"
-	$(Q)$(CC) $(CFLAGS) -c $(OUTPUT_FLAG) $@ $^
+	$(Q)$(CC) $(CFLAGS) -c $(OUTPUT_FLAG) $@ $<
 
 # app_s32k1xx.c and app_mcxe31b.c include the XMODEM receiver
 app_s32k1xx.o app_mcxe31b.o: %.o: %.c xmodem_rx.c
@@ -2192,7 +2203,7 @@ app_s32k1xx.o app_mcxe31b.o: %.o: %.c xmodem_rx.c
 
 %.o:%.S
 	@echo "\t[AS-$(ARCH)] $@"
-	$(Q)$(CC) $(CFLAGS) -c $(OUTPUT_FLAG) $@ $^
+	$(Q)$(CC) $(CFLAGS) -c $(OUTPUT_FLAG) $@ $<
 
 $(WOLFSSL_LOCAL_OBJDIR)/%.o: %.c
 	@echo "\t[CC-$(ARCH)] $@"
