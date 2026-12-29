@@ -252,7 +252,8 @@ static const uint32_t wolfboot_magic_trail = WOLFBOOT_MAGIC_TRAIL;
  *                        flag
  *
  * */
-#define PART_UPDATE_ENDFLAGS (PART_BOOT_ENDFLAGS - 8)
+#define HOME_BOOT_RECORD_SIZE 8
+#define PART_UPDATE_ENDFLAGS (PART_BOOT_ENDFLAGS - HOME_BOOT_RECORD_SIZE)
 #define FLAGS_UPDATE_EXT() PARTN_IS_EXT(PART_BOOT)
 #else
 /* FLAGS are at the end of each partition */
@@ -3076,8 +3077,8 @@ int wolfBoot_fallback_is_possible(void)
 #if defined(WOLFBOOT_FIXED_PARTITIONS) && \
     defined(WOLFBOOT_PARTITION_FLAGS_HOME) && !defined(NVM_FLASH_WRITEONCE) && \
     !defined(CUSTOM_PARTITION_TRAILER)
-/* The application has already stored the key and nonce in this BOOT sector.
- * Clear only the UPDATE record and, for FLAGS_HOME, its progress nibbles.
+/* Clear the UPDATE record and, for FLAGS_HOME, its progress nibbles.
+ * Preserve the BOOT record and any key and nonce stored in this sector.
  * The record can cross an erase boundary. Flash is unlocked by the caller. */
 static int RAMFUNCTION clear_home_update_flags(uintptr_t sector)
 {
@@ -3086,7 +3087,8 @@ static int RAMFUNCTION clear_home_update_flags(uintptr_t sector)
     size_t len = sizeof(uint32_t) + 1;
     uintptr_t start, page;
     int ret;
-#if !defined(WOLFBOOT_SMALL_STACK) && !defined(WOLFBOOT_ENCRYPT_CACHE)
+#if !defined(WOLFBOOT_SMALL_STACK) && !defined(WOLFBOOT_ENCRYPT_CACHE) && \
+    !defined(CUSTOM_ENCRYPT_KEY)
     uint8_t ENCRYPT_CACHE[NVM_CACHE_SIZE] XALIGNED_STACK(32);
 #endif
 
@@ -3106,6 +3108,26 @@ static int RAMFUNCTION clear_home_update_flags(uintptr_t sector)
     if (ret == 1)
         return 0;
 
+#if defined(CUSTOM_ENCRYPT_KEY) && !defined(WOLFBOOT_SMALL_STACK) && \
+    !defined(WOLFBOOT_ENCRYPT_CACHE)
+    /* The trailer sector contains no image data and the provider holds the
+     * key. Save only the part of the last erase unit after the flags. This
+     * can include a valid UPDATE magic, BOOT and the reserved trailer bytes. */
+    {
+        uint8_t tail[sizeof(uint32_t) + HOME_BOOT_RECORD_SIZE +
+            ENCRYPT_KEY_SIZE + ENCRYPT_NONCE_SIZE + TRAILER_SKIP];
+        size_t keep = (unit - end % unit) % unit;
+
+        if (keep > sizeof(tail))
+            return -1;
+        page = start - start % unit;
+        if (keep != 0)
+            XMEMCPY(tail, (const void *)end, keep);
+        ret = hal_flash_erase(page, (int)(end - page + keep));
+        if (ret == 0 && keep != 0)
+            ret = hal_flash_write(end, tail, (int)keep);
+    }
+#else
     for (page = start - start % unit; page < end; page += unit) {
         size_t first = start > page ? start - page : 0;
         size_t limit = end - page < unit ? end - page : unit;
@@ -3121,6 +3143,7 @@ static int RAMFUNCTION clear_home_update_flags(uintptr_t sector)
     }
 #ifndef WOLFBOOT_ENCRYPT_CACHE
     ForceZero(ENCRYPT_CACHE, NVM_CACHE_SIZE);
+#endif
 #endif
     return ret;
 }

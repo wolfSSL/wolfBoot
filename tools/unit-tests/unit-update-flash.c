@@ -1194,6 +1194,50 @@ START_TEST (test_fallback_iv_image_roundtrips)
 END_TEST
 
 #ifdef CUSTOM_ENCRYPT_KEY
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && !defined(NVM_FLASH_WRITEONCE)
+/* A stale UPDATE record forces an erase. Exercise both an intact magic
+ * and a damaged one, which can require erasing one more unit. */
+START_TEST (test_custom_key_trigger_preserves_boot)
+{
+    uint8_t state;
+    uint8_t *flag = (uint8_t *)(PART_UPDATE_SECTOR_ENDFLAGS - 6);
+    uint8_t *last = (uint8_t *)(WOLFBOOT_PARTITION_BOOT_ADDRESS +
+        WOLFBOOT_PARTITION_SIZE - 1);
+
+    reset_mock_stats();
+    prepare_flash();
+    hal_flash_unlock();
+    wolfBoot_set_partition_state(PART_BOOT, IMG_STATE_SUCCESS);
+    wolfBoot_set_partition_state(PART_UPDATE, IMG_STATE_FINAL_FLAGS);
+    hal_flash_lock();
+    *last = 0x5a;
+    *flag = 0x33;
+    if (_i)
+        *get_partition_magic(PART_UPDATE) = 0;
+
+    hal_flash_erase_fail = 1;
+    wolfBoot_update_trigger();
+    ck_assert(locked);
+    ck_assert_uint_eq(*get_partition_state(PART_UPDATE), IMG_STATE_FINAL_FLAGS);
+
+    wolfBoot_update_trigger();
+
+    ck_assert(locked);
+    ck_assert_int_eq(wolfBoot_get_partition_state(PART_BOOT, &state), 0);
+    ck_assert_uint_eq(state, IMG_STATE_SUCCESS);
+    ck_assert_int_eq(wolfBoot_get_partition_state(PART_UPDATE, &state), 0);
+    ck_assert_uint_eq(state, IMG_STATE_UPDATING);
+    ck_assert_uint_eq(*last, 0x5a);
+#ifdef WOLFBOOT_SPLIT_FLAGS
+    ck_assert_uint_eq(*flag, 0x33);
+#else
+    ck_assert_uint_eq(*flag, FLASH_BYTE_ERASED);
+#endif
+    cleanup_flash();
+}
+END_TEST
+#endif
+
 /* The final swap must not stage the custom-provider key in plaintext in
  * the BOOT staging sector: the provider holds the key across the trailer
  * clear, so the backup/restore round-trip is not needed.  A read-only
@@ -4053,6 +4097,11 @@ Suite *wolfboot_suite(void)
 #endif
     tcase_add_test(sunnyday_noupdate, test_sunnyday_noupdate);
     tcase_add_test(sunnyday_noupdate, test_update_trigger_ignores_external_flags);
+#if defined(EXT_ENCRYPTED) && defined(CUSTOM_ENCRYPT_KEY) && \
+    defined(WOLFBOOT_PARTITION_FLAGS_HOME) && !defined(NVM_FLASH_WRITEONCE)
+    tcase_add_loop_test(sunnyday_noupdate,
+        test_custom_key_trigger_preserves_boot, 0, 2);
+#endif
 #ifdef WOLFBOOT_SPLIT_FLAGS
     tcase_add_test(split_flags,
         test_partition_flags_home_sector_flags_in_update_trailer);
