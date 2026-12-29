@@ -352,8 +352,7 @@ int hal_flash_write(haladdr_t address, const uint8_t *data, int len)
 }
 /* Internal flash erases to FLASH_BYTE_ERASED, external flash to 0xFF or, with
  * PARTITION_FLAGS_HOME, to the configured external erase value */
-#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
-    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+#ifdef WOLFBOOT_SPLIT_FLAGS
 #define MOCK_UPDATE_ERASED WOLFBOOT_EXT_FLAGS_ERASED
 #elif defined(PART_UPDATE_EXT)
 #define MOCK_UPDATE_ERASED 0xFF

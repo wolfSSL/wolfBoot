@@ -175,13 +175,14 @@ static int update_part_write(uintptr_t addr, const void *buf, int len)
     return ext_flash_check_write(addr, buf, len);
 }
 
-/* The UPDATE flags are in internal flash without EXT_FLASH, and with
- * FLAGS_HOME or PARTITION_FLAGS_HOME, which keep them in the BOOT trailer */
+/* Split flags need both devices for the internal UPDATE magic and the
+ * external sector flags. */
 static void update_flags_unlock(void)
 {
 #if defined(WOLFBOOT_PARTITION_FLAGS_HOME) || !defined(EXT_FLASH)
     hal_flash_unlock();
-#else
+#endif
+#if defined(EXT_FLASH) && !defined(FLAGS_HOME)
     ext_flash_unlock();
 #endif
 }
@@ -190,7 +191,8 @@ static void update_flags_lock(void)
 {
 #if defined(WOLFBOOT_PARTITION_FLAGS_HOME) || !defined(EXT_FLASH)
     hal_flash_lock();
-#else
+#endif
+#if defined(EXT_FLASH) && !defined(FLAGS_HOME)
     ext_flash_lock();
 #endif
 }
@@ -1304,8 +1306,7 @@ START_TEST (test_enc_handoff_wipes_cipher_context)
 }
 END_TEST
 
-#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
-    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+#ifdef WOLFBOOT_SPLIT_FLAGS
 #ifndef CUSTOM_ENCRYPT_KEY
 /* A reset after the BOOT trailer clear erased FINAL_FLAGS, but before the
  * key restore, leaves only the staging magic and key in internal flash.
@@ -1743,8 +1744,7 @@ START_TEST (test_sunnyday_noupdate)
     reset_mock_stats();
     prepare_flash();
     add_payload(PART_BOOT, 1, TEST_SIZE_SMALL);
-#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
-    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+#ifdef WOLFBOOT_SPLIT_FLAGS
     mock_max_read_len = 0;
     mock_max_read_addr = 0;
 #endif
@@ -1752,8 +1752,7 @@ START_TEST (test_sunnyday_noupdate)
     ck_assert(!wolfBoot_panicked);
     ck_assert(wolfBoot_staged_ok);
     ck_assert(wolfBoot_current_firmware_version() == 1);
-#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
-    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+#ifdef WOLFBOOT_SPLIT_FLAGS
     ck_assert_int_eq(mock_max_read_len, 0);
 #endif
 #ifndef TZEN
@@ -1776,15 +1775,13 @@ START_TEST (test_update_trigger_ignores_external_flags)
     uint8_t state;
     uintptr_t sector_flag_addr = PART_UPDATE_SECTOR_ENDFLAGS -
         (sizeof(uint32_t) + 2);
-#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
-    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+#ifdef WOLFBOOT_SPLIT_FLAGS
     uint8_t stale_flag = (uint8_t)~WOLFBOOT_EXT_FLAGS_ERASED;
 #endif
 
     reset_mock_stats();
     prepare_flash();
-#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
-    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+#ifdef WOLFBOOT_SPLIT_FLAGS
     *(volatile uint8_t *)sector_flag_addr = stale_flag;
 #endif
     /* Sector-flag reads are 4 bytes wide */
@@ -1804,16 +1801,14 @@ START_TEST (test_update_trigger_ignores_external_flags)
 #endif
     ck_assert_int_eq(wolfBoot_get_partition_state(PART_UPDATE, &state), 0);
     ck_assert_uint_eq(state, IMG_STATE_UPDATING);
-#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
-    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+#ifdef WOLFBOOT_SPLIT_FLAGS
     ck_assert_uint_eq(*(volatile uint8_t *)sector_flag_addr, stale_flag);
 #endif
     cleanup_flash();
 }
 END_TEST
 
-#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
-    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+#ifdef WOLFBOOT_SPLIT_FLAGS
 START_TEST (test_partition_flags_home_sector_flags_in_update_trailer)
 {
     uint8_t flag;
@@ -1839,7 +1834,11 @@ START_TEST (test_partition_flags_home_sector_flags_in_update_trailer)
     expected_byte = (WOLFBOOT_EXT_FLAGS_ERASED & 0xF0) |
         external_swapping;
     ext_flash_unlock();
-    wolfBoot_set_update_sector_flag(0, SECT_FLAG_SWAPPING);
+    ext_flash_write_fail = 1;
+    ck_assert_int_lt(wolfBoot_set_update_sector_flag(0, SECT_FLAG_SWAPPING), 0);
+    ck_assert_int_eq(wolfBoot_get_update_sector_flag(0, &flag), 0);
+    ck_assert_uint_eq(flag, SECT_FLAG_NEW);
+    ck_assert_int_eq(wolfBoot_set_update_sector_flag(0, SECT_FLAG_SWAPPING), 0);
     ext_flash_lock();
     ck_assert_int_eq(wolfBoot_get_update_sector_flag(0, &flag), 0);
     ck_assert_uint_eq(flag, SECT_FLAG_SWAPPING);
@@ -2005,8 +2004,7 @@ START_TEST (test_update_resume_from_backup_flag)
 END_TEST
 #endif /* PART_SWAP_EXT */
 
-#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
-    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+#ifdef WOLFBOOT_SPLIT_FLAGS
 /* Make the 4-byte external read of the sector-flag byte at trailer offset
  * 'at' short, or restore full reads when 'at' is 0. */
 static void sector_flag_read_fail(uint32_t at)
@@ -2095,7 +2093,7 @@ START_TEST (test_final_flags_kept_on_sector_flags_erase_error)
     resume_verify();
 }
 END_TEST
-#endif /* WOLFBOOT_PARTITION_FLAGS_HOME && !WOLFBOOT_SECTOR_FLAGS_HOME */
+#endif /* WOLFBOOT_SPLIT_FLAGS */
 
 #if !defined(DELTA_UPDATES) && !defined(WOLFBOOT_SKIP_BOOT_VERIFY)
 /* State after a reset right after the erase of UPDATE sector 0 in its backup
@@ -3970,8 +3968,7 @@ Suite *wolfboot_suite(void)
     TCase *empty_panic = tcase_create("Empty partition panic test");
     TCase *sunnyday_noupdate =
         tcase_create("Sunny day test with no update available");
-#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
-    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+#ifdef WOLFBOOT_SPLIT_FLAGS
     TCase *split_flags = tcase_create("PARTITION_FLAGS_HOME storage");
 #endif
     TCase *forward_update_samesize =
@@ -4056,8 +4053,7 @@ Suite *wolfboot_suite(void)
 #endif
     tcase_add_test(sunnyday_noupdate, test_sunnyday_noupdate);
     tcase_add_test(sunnyday_noupdate, test_update_trigger_ignores_external_flags);
-#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
-    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+#ifdef WOLFBOOT_SPLIT_FLAGS
     tcase_add_test(split_flags,
         test_partition_flags_home_sector_flags_in_update_trailer);
     suite_add_tcase(s, split_flags);
@@ -4087,8 +4083,7 @@ Suite *wolfboot_suite(void)
 #if defined(PART_SWAP_EXT) && !defined(DISABLE_BACKUP)
     tcase_add_test(forward_update_samesize, test_update_resume_from_backup_flag);
 #endif
-#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
-    !defined(WOLFBOOT_SECTOR_FLAGS_HOME) && !defined(DISABLE_BACKUP)
+#if defined(WOLFBOOT_SPLIT_FLAGS) && !defined(DISABLE_BACKUP)
     tcase_add_test(forward_update_samesize,
         test_update_aborts_on_sector_flag_read_error);
     tcase_add_test(forward_update_samesize,
@@ -4198,8 +4193,7 @@ Suite *wolfboot_suite(void)
 #ifdef CUSTOM_ENCRYPT_KEY
     tcase_add_test(fallback_verify, test_boot_success_erases_encrypt_key);
 #endif
-#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
-    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+#ifdef WOLFBOOT_SPLIT_FLAGS
 #ifndef CUSTOM_ENCRYPT_KEY
     tcase_add_test(fallback_verify, test_pfh_enc_resume_after_boot_trailer_clear);
 #endif

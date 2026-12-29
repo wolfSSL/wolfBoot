@@ -724,8 +724,8 @@ extern "C" {
 #if defined(FLAGS_HOME) || defined(PARTITION_FLAGS_HOME)
 #define WOLFBOOT_PARTITION_FLAGS_HOME 1
 #endif
-#ifdef FLAGS_HOME
-#define WOLFBOOT_SECTOR_FLAGS_HOME 1
+#if defined(PARTITION_FLAGS_HOME) && !defined(FLAGS_HOME)
+#define WOLFBOOT_SPLIT_FLAGS 1
 #endif
 
 #if defined(NVM_FLASH_JOURNAL) && defined(NVM_FLASH_WRITEONCE)
@@ -745,8 +745,7 @@ extern "C" {
 #if defined(NVM_FLASH_JOURNAL_DUAL) && !defined(NVM_FLASH_JOURNAL)
   #error "NVM_FLASH_JOURNAL_DUAL needs NVM_FLASH_JOURNAL"
 #endif
-#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
-    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
+#ifdef WOLFBOOT_SPLIT_FLAGS
 #if !defined(EXT_FLASH) || !defined(PART_UPDATE_EXT) || defined(PART_BOOT_EXT)
   #error "PARTITION_FLAGS_HOME requires BOOT in internal flash and UPDATE in external flash"
 #endif

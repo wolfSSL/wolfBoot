@@ -254,20 +254,17 @@ static const uint32_t wolfboot_magic_trail = WOLFBOOT_MAGIC_TRAIL;
  * */
 #define PART_UPDATE_ENDFLAGS (PART_BOOT_ENDFLAGS - 8)
 #define FLAGS_UPDATE_EXT() PARTN_IS_EXT(PART_BOOT)
-#ifndef WOLFBOOT_SECTOR_FLAGS_HOME
-#define PART_UPDATE_SECTOR_ENDFLAGS \
-    (WOLFBOOT_PARTITION_UPDATE_ADDRESS + ENCRYPT_TMP_SECRET_OFFSET_UPDATE)
-#define FLAGS_UPDATE_SECTOR_EXT() PARTN_IS_EXT(PART_UPDATE)
-#else
-#define PART_UPDATE_SECTOR_ENDFLAGS PART_UPDATE_ENDFLAGS
-#define FLAGS_UPDATE_SECTOR_EXT() FLAGS_UPDATE_EXT()
-#endif
 #else
 /* FLAGS are at the end of each partition */
 #define PART_UPDATE_ENDFLAGS (WOLFBOOT_PARTITION_UPDATE_ADDRESS + ENCRYPT_TMP_SECRET_OFFSET_UPDATE)
 #define FLAGS_UPDATE_EXT() PARTN_IS_EXT(PART_UPDATE)
+#endif
+
+#ifdef WOLFBOOT_SPLIT_FLAGS
+#define PART_UPDATE_SECTOR_ENDFLAGS \
+    (WOLFBOOT_PARTITION_UPDATE_ADDRESS + ENCRYPT_TMP_SECRET_OFFSET_UPDATE)
+#else
 #define PART_UPDATE_SECTOR_ENDFLAGS PART_UPDATE_ENDFLAGS
-#define FLAGS_UPDATE_SECTOR_EXT() FLAGS_UPDATE_EXT()
 #endif
 
 /* Weak no-op default: targets whose flash reads are not cached need not
@@ -1459,19 +1456,6 @@ static uint8_t* RAMFUNCTION get_trailer_at(uint8_t part, uint32_t at)
     uint8_t *ret = NULL;
     uint32_t sel_sec = 0;
 
-#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
-    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
-    if ((part == PART_UPDATE) && (at >= 2) && FLAGS_UPDATE_SECTOR_EXT()) {
-        /* A stale ext_cache would report another sector's progress, so a
-         * short or failed read must surface as an error. */
-        if (ext_flash_check_read(PART_UPDATE_SECTOR_ENDFLAGS -
-                (sizeof(uint32_t) + at), (void *)&ext_cache,
-                sizeof(uint32_t)) != (int)sizeof(uint32_t)) {
-            return NULL;
-        }
-        return (uint8_t *)&ext_cache;
-    }
-#endif
     if (part == PART_BOOT) {
     #ifdef EXT_FLASH
         if (FLAGS_BOOT_EXT()){
@@ -1521,47 +1505,14 @@ static uint8_t* RAMFUNCTION get_trailer_at(uint8_t part, uint32_t at)
  * @param[in] at Address offset.
  * @param[in] val New value to set in the trailer.
  */
-#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
-    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
-/**
- * @brief Write an UPDATE sector-flag byte kept in external flash.
- *
- * Uses ext_cache and a 32-bit write, like the other external trailer writes,
- * but reports the result so a failed flag write can abort the update.
- *
- * @param[in] at Trailer offset (>= 2).
- * @param[in] val New value of the flag byte.
- * @return 0 on success, -1 on failure.
- */
-static int RAMFUNCTION set_update_sector_trailer_ext(uint32_t at, uint8_t val)
-{
-    ext_cache &= ~0xFF;
-    ext_cache |= val;
-    if (ext_flash_check_write(PART_UPDATE_SECTOR_ENDFLAGS -
-            (sizeof(uint32_t) + at), (void *)&ext_cache,
-            sizeof(uint32_t)) < 0) {
-        return -1;
-    }
-    return 0;
-}
-#endif
-
 static void RAMFUNCTION set_trailer_at(uint8_t part, uint32_t at, uint8_t val)
 {
-#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
-    !defined(WOLFBOOT_SECTOR_FLAGS_HOME)
-    if ((part == PART_UPDATE) && (at >= 2) && FLAGS_UPDATE_SECTOR_EXT()) {
-        (void)set_update_sector_trailer_ext(at, val);
-        return;
-    }
-#endif
     if (part == PART_BOOT) {
     #ifdef EXT_FLASH
         if (FLAGS_BOOT_EXT()) {
             /* use ext_cache and 32-bit writes to avoid any underlying hardware
              * issues with 1-byte write */
-            ext_cache &= ~0xFF;
-            ext_cache |= val;
+            ((uint8_t *)&ext_cache)[0] = val;
             ext_flash_check_write(PART_BOOT_ENDFLAGS - (sizeof(uint32_t) + at),
                 (void *)&ext_cache, sizeof(uint32_t));
         }
@@ -1576,8 +1527,7 @@ static void RAMFUNCTION set_trailer_at(uint8_t part, uint32_t at, uint8_t val)
         if (FLAGS_UPDATE_EXT()) {
             /* use ext_cache and 32-bit writes to avoid any underlying hardware
              * issues with 1-byte write */
-            ext_cache &= ~0xFF;
-            ext_cache |= val;
+            ((uint8_t *)&ext_cache)[0] = val;
             ext_flash_check_write(PART_UPDATE_ENDFLAGS - (sizeof(uint32_t) + at),
                 (void *)&ext_cache, sizeof(uint32_t));
         }
@@ -1675,13 +1625,16 @@ static void RAMFUNCTION set_partition_state(uint8_t part, uint8_t val)
  */
 static int RAMFUNCTION set_update_sector_flags(uint32_t pos, uint8_t val)
 {
-#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
-    !defined(WOLFBOOT_SECTOR_FLAGS_HOME) && !defined(MOCK_PARTITION_TRAILER)
-    if (FLAGS_UPDATE_SECTOR_EXT())
-        return set_update_sector_trailer_ext(2 + pos, val);
-#endif
+#if defined(WOLFBOOT_SPLIT_FLAGS) && !defined(MOCK_PARTITION_TRAILER)
+    /* Change the first byte read, regardless of the CPU byte order. */
+    ((uint8_t *)&ext_cache)[0] = val;
+    return ext_flash_check_write(PART_UPDATE_SECTOR_ENDFLAGS -
+        (sizeof(ext_cache) + 2 + pos), (const uint8_t *)&ext_cache,
+        sizeof(ext_cache)) < 0 ? -1 : 0;
+#else
     set_trailer_at(PART_UPDATE, 2 + pos, val);
     return 0;
+#endif
 }
 
 /**
@@ -1695,7 +1648,17 @@ static int RAMFUNCTION set_update_sector_flags(uint32_t pos, uint8_t val)
  */
 static uint8_t* RAMFUNCTION get_update_sector_flags(uint32_t pos)
 {
+#if defined(WOLFBOOT_SPLIT_FLAGS) && !defined(MOCK_PARTITION_TRAILER)
+    /* A short read would reuse stale progress from a different sector. */
+    if (ext_flash_check_read(PART_UPDATE_SECTOR_ENDFLAGS -
+            (sizeof(ext_cache) + 2 + pos), (uint8_t *)&ext_cache,
+            sizeof(ext_cache)) != (int)sizeof(ext_cache)) {
+        return NULL;
+    }
+    return (uint8_t *)&ext_cache;
+#else
     return (uint8_t *)get_trailer_at(PART_UPDATE, 2 + pos);
+#endif
 }
 #endif /* WOLFBOOT_FIXED_PARTITIONS */
 
@@ -1731,7 +1694,7 @@ int RAMFUNCTION wolfBoot_set_partition_state(uint8_t part, uint8_t newst)
  *
  * @param[in] sector Sector number.
  * @param[in] newflag Nibble (4-bits) for sector flag
- * @return Always 0; this function does not report failures.
+ * @return 0 on success, -1 on a split sector flag read or write failure.
  */
 int RAMFUNCTION wolfBoot_set_update_sector_flag(uint16_t sector,
     uint8_t newflag)
@@ -1750,14 +1713,16 @@ int RAMFUNCTION wolfBoot_set_update_sector_flag(uint16_t sector,
         set_partition_magic(PART_UPDATE);
 
     flags = get_update_sector_flags(pos);
+#ifdef WOLFBOOT_SPLIT_FLAGS
     if (flags == NULL)
         return -1;
+#endif
     if (sector == (pos << 1))
         fl_value = (*flags & 0xF0) | (newflag & 0x0F);
     else
         fl_value = ((newflag & 0x0F) << 4) | (*flags & 0x0F);
-    if ((fl_value != *flags) && (set_update_sector_flags(pos, fl_value) < 0))
-        return -1;
+    if (fl_value != *flags)
+        return set_update_sector_flags(pos, fl_value);
     return 0;
 }
 #endif /* WOLFBOOT_FIXED_PARTITIONS */
@@ -1808,8 +1773,10 @@ int wolfBoot_get_update_sector_flag(uint16_t sector, uint8_t *flag)
     if (*magic != WOLFBOOT_MAGIC_TRAIL)
         return -1;
     flags = get_update_sector_flags(pos);
+#ifdef WOLFBOOT_SPLIT_FLAGS
     if (flags == NULL)
         return WOLFBOOT_SECTOR_FLAG_EIO;
+#endif
     if (sector == (pos << 1))
         *flag = *flags & 0x0F;
     else
