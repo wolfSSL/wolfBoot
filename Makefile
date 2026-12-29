@@ -644,10 +644,11 @@ $(WOLFPSA_CONFIG): include/target.h FORCE
 	$(Q)mkdir -p $(@D)
 	$(Q)python3 "$(WOLFBOOT_LIB_WOLFPSA)/tools/gen-crypto-config.py" $@ "$(CC)" \
 		"$(WOLFBOOT_LIB_WOLFPSA)/tools/psa_want_probe.c" $(CFLAGS)
-ifeq ($(FLASH_OTP_KEYSTORE),1)
-# The primer needs the generated keystore and cleans shared hash objects.
-tools/keytools/otp/otp-keystore-primer.bin: | wolfboot.elf
 endif
+
+ifeq ($(FLASH_OTP_KEYSTORE),1)
+# Wait for the generated keystore before the primer submake runs.
+tools/keytools/otp/otp-keystore-primer.bin: | wolfboot.elf
 endif
 
 stage1: stage1/loader_stage1.bin
