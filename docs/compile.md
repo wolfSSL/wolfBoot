@@ -454,7 +454,7 @@ When enabling journal mode:
 - Journal mode only changes the trailer. On ECC flash, also set `NVM_FLASH_ECC` (see
   [ECC flash mode](#ecc-flash-mode-nvm_flash_ecc)).
 - `NVM_FLASH_JOURNAL` cannot be combined with `NVM_FLASH_WRITEONCE`, `ENCRYPT`, `FLAGS_HOME`,
-  `CUSTOM_PARTITION_TRAILER` or `PULL_LINKER_DEFINES`.
+  `PARTITION_FLAGS_HOME`, `CUSTOM_PARTITION_TRAILER` or `PULL_LINKER_DEFINES`.
 - To switch devices already in the field to journal mode, see
   [Migrating devices to the journal mode](#migrating-devices-to-the-journal-mode).
 
@@ -773,22 +773,32 @@ To enable this functionality, use `DUALBANK_SWAP=1`. Currently, only STM32F76x a
 
 ### Store UPDATE partition flags in a sector in the BOOT partition
 
-By default, wolfBoot keeps track of the status of the update procedure to the single sectors in a specific area at the end of each partition, dedicated
-to store and retrieve a set of flags associated to the partition itself.
+By default, the UPDATE trailer holds the UPDATE state, magic and per-sector
+progress flags. `FLAGS_HOME=1` moves all three to the BOOT trailer.
 
-In some cases it might be helpful to store the status flags related to the UPDATE partition and its sectors in the internal flash, alongside with
-the same set of flags used for the BOOT partition. By compiling wolfBoot with the `FLAGS_HOME=1` makefile option, the flags
-associated to the UPDATE partition are stored in the BOOT partition itself.
+`PARTITION_FLAGS_HOME=1` moves only the UPDATE state and magic to BOOT.
+An ordinary boot can check for a pending update without reading external
+flash. During a swap, wolfBoot records progress in the external UPDATE
+trailer, which saves repeated rewrites of slow internal flash.
 
-While on one hand this option slightly reduces the space available in the BOOT partition to store the firmware image, it keeps all the flags in
-the BOOT partition.
+This split layout requires `EXT_FLASH=1`, internal BOOT and external UPDATE
+(`PART_UPDATE_EXT`). It is incompatible with `CUSTOM_PARTITION_TRAILER` and
+`NVM_FLASH_JOURNAL`. If both placement options are set, `FLAGS_HOME=1`
+takes precedence. See the [trailer layouts](flash_partitions.md#partition-status-and-sector-flags).
 
-`PARTITION_FLAGS_HOME=1` moves only the UPDATE partition state and magic to the BOOT partition. The UPDATE sector flags, which record
-the progress of an update, stay at the end of the UPDATE partition. This is useful when the BOOT partition is in internal flash that is
-slow to rewrite (e.g. with `NVM_FLASH_WRITEONCE`) and the UPDATE partition is in external flash that is costly to access: a boot without a
-pending update reads only internal flash, while each sector of an update records its progress in external flash. It requires
-`EXT_FLASH=1`, a BOOT partition in internal flash and an UPDATE partition in external flash (`PART_UPDATE_EXT`), and it does not
-support `CUSTOM_PARTITION_TRAILER` or `NVM_FLASH_JOURNAL`. `FLAGS_HOME=1` takes precedence if both are set.
+Before writing a **new** image, erase the entire UPDATE partition, including
+its trailer. With split flags, `wolfBoot_update_trigger()` updates only the
+internal trailer. It leaves external progress flags untouched. Preserve
+those flags when resuming an interrupted update.
+
+**Power loss and rollback.** With either `FLAGS_HOME` or
+`PARTITION_FLAGS_HOME`, enabling external flash encryption (`EXT_ENCRYPTED`)
+or building without `NVM_FLASH_WRITEONCE` leaves a window during final
+swap cleanup. A reset after the BOOT trailer loses `IMG_STATE_FINAL_FLAGS`
+and before wolfBoot records `IMG_STATE_TESTING` can leave an unconfirmed
+image running without automatic rollback. A reset during rollback can also
+leave the newer image installed. For split flags, use `NVM_FLASH_WRITEONCE=1`
+with unencrypted storage if automatic rollback across these resets is required.
 
 ### Flash Erase value / Flag logic inversion
 
@@ -800,17 +810,12 @@ For these special cases, the option `FLAGS_INVERT = 1` can be used to modify the
 
 You can also manually override the fill bytes using `FILL_BYTE=` at build-time. It default to `0xFF`, but will use `0x00` if `FLAGS_INVERT` is set.
 
-Note: if you are using an external FLASH (e.g. SPI) in combination with a flash with inverted logic, ensure that you store all the flags in one partition, by using the `FLAGS_HOME=1` option described above.
-
-`FLAGS_INVERT` describes the internal flash. With `PARTITION_FLAGS_HOME=1` the UPDATE sector flags are in external flash, whose erase
-value is set separately: by default it erases to `0xFF`, and `EXT_FLAGS_INVERT=1` selects `0x00`. wolfBoot converts the sector flags
-when the two differ. `EXT_FLAGS_INVERT` is only supported with `PARTITION_FLAGS_HOME`.
-
-With `PARTITION_FLAGS_HOME=1`, `wolfBoot_update_trigger()` writes only the UPDATE partition state and magic in the BOOT partition. It
-does not erase or read the sector flags in the UPDATE partition, so an application does not need access to them and can be built with
-either `FLAGS_HOME=1` or `PARTITION_FLAGS_HOME=1`, as long as its BOOT partition end and `FLAGS_INVERT` match the bootloader. The
-bootloader clears the sector flags at the end of each update or rollback. Whatever stores a new image in the UPDATE partition must
-erase the whole partition, including its trailer, before writing the image. Do not erase it when an interrupted update is resuming.
+If the two flash devices erase to different values, use `FLAGS_HOME=1` to
+keep all flags in internal flash or configure split storage. With
+`PARTITION_FLAGS_HOME=1`, `FLAGS_INVERT` describes internal flash. External
+sector flags default to an erased value of `0xFF`. Set `EXT_FLAGS_INVERT=1`
+for external flash that erases to `0x00`. wolfBoot converts between the two
+representations. `EXT_FLAGS_INVERT` is valid only with split storage.
 
 ### Using One-time programmable (OTP) flash as keystore
 
