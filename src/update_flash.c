@@ -768,11 +768,6 @@ static int RAMFUNCTION staging_magic_present(uintptr_t tmpBootPos)
     uintptr_t addr = (uintptr_t)WOLFBOOT_PARTITION_BOOT_ADDRESS + tmpBootPos +
         TRAILER_OFFSET_WORDS * sizeof(uint32_t);
     uint32_t word;
-#ifdef NVM_FLASH_ECC
-    /* Reading erased ECC flash can fault */
-    if (hal_flash_is_erased((haladdr_t)addr, (int)sizeof(word)) == 1)
-        return 0;
-#endif
     memcpy(&word, (void*)addr, sizeof(word));
     return word == WOLFBOOT_MAGIC_TRAIL;
 }
