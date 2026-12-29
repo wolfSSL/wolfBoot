@@ -82,7 +82,7 @@ TESTS:=unit-parser unit-parser-large-header unit-fdt unit-extflash unit-string \
        unit-image unit-image-hybrid unit-image-rsa unit-nvm unit-nvm-flagshome unit-enc-nvm \
        unit-enc-key unit-enc-key-aes256 unit-enc-key-straddle \
        unit-enc-key-writeonce \
-       unit-enc-key-sector unit-enc-key-flagshome \
+       unit-enc-key-sector unit-enc-key-flagshome unit-enc-key-partition-flagshome \
        unit-enc-nvm-flagshome unit-delta unit-gzip unit-update-flash unit-update-flash-delta \
        unit-update-flash-db \
        unit-update-flash-hook \
@@ -511,11 +511,15 @@ unit-enc-key-writeonce:CFLAGS+=-DMOCK_PARTITIONS -DEXT_FLASH -DEXT_ENCRYPTED \
 	-DNVM_CACHE_SIZE=512 -DFLASHBUFFER_SIZE=512
 unit-enc-key-writeonce:WOLFCRYPT_SRC+= \
 	$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/chacha.c
-unit-enc-key-flagshome:CFLAGS+=-DMOCK_PARTITIONS -DEXT_FLASH -DEXT_ENCRYPTED \
+unit-enc-key-flagshome unit-enc-key-partition-flagshome:CFLAGS+= \
+	-DMOCK_PARTITIONS -DEXT_FLASH -DPART_UPDATE_EXT -DEXT_ENCRYPTED \
 	-DENCRYPT_WITH_CHACHA -DHAVE_CHACHA -DWOLFBOOT_SMALL_STACK \
 	-DWOLFBOOT_SECTOR_SIZE=0x1000 -DWOLFBOOT_FLASH_ERASE_UNIT=128 \
-	-DMOCK_FLASH_ERASE_UNIT=128 -DFLAGS_HOME
-unit-enc-key-flagshome:WOLFCRYPT_SRC+= \
+	-DMOCK_FLASH_ERASE_UNIT=128
+unit-enc-key-flagshome:CFLAGS+=-DFLAGS_HOME
+# Put the UPDATE state and magic on opposite sides of an erase boundary.
+unit-enc-key-partition-flagshome:CFLAGS+=-DPARTITION_FLAGS_HOME -DTRAILER_SKIP=72
+unit-enc-key-flagshome unit-enc-key-partition-flagshome:WOLFCRYPT_SRC+= \
 	$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/chacha.c
 unit-delta:CFLAGS+=-DNVM_FLASH_WRITEONCE -DMOCK_PARTITIONS -DDELTA_UPDATES -DDELTA_BLOCK_SIZE=512
 unit-pkcs11_store:CFLAGS+=-I$(WOLFBOOT_LIB_WOLFPKCS11) -DMOCK_PARTITIONS -DMOCK_KEYVAULT -DSECURE_PKCS11 -DWOLFPKCS11_USER_SETTINGS
@@ -1499,7 +1503,8 @@ unit-enc-nvm-flagshome: ../../include/target.h unit-enc-nvm.c
 	gcc -o $@ $(WOLFCRYPT_SRC) unit-enc-nvm.c $(CFLAGS) $(WOLFCRYPT_CFLAGS) $(LDFLAGS)
 
 unit-enc-key unit-enc-key-aes256 unit-enc-key-straddle \
-unit-enc-key-sector unit-enc-key-writeonce unit-enc-key-flagshome: \
+unit-enc-key-sector unit-enc-key-writeonce unit-enc-key-flagshome \
+unit-enc-key-partition-flagshome: \
 	../../include/target.h unit-enc-key.c
 	gcc -o $@ $(WOLFCRYPT_SRC) unit-enc-key.c $(CFLAGS) \
 		$(WOLFCRYPT_CFLAGS) $(LDFLAGS)

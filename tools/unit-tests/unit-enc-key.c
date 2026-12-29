@@ -25,7 +25,8 @@
 #define MOCK_ADDRESS 0xCC000000
 #define MOCK_ADDRESS_BOOT 0xCD000000
 #define MOCK_ADDRESS_SWAP 0xCE000000
-const char ENCRYPT_KEY[] = "0123456789abcdef0123456789abcdef0123456789abcdef";
+static unsigned char ENCRYPT_KEY[] =
+    "0123456789abcdef0123456789abcdef0123456789abcdef";
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -86,7 +87,7 @@ static void check_erase_log(void)
     size_t i, expected_count = 0;
 
 #ifndef NVM_FLASH_WRITEONCE
-#ifdef FLAGS_HOME
+#ifdef WOLFBOOT_PARTITION_FLAGS_HOME
     mark_expected_range(expected, magic_addr -
         (PART_BOOT_ENDFLAGS - PART_UPDATE_ENDFLAGS), sizeof(uint32_t));
 #endif
@@ -143,7 +144,7 @@ static void check_flash_contents(const uint8_t *key, const uint8_t *nonce,
                 (i < active_base - base + WOLFBOOT_SECTOR_SIZE))
             expected = FLASH_BYTE_ERASED;
 #endif
-#ifdef FLAGS_HOME
+#ifdef WOLFBOOT_PARTITION_FLAGS_HOME
         uintptr_t flags_magic = magic_addr -
             (PART_BOOT_ENDFLAGS - PART_UPDATE_ENDFLAGS);
         if (i >= flags_magic - base &&
@@ -264,12 +265,77 @@ START_TEST(test_set_and_erase_encrypt_key)
 }
 END_TEST
 
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && !defined(NVM_FLASH_WRITEONCE)
+START_TEST(test_trigger_preserves_boot_trailer)
+{
+    static const uint8_t key[ENCRYPT_KEY_SIZE] = { 0x11 };
+    static const uint8_t nonce[ENCRYPT_NONCE_SIZE] = { 0x22 };
+    uint8_t *boot = (uint8_t *)WOLFBOOT_PARTITION_BOOT_ADDRESS;
+    uint8_t *sector = boot + WOLFBOOT_PARTITION_SIZE - WOLFBOOT_SECTOR_SIZE;
+    uint8_t expected[WOLFBOOT_SECTOR_SIZE];
+    size_t state_off = PART_UPDATE_ENDFLAGS - sizeof(uint32_t) - 1 -
+        (uintptr_t)sector;
+    size_t flags_len = 0;
+    uint8_t state;
+
+    ck_assert_int_ge(mmap_file("/tmp/wolfboot-unit-enc-key-boot.bin", boot,
+        WOLFBOOT_PARTITION_SIZE, NULL), 0);
+    memset(sector, 0x5A, WOLFBOOT_SECTOR_SIZE);
+    *(uint8_t *)(PART_BOOT_ENDFLAGS - sizeof(uint32_t) - 1) = IMG_STATE_SUCCESS;
+    ck_assert_int_eq(wolfBoot_set_encrypt_key(key, nonce), 0);
+#ifndef WOLFBOOT_SPLIT_FLAGS
+    flags_len = WOLFBOOT_PARTITION_SIZE / (2 * WOLFBOOT_SECTOR_SIZE);
+#endif
+    memcpy(expected, sector, sizeof(expected));
+    memset(expected + state_off - flags_len, FLASH_BYTE_ERASED, flags_len);
+    expected[state_off] = IMG_STATE_UPDATING;
+    /* A stale record can span two erase units, including a partial magic. */
+    sector[state_off + 1] = 0;
+
+    hal_flash_erase_fail = 1;
+    wolfBoot_update_trigger();
+    ck_assert(locked);
+    check_cache_scrubbed();
+    ck_assert_uint_eq(sector[state_off], 0x5A);
+
+    reset_erase_log();
+    wolfBoot_update_trigger();
+    ck_assert(locked);
+    check_cache_scrubbed();
+    ck_assert_int_eq(wolfBoot_get_partition_state(PART_UPDATE, &state), 0);
+    ck_assert_uint_eq(state, IMG_STATE_UPDATING);
+    ck_assert_mem_eq((void *)PART_BOOT_ENDFLAGS, key, sizeof(key));
+    ck_assert_mem_eq((void *)(PART_BOOT_ENDFLAGS + sizeof(key)), nonce,
+        sizeof(nonce));
+    ck_assert_mem_eq(sector, expected, sizeof(expected));
+
+    /* With clean flags and the magic from set_encrypt_key, the trigger
+     * can write the state directly, without erasing the key's page. */
+    sector[state_off] = IMG_STATE_NEW;
+    reset_erase_log();
+    wolfBoot_update_trigger();
+    ck_assert_int_eq(mock_flash_erase_count, 0);
+    ck_assert_mem_eq(sector, expected, sizeof(expected));
+
+    sector[state_off] = IMG_STATE_FINAL_FLAGS;
+    hal_flash_write_fail = 1;
+    wolfBoot_update_trigger();
+    ck_assert(locked);
+    check_cache_scrubbed();
+    ck_assert_uint_ne(sector[state_off], IMG_STATE_UPDATING);
+}
+END_TEST
+#endif
+
 Suite *wolfboot_suite(void)
 {
     Suite *suite = suite_create("encrypted key erase unit");
     TCase *test_case = tcase_create("key storage");
 
     tcase_add_test(test_case, test_set_and_erase_encrypt_key);
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && !defined(NVM_FLASH_WRITEONCE)
+    tcase_add_test(test_case, test_trigger_preserves_boot_trailer);
+#endif
     suite_add_tcase(suite, test_case);
     return suite;
 }

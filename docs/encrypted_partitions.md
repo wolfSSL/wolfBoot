@@ -278,7 +278,16 @@ bytes and can be provided by passing its address via `ENCRYPT_CACHE`, e.g.:
 When transferring the image, the application can still use the libwolfboot API functions to store the encrypted firmware. When called from the application,
 the function `ext_flash_write` will store the payload unencrypted.
 
-In order to trigger an update, before calling `wolfBoot_update_trigger` it is necessary to set the temporary key used by the bootloader by calling `wolfBoot_set_encrypt_key`.
+After storing the encrypted image in UPDATE, call
+`wolfBoot_set_encrypt_key(key, nonce)`. Call `wolfBoot_update_trigger()`
+only if the key setter returns zero.
+
+With the default key store and either `FLAGS_HOME=1` or
+`PARTITION_FLAGS_HOME=1`, the UPDATE state shares the internal BOOT
+trailer with the BOOT state, key and nonce. The trigger preserves these
+fields. Without `NVM_FLASH_WRITEONCE`, a reset while rewriting the trailer
+can still destroy its only copy. See
+[flag placement and power loss](compile.md#store-update-partition-flags-in-a-sector-in-the-boot-partition).
 
 An example of encrypted update trigger can be found in the [stm32wb test application source code](../test-app/app_stm32wb.c).
 

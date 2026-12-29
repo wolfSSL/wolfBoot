@@ -1842,12 +1842,18 @@ void RAMFUNCTION wolfBoot_erase_partition(uint8_t part)
     }
 }
 
+#if defined(EXT_ENCRYPTED) && defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
+    !defined(NVM_FLASH_WRITEONCE) && !defined(CUSTOM_PARTITION_TRAILER)
+static int RAMFUNCTION clear_home_update_flags(uintptr_t sector);
+#endif
+
 /**
  * @brief Update trigger function.
  *
  * This function sets the update partition state to "IMG_STATE_UPDATING".
- * Fixed trailers erase the sector holding the UPDATE state before writing
- * it. NVM_FLASH_WRITEONCE selects the fresh sector from the erased flags,
+ * Fixed trailers normally erase the sector holding the UPDATE state. When
+ * it shares BOOT with the encryption key, preserve the other trailer data.
+ * NVM_FLASH_WRITEONCE selects the fresh sector from the erased flags,
  * and with FLAGS_INVERT the image fill byte may differ from erased flash.
  * FLAGS_HOME moves both state and sector flags into BOOT. With
  * PARTITION_FLAGS_HOME alone, the trigger rewrites the state in BOOT and
@@ -1895,8 +1901,13 @@ void RAMFUNCTION wolfBoot_update_trigger(void)
         wolfBoot_set_partition_state(PART_UPDATE, st);
     } else {
 #ifndef NVM_FLASH_WRITEONCE
+#if defined(EXT_ENCRYPTED) && defined(WOLFBOOT_PARTITION_FLAGS_HOME)
+        if (clear_home_update_flags(lastSector) == 0)
+            wolfBoot_set_partition_state(PART_UPDATE, st);
+#else
         hal_flash_erase(lastSector, WOLFBOOT_SECTOR_SIZE);
         wolfBoot_set_partition_state(PART_UPDATE, st);
+#endif
 #else
         uint32_t magic = WOLFBOOT_MAGIC_TRAIL;
         uint32_t offset = SECTOR_FLAGS_SIZE;
@@ -3060,6 +3071,59 @@ int wolfBoot_fallback_is_possible(void)
     #endif
 #else
     #define ENCRYPT_CACHE ((uint8_t *)(uintptr_t)(WOLFBOOT_ENCRYPT_CACHE))
+#endif
+
+#if defined(WOLFBOOT_FIXED_PARTITIONS) && \
+    defined(WOLFBOOT_PARTITION_FLAGS_HOME) && !defined(NVM_FLASH_WRITEONCE) && \
+    !defined(CUSTOM_PARTITION_TRAILER)
+/* The application has already stored the key and nonce in this BOOT sector.
+ * Clear only the UPDATE record and, for FLAGS_HOME, its progress nibbles.
+ * The record can cross an erase boundary. Flash is unlocked by the caller. */
+static int RAMFUNCTION clear_home_update_flags(uintptr_t sector)
+{
+    const uintptr_t unit = WOLFBOOT_FLASH_ERASE_UNIT;
+    uintptr_t end = PART_UPDATE_ENDFLAGS;
+    size_t len = sizeof(uint32_t) + 1;
+    uintptr_t start, page;
+    int ret;
+#if !defined(WOLFBOOT_SMALL_STACK) && !defined(WOLFBOOT_ENCRYPT_CACHE)
+    uint8_t ENCRYPT_CACHE[NVM_CACHE_SIZE] XALIGNED_STACK(32);
+#endif
+
+#ifndef WOLFBOOT_SPLIT_FLAGS
+    len += (WOLFBOOT_PARTITION_SIZE / WOLFBOOT_SECTOR_SIZE + 1) / 2;
+#endif
+    if (len > end - sector)
+        return -1;
+    start = end - len;
+    /* set_encrypt_key already writes the magic. With fresh flags we can
+     * program the state directly, without erasing the key's page. */
+    if (*get_partition_magic(PART_UPDATE) == WOLFBOOT_MAGIC_TRAIL)
+        end -= sizeof(uint32_t);
+    ret = hal_flash_is_erased(start, (int)(end - start));
+    if (ret < 0)
+        return ret;
+    if (ret == 1)
+        return 0;
+
+    for (page = start - start % unit; page < end; page += unit) {
+        size_t first = start > page ? start - page : 0;
+        size_t limit = end - page < unit ? end - page : unit;
+
+        XMEMCPY(ENCRYPT_CACHE, (const void *)page, unit);
+        XMEMSET(ENCRYPT_CACHE + first, FLASH_BYTE_ERASED, limit - first);
+        ret = hal_flash_erase(page, unit);
+        if (ret != 0)
+            break;
+        ret = hal_flash_write(page, ENCRYPT_CACHE, unit);
+        if (ret != 0)
+            break;
+    }
+#ifndef WOLFBOOT_ENCRYPT_CACHE
+    ForceZero(ENCRYPT_CACHE, NVM_CACHE_SIZE);
+#endif
+    return ret;
+}
 #endif
 
 #if defined(EXT_ENCRYPTED) && defined(MMU) && !defined(CUSTOM_ENCRYPT_KEY)
