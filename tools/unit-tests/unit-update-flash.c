@@ -3845,6 +3845,10 @@ Suite *wolfboot_suite(void)
     !defined(EXT_ENCRYPTED) && !defined(CUSTOM_PARTITION_TRAILER)
     TCase *power_cut = tcase_create("Power cut during update");
 #endif
+#if !defined(DISABLE_BACKUP) && defined(CUSTOM_PARTITION_TRAILER)
+    TCase *custom_trailer_power_cut =
+        tcase_create("Custom trailer rollback power cut");
+#endif
     TCase *emergency_rollback_failure_due_to_bad_update = tcase_create("Emergency rollback failure due to bad update");
     TCase *empty_boot_partition_update = tcase_create("Empty boot partition update");
     TCase *empty_boot_but_update_sha_corrupted_denied = tcase_create("Empty boot partition but update SHA corrupted");
@@ -3926,8 +3930,11 @@ Suite *wolfboot_suite(void)
 #endif
 #if !defined(DISABLE_BACKUP) && defined(CUSTOM_PARTITION_TRAILER)
     tcase_add_test(forward_update_samesize, test_custom_trailer_power_cut);
-    tcase_add_test(forward_update_samesize,
+    /* The rollback sweep boots thousands of times, longer than the 4 second
+     * default timeout of check */
+    tcase_add_test(custom_trailer_power_cut,
         test_custom_trailer_rollback_power_cut);
+    tcase_set_timeout(custom_trailer_power_cut, 600);
 #endif
 #if defined(PART_SWAP_EXT) && !defined(DISABLE_BACKUP)
     tcase_add_test(forward_update_samesize, test_update_resume_from_backup_flag);
@@ -4064,6 +4071,9 @@ Suite *wolfboot_suite(void)
 #if !defined(DISABLE_BACKUP) && !defined(DELTA_UPDATES) && \
     !defined(EXT_ENCRYPTED) && !defined(CUSTOM_PARTITION_TRAILER)
     suite_add_tcase(s, power_cut);
+#endif
+#if !defined(DISABLE_BACKUP) && defined(CUSTOM_PARTITION_TRAILER)
+    suite_add_tcase(s, custom_trailer_power_cut);
 #endif
     suite_add_tcase(s, emergency_rollback_failure_due_to_bad_update);
     suite_add_tcase(s, empty_boot_partition_update);
