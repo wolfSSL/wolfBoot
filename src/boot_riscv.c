@@ -33,6 +33,9 @@
 #endif
 
 #include "hal/riscv.h"
+#ifdef WOLFBOOT_RISCV_MMODE
+#include "riscv_pmp.h"
+#endif
 
 /* Generic PLIC support is enabled when platform defines PLIC_BASE.
  * The PLIC header is included by the platform header after defining PLIC_BASE. */
@@ -70,6 +73,8 @@ extern unsigned long sbi_misaligned_ldst(unsigned long *regs,
                                          unsigned long epc,
                                          unsigned long tval,
                                          unsigned long cause);
+extern unsigned long sbi_denied_store(unsigned long *regs,
+    unsigned long epc, unsigned long tval);
 extern void sbi_mscratch_init(unsigned long hartid);
 extern void sbi_hart_mark_started(unsigned long hartid);
 #endif
@@ -225,6 +230,17 @@ unsigned long WEAKFUNCTION handle_trap_ex(unsigned long cause, unsigned long epc
             }
         }
         /* not handled: fall through to the fatal dump below */
+    }
+    else if (ec == CAUSE_STORE_ACCESS) {
+        /* A register the PMP lets S-mode read only, if the HAL takes the
+         * write; any other denied store goes to the OS below. */
+        unsigned long mpp = (csr_read(mstatus) >> 11) & 3UL;
+        if (mpp != 3UL) {
+            unsigned long nepc = sbi_denied_store(regs, epc, tval);
+            if (nepc != 0UL) {
+                return nepc;
+            }
+        }
     }
 
     /* These harts cannot delegate access faults (medeleg reads back 0xB109):
@@ -392,27 +408,68 @@ int WEAKFUNCTION hal_dts_fixup(void* dts_addr, uint32_t capacity)
 #endif
 
 #ifdef WOLFBOOT_RISCV_MMODE
-/* Configure PMP for S-mode access: NAPOT full address space, RWX.  With
- * WOLFBOOT_PMP_DENY_BASE/SIZE the window is carved out first (entries match
- * lowest-numbered first), so S-mode cannot touch it; M-mode is unaffected. */
+int __attribute__((weak)) hal_smode_pmp_regions(riscv_pmp_region_t *r, int max)
+{
+    (void)r;
+    (void)max;
+    return 0;
+}
+
+static int smode_pmp_build(uint64_t *addr, uint64_t *cfg)
+{
+    riscv_pmp_region_t r[RISCV_PMP_ENTRIES];
+    int n = 0;
+    int ret;
+
+#if defined(WOLFBOOT_PMP_DENY_BASE) && defined(WOLFBOOT_PMP_DENY_SIZE)
+    r[n].base = (uint64_t)WOLFBOOT_PMP_DENY_BASE;
+    r[n].size = (uint64_t)WOLFBOOT_PMP_DENY_SIZE;
+    r[n].perm = 0;
+    n++;
+#endif
+    ret = hal_smode_pmp_regions(&r[n], RISCV_PMP_ENTRIES - n);
+    if (ret < 0) {
+        return -1;
+    }
+    return riscv_pmp_build(r, n + ret, addr, cfg);
+}
+
+int riscv_smode_pmp_check(void)
+{
+    uint64_t addr[RISCV_PMP_ENTRIES];
+    uint64_t cfg[RISCV_PMP_CFG_REGS];
+
+    return (smode_pmp_build(addr, cfg) > 0) ? 0 : -1;
+}
+
+/* Give S-mode everything except the denied regions.  The entries are not
+ * locked, so M-mode is unaffected. */
 static void setup_pmp_for_smode(void)
 {
-#if defined(WOLFBOOT_PMP_DENY_BASE) && defined(WOLFBOOT_PMP_DENY_SIZE)
-    unsigned long lo = (unsigned long)WOLFBOOT_PMP_DENY_BASE >> 2;
-    unsigned long hi = ((unsigned long)WOLFBOOT_PMP_DENY_BASE +
-                        (unsigned long)WOLFBOOT_PMP_DENY_SIZE) >> 2;
-    /* entry 0: TOR below the window, RWX; entry 1: TOR the window, no
-     * access; entry 2: NAPOT everything else, RWX */
-    unsigned long cfg = (0x1FUL << 16) | (0x08UL << 8) | 0x0FUL;
+    uint64_t addr[RISCV_PMP_ENTRIES];
+    uint64_t cfg[RISCV_PMP_CFG_REGS];
 
-    csr_write(pmpaddr0, lo);
-    csr_write(pmpaddr1, hi);
-    csr_write(pmpaddr2, -1UL);
-    csr_write(pmpcfg0, cfg);
-#else
-    csr_write(pmpaddr0, -1UL);  /* all-ones = cover entire address space (NAPOT) */
-    csr_write(pmpcfg0, 0x1F);   /* A=NAPOT(3), R=1, W=1, X=1 */
-#endif
+    if (smode_pmp_build(addr, cfg) <= 0) {
+        wolfBoot_panic();
+    }
+    csr_write(pmpaddr0, addr[0]);
+    csr_write(pmpaddr1, addr[1]);
+    csr_write(pmpaddr2, addr[2]);
+    csr_write(pmpaddr3, addr[3]);
+    csr_write(pmpaddr4, addr[4]);
+    csr_write(pmpaddr5, addr[5]);
+    csr_write(pmpaddr6, addr[6]);
+    csr_write(pmpaddr7, addr[7]);
+    csr_write(pmpaddr8, addr[8]);
+    csr_write(pmpaddr9, addr[9]);
+    csr_write(pmpaddr10, addr[10]);
+    csr_write(pmpaddr11, addr[11]);
+    csr_write(pmpaddr12, addr[12]);
+    csr_write(pmpaddr13, addr[13]);
+    csr_write(pmpaddr14, addr[14]);
+    csr_write(pmpaddr15, addr[15]);
+    csr_write(pmpcfg0, cfg[0]);
+    csr_write(pmpcfg2, cfg[1]);
     __asm__ volatile("sfence.vma" ::: "memory");
 }
 

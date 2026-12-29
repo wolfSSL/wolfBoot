@@ -148,4 +148,37 @@ static inline uint64_t mpfs_ddr_next_start(uint64_t addr, uint64_t base)
     return next;
 }
 
+/* The part of DDR [off, off + size) that window `i` shows when its SEG register
+ * holds `seg`.  ADDRESS_OFFSET is a signed 15-bit count of 16 MB added to the
+ * address; zero leaves the window unmapped.  Returns 0 if none of it shows. */
+static inline int mpfs_ddr_seg_window(int i, uint32_t seg, uint64_t off,
+    uint64_t size, uint64_t *base, uint64_t *len)
+{
+    int64_t shift = (int64_t)(seg & 0x7FFFU);
+    int64_t lo, hi;
+    int64_t w_lo = (int64_t)mpfs_ddr_window_base[i];
+    int64_t w_hi = w_lo + (int64_t)mpfs_ddr_window_size[i];
+
+    if (shift == 0) {
+        return 0;
+    }
+    if (shift >= 0x4000) {
+        shift -= 0x8000;
+    }
+    lo = (int64_t)off - shift * 0x1000000;
+    hi = lo + (int64_t)size;
+    if (lo < w_lo) {
+        lo = w_lo;
+    }
+    if (hi > w_hi) {
+        hi = w_hi;
+    }
+    if (lo >= hi) {
+        return 0;
+    }
+    *base = (uint64_t)lo;
+    *len = (uint64_t)(hi - lo);
+    return 1;
+}
+
 #endif /* MPFS250_AMP_H */

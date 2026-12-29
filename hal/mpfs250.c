@@ -39,8 +39,15 @@
 #include "hal.h"
 #include "gpt.h"
 #include "fdt.h"
-#ifdef MPFS_AMP_MEM_BASE
+#if defined(MPFS_AMP_MEM_BASE) || \
+    (defined(MPFS_DDR_INIT) && defined(WOLFBOOT_MMODE_SMODE_BOOT))
 #include "mpfs250_amp.h"
+#endif
+#if defined(MPFS_DDR_INIT) && defined(WOLFBOOT_MMODE_SMODE_BOOT)
+#include "riscv_pmp.h"
+#include "riscv_sbi.h"
+#endif
+#ifdef MPFS_AMP_MEM_BASE
 /* Set while mpfs_amp_load() writes the image into its own memory. */
 static int mpfs_amp_loading;
 #endif
@@ -70,6 +77,15 @@ extern void sdhci_irq_handler(void);
 #endif
 
 /* Video Kit DDR/Clock configuration is included in mpfs250.h */
+
+#if defined(MPFS_DDR_INIT) && (defined(WOLFBOOT_MMODE_SMODE_BOOT) || \
+    (defined(MPFS_AMP_MEM_BASE) && defined(__WOLFBOOT)))
+/* The SEG register behind each entry of mpfs_ddr_window_base[]. */
+static const uint32_t mpfs_ddr_window_seg[MPFS_DDR_NUM_WINDOWS] = {
+    LIBERO_SETTING_SEG0_0, LIBERO_SETTING_SEG1_2, LIBERO_SETTING_SEG1_4,
+    LIBERO_SETTING_SEG0_1, LIBERO_SETTING_SEG1_3, LIBERO_SETTING_SEG1_5
+};
+#endif
 
 /* File-scope globals */
 /* APB (PCLK) frequency for UART baud divisors: the mode's compile-time value
@@ -174,6 +190,10 @@ static void mpfs_signal_main_hart_started(void)
 #if defined(MPFS_AMP_HART) && \
     ((MPFS_AMP_HART) <= MPFS_FIRST_U54_HART || (MPFS_AMP_HART) > MPFS_LAST_U54_HART)
 #error MPFS_AMP_HART must be a U54 other than the Linux boot hart
+#endif
+#if defined(MPFS_AMP_HART) && \
+    (((MPFS_AMP_MEM_BASE) & 7) != 0 || ((MPFS_AMP_MEM_SIZE) & 7) != 0)
+#error MPFS_AMP_MEM_BASE and MPFS_AMP_MEM_SIZE must be multiples of 8
 #endif
 
 #if defined(MPFS_DDR_INIT) && defined(WOLFBOOT_MMODE_SMODE_BOOT)
@@ -293,6 +313,91 @@ int sbi_hal_hart_start(unsigned long hartid, unsigned long saddr,
     return 0;
 }
 
+/* Add `size` bytes at `addr` through every window that shows that DDR. */
+static int mpfs_pmp_add_ddr(riscv_pmp_region_t *r, int n, int max,
+    uint64_t addr, uint64_t size)
+{
+    uint64_t off, base, len;
+    int64_t shift;
+    int w = mpfs_ddr_window(addr);
+    int i;
+
+    if (w < 0 || (mpfs_ddr_window_seg[w] & 0x7FFFU) == 0) {
+        return -1;
+    }
+    shift = (int64_t)(mpfs_ddr_window_seg[w] & 0x7FFFU);
+    if (shift >= 0x4000) {
+        shift -= 0x8000;
+    }
+    off = (uint64_t)((int64_t)addr + shift * 0x1000000);
+    for (i = 0; i < MPFS_DDR_NUM_WINDOWS; i++) {
+        if (mpfs_ddr_seg_window(i, mpfs_ddr_window_seg[i], off, size,
+                                &base, &len) == 0) {
+            continue;
+        }
+        if (n >= max) {
+            return -1;
+        }
+        r[n].base = base;
+        r[n].size = len;
+        r[n].perm = 0;
+        n++;
+    }
+    return n;
+}
+
+/* What S-mode could use to take over M-mode: the resident wolfBoot, its trap
+ * stacks and cross-hart state, an M-mode AMP image, the platform DMA
+ * controller, and the registers that remap DDR, open the bus masters' MPUs or
+ * let a master into the scratchpad. */
+int hal_smode_pmp_regions(riscv_pmp_region_t *r, int max)
+{
+    static const riscv_pmp_region_t fixed[] = {
+        { L2_SCRATCH_BASE, L2_SCRATCH_SIZE, 0 },
+        { MPFS_L2_CTRL_OS_BASE, MPFS_L2_CTRL_OS_SIZE, RISCV_PMP_R },
+        { MPFS_CORE_CPLX_BASE, MPFS_CORE_CPLX_SIZE, 0 },
+        { MPFS_MPU_SEG_BASE, MPFS_MPU_SEG_SIZE, 0 }
+    };
+    int n;
+
+    for (n = 0; n < (int)(sizeof(fixed) / sizeof(fixed[0])); n++) {
+        if (n >= max) {
+            return -1;
+        }
+        r[n] = fixed[n];
+    }
+    n = mpfs_pmp_add_ddr(r, n, max, (uint64_t)SBI_MSTACK_BASE,
+                         MPFS_MSTACK_FENCE_SIZE);
+#ifdef MPFS_AMP_HART
+    if (n > 0) {
+        n = mpfs_pmp_add_ddr(r, n, max, (uint64_t)MPFS_AMP_MEM_BASE,
+                             (uint64_t)MPFS_AMP_MEM_SIZE);
+    }
+#endif
+    return n;
+}
+
+/* The OS cache driver's flush of one line for non-coherent DMA.  Only DDR may
+ * be flushed: a flushed scratchpad line loses the resident wolfBoot in it.
+ * The L2 registers are the one page S-mode can read but not write, so if it can
+ * read the config register next to `va`, `va` is the flush register. */
+int sbi_hal_guest_store(unsigned long va, unsigned long val, unsigned long n)
+{
+    uint32_t cfg = 0;
+
+    if (n != 8UL || (va & 0xFFFUL) != MPFS_L2_FLUSH64_OFFSET ||
+            mpfs_ddr_window((uint64_t)val) < 0) {
+        return -1;
+    }
+    if (sbi_read32_from_smode(&cfg, va - MPFS_L2_FLUSH64_OFFSET) != 0 ||
+            cfg != (uint32_t)L2_CONFIG) {
+        return -1;
+    }
+    L2_FLUSH64 = (uint64_t)val;
+    __asm__ volatile("fence iorw, iorw" ::: "memory");
+    return 0;
+}
+
 /* Overrides the weak hal_smode_boot.  The E51 cannot run Linux (cpu@0 is
  * disabled in the DTB), so it stages the context, IPIs a U54 and parks. */
 void __attribute__((noreturn))
@@ -303,6 +408,13 @@ hal_smode_boot(unsigned long entry, unsigned long hartid, unsigned long dtb)
 #endif
 
     (void)hartid;  /* the calling E51 hart is not the kernel boot hart */
+
+    /* Once a U54 is released the E51 keeps the watchdogs fed, so a U54 that
+     * stopped on a bad list would never be reset. */
+    if (riscv_smode_pmp_check() != 0) {
+        wolfBoot_printf("PMP: S-mode deny list does not fit\n");
+        wolfBoot_panic();
+    }
 
     /* Bring up the MTIME time base before releasing the U54 into S-mode. */
     mpfs_enable_mtime();
@@ -582,14 +694,6 @@ static void mpfs_sc_probe(void)
 
 #if defined(MPFS_AMP_MEM_BASE) && defined(__WOLFBOOT)
 extern char _start_text[], _end[];
-
-#ifdef MPFS_DDR_INIT
-/* The SEG register behind each entry of mpfs_ddr_window_base[]. */
-static const uint32_t mpfs_ddr_window_seg[MPFS_DDR_NUM_WINDOWS] = {
-    LIBERO_SETTING_SEG0_0, LIBERO_SETTING_SEG1_2, LIBERO_SETTING_SEG1_4,
-    LIBERO_SETTING_SEG0_1, LIBERO_SETTING_SEG1_3, LIBERO_SETTING_SEG1_5
-};
-#endif
 
 /* The AMP memory must be installed DDR inside one mapped window, and must not
  * hold wolfBoot itself, the SBI trap stacks, or the window the dtb fixups
@@ -1445,11 +1549,12 @@ static int mpfs_dts_fixup_inplace(void* dts_addr, uint32_t capacity)
 #endif
     uint8_t device_serial_number[DEVICE_SERIAL_NUMBER_SIZE];
     uint8_t mac_addr[6];
-#if defined(MPFS_DDR_INIT) && defined(WOLFBOOT_MMODE_SMODE_BOOT) && \
-    (!defined(MPFS_WDT_NODES_KEEP) || defined(MPFS_SCB_SMODE_DENY))
+#if defined(MPFS_DDR_INIT) && defined(WOLFBOOT_MMODE_SMODE_BOOT)
     /* Watchdog nodes are disabled: the OS driver arms them at probe and
      * nothing in the default image pings them.  See MPFS_WDT_NODES_KEEP. */
     static const char *const cpu_off[] = {
+        /* The PMP fences S-mode off it: the OS driver would fault at probe. */
+        "dma-controller@3000000",
 #ifndef MPFS_WDT_NODES_KEEP
         "watchdog@20001000", "watchdog@20101000", "watchdog@20103000",
         "watchdog@20105000", "watchdog@20107000",
@@ -1527,8 +1632,7 @@ static int mpfs_dts_fixup_inplace(void* dts_addr, uint32_t capacity)
     }
 #endif
 
-#if defined(MPFS_DDR_INIT) && defined(WOLFBOOT_MMODE_SMODE_BOOT) && \
-    (!defined(MPFS_WDT_NODES_KEEP) || defined(MPFS_SCB_SMODE_DENY))
+#if defined(MPFS_DDR_INIT) && defined(WOLFBOOT_MMODE_SMODE_BOOT)
     /* Before the serial-number read, so it still runs if that fails.  The
      * /memory and cpu@ nodes are left alone; see docs/PolarFire.md. */
     for (i = 0; i < sizeof(cpu_off) / sizeof(cpu_off[0]); i++) {

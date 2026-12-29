@@ -87,11 +87,17 @@
 long sbi_hal_vendor_ecall(unsigned long fid, unsigned long *regs,
     unsigned long *val);
 
+/* Platform hook for a store the PMP denied, `val` of `n` bytes to the S-mode
+ * address `va`.  0 if the platform performed it; the weak default declines and
+ * the OS gets the access fault. */
+int sbi_hal_guest_store(unsigned long va, unsigned long val, unsigned long n);
+
 /* Copies between an S-mode address (translated like the trapped context)
  * and M-mode memory.  0 on success, -1 when the access faulted or the range
  * is not acceptable (sbi_smode_range_ok). */
 int sbi_smode_range_ok(unsigned long addr, unsigned long len);
 int sbi_copy_from_smode(uint8_t *dst, unsigned long src, unsigned long len);
+int sbi_read32_from_smode(uint32_t *dst, unsigned long src);
 int sbi_copy_to_smode(unsigned long dst, const uint8_t *src, unsigned long len);
 
 #endif /* RISCV_SBI_H */
