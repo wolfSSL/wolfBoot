@@ -821,7 +821,7 @@ For Visual Studio, the developer command prompt will need to be activated.
     * wolfPSA v5.9.4
     * wolfCOSE v2.0.0
 
-### V 2.11.0 - (2026-12-30)
+### V 2.11.0 - (2026-12-31)
   * Security fixes
     * CVE-2026-118099: bound image partition claims to the booting core, preventing a secondary-role signing key from authorizing primary firmware execution in disk/RAM A/B paths (PR #952; Reported-by: John Kearney)
     * CVE-2026-154486: accept HDR_DEVICE_TREE_DIGEST only from the signed header, preventing an unsigned raw DTB/bootargs from bypassing WOLFBOOT_REQUIRE_SIGNED_DTB (PR #1041; Reported-by: Pranjali Thakur)
