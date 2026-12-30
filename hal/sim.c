@@ -726,7 +726,11 @@ int ext_flash_erase(uintptr_t address, int len)
         wolfBoot_printf("EXT FLASH IS BEING ERASED WHILE LOCKED\n");
         return -1;
     }
+#ifdef WOLFBOOT_SPLIT_FLAGS
+    memset(flash_base + address, WOLFBOOT_EXT_FLAGS_ERASED, len);
+#else
     memset(flash_base + address, FLASH_BYTE_ERASED, len);
+#endif
     return 0;
 }
 

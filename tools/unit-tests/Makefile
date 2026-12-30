@@ -82,11 +82,17 @@ TESTS:=unit-parser unit-parser-large-header unit-fdt unit-extflash unit-string \
        unit-image unit-image-hybrid unit-image-rsa unit-nvm unit-nvm-flagshome unit-enc-nvm \
        unit-enc-key unit-enc-key-aes256 unit-enc-key-straddle \
        unit-enc-key-writeonce \
-       unit-enc-key-sector unit-enc-key-flagshome \
+       unit-enc-key-sector unit-enc-key-flagshome unit-enc-key-partition-flagshome \
        unit-enc-nvm-flagshome unit-delta unit-gzip unit-update-flash unit-update-flash-delta \
        unit-update-flash-db \
        unit-update-flash-hook \
-       unit-update-flash-flagshome unit-update-flash-invert \
+       unit-update-flash-flagshome unit-update-flash-partition-flagshome \
+       unit-update-flash-partition-flagshome-delta \
+       unit-update-flash-partition-flagshome-ext-invert \
+       unit-update-flash-partition-flagshome-enc \
+       unit-update-flash-partition-flagshome-enc-custom \
+       unit-update-flash-enc-flagshome unit-update-flash-enc-split \
+       unit-update-flash-invert \
        unit-update-flash-int-invert \
        unit-update-flash-smallsector \
        unit-update-flash-oddchunk \
@@ -511,11 +517,15 @@ unit-enc-key-writeonce:CFLAGS+=-DMOCK_PARTITIONS -DEXT_FLASH -DEXT_ENCRYPTED \
 	-DNVM_CACHE_SIZE=512 -DFLASHBUFFER_SIZE=512
 unit-enc-key-writeonce:WOLFCRYPT_SRC+= \
 	$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/chacha.c
-unit-enc-key-flagshome:CFLAGS+=-DMOCK_PARTITIONS -DEXT_FLASH -DEXT_ENCRYPTED \
+unit-enc-key-flagshome unit-enc-key-partition-flagshome:CFLAGS+= \
+	-DMOCK_PARTITIONS -DEXT_FLASH -DPART_UPDATE_EXT -DEXT_ENCRYPTED \
 	-DENCRYPT_WITH_CHACHA -DHAVE_CHACHA -DWOLFBOOT_SMALL_STACK \
 	-DWOLFBOOT_SECTOR_SIZE=0x1000 -DWOLFBOOT_FLASH_ERASE_UNIT=128 \
-	-DMOCK_FLASH_ERASE_UNIT=128 -DFLAGS_HOME
-unit-enc-key-flagshome:WOLFCRYPT_SRC+= \
+	-DMOCK_FLASH_ERASE_UNIT=128
+unit-enc-key-flagshome:CFLAGS+=-DFLAGS_HOME
+# Put the UPDATE state and magic on opposite sides of an erase boundary.
+unit-enc-key-partition-flagshome:CFLAGS+=-DPARTITION_FLAGS_HOME -DTRAILER_SKIP=72
+unit-enc-key-flagshome unit-enc-key-partition-flagshome:WOLFCRYPT_SRC+= \
 	$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/chacha.c
 unit-delta:CFLAGS+=-DNVM_FLASH_WRITEONCE -DMOCK_PARTITIONS -DDELTA_UPDATES -DDELTA_BLOCK_SIZE=512
 unit-pkcs11_store:CFLAGS+=-I$(WOLFBOOT_LIB_WOLFPKCS11) -DMOCK_PARTITIONS -DMOCK_KEYVAULT -DSECURE_PKCS11 -DWOLFPKCS11_USER_SETTINGS
@@ -572,6 +582,25 @@ unit-update-flash-flagshome:CFLAGS+=-DMOCK_PARTITIONS -DWOLFBOOT_NO_SIGN -DUNIT_
 	-DWOLFBOOT_HASH_SHA256 -DPRINTF_ENABLED -DEXT_FLASH -DPART_UPDATE_EXT \
 	-DNVM_FLASH_WRITEONCE -DFLAGS_HOME=1 \
 	-DWOLFBOOT_ORIGIN=MOCK_ADDRESS_BOOT -DBOOTLOADER_PARTITION_SIZE=WOLFBOOT_PARTITION_SIZE
+# PARTITION_FLAGS_HOME: UPDATE state in the internal BOOT trailer, sector flags
+# in the external UPDATE trailer. The internal flash erases to 0x00; the
+# external flash erases to 0xFF, or to 0x00 with EXT_FLAGS_INVERT.
+unit-update-flash-partition-flagshome \
+unit-update-flash-partition-flagshome-delta \
+unit-update-flash-partition-flagshome-ext-invert \
+unit-update-flash-partition-flagshome-enc \
+unit-update-flash-partition-flagshome-enc-custom:CFLAGS+=-DMOCK_PARTITIONS -DWOLFBOOT_NO_SIGN -DUNIT_TEST_AUTH \
+	-DWOLFBOOT_HASH_SHA256 -DPRINTF_ENABLED -DEXT_FLASH -DPART_UPDATE_EXT \
+	-DNVM_FLASH_WRITEONCE -DWOLFBOOT_FLAGS_INVERT=1 -DPARTITION_FLAGS_HOME=1 \
+	-DWOLFBOOT_ORIGIN=MOCK_ADDRESS_BOOT -DBOOTLOADER_PARTITION_SIZE=WOLFBOOT_PARTITION_SIZE
+# As in unit-update-flash-delta, inject staging failures on external SWAP.
+unit-update-flash-partition-flagshome-delta:CFLAGS+=-DPART_SWAP_EXT \
+	-DDELTA_UPDATES -DDELTA_BLOCK_SIZE=512 -D__WOLFBOOT
+unit-update-flash-partition-flagshome-ext-invert:CFLAGS+=-DWOLFBOOT_EXT_FLAGS_INVERT=1
+# Only the default key store stages the encryption key in BOOT.
+unit-update-flash-partition-flagshome-enc \
+unit-update-flash-partition-flagshome-enc-custom:CFLAGS+=-DEXT_ENCRYPTED -DENCRYPT_WITH_CHACHA -DHAVE_CHACHA
+unit-update-flash-partition-flagshome-enc-custom:CFLAGS+=-DCUSTOM_ENCRYPT_KEY
 unit-update-flash-invert:CFLAGS+=-DMOCK_PARTITIONS -DWOLFBOOT_NO_SIGN -DUNIT_TEST_AUTH \
 	-DWOLFBOOT_HASH_SHA256 -DPRINTF_ENABLED -DEXT_FLASH -DPART_UPDATE_EXT \
 	-DNVM_FLASH_WRITEONCE -DWOLFBOOT_FLAGS_INVERT=1 -DFLAGS_HOME=1 \
@@ -1521,7 +1550,8 @@ unit-enc-nvm-flagshome: ../../include/target.h unit-enc-nvm.c
 	gcc -o $@ $(WOLFCRYPT_SRC) unit-enc-nvm.c $(CFLAGS) $(WOLFCRYPT_CFLAGS) $(LDFLAGS)
 
 unit-enc-key unit-enc-key-aes256 unit-enc-key-straddle \
-unit-enc-key-sector unit-enc-key-writeonce unit-enc-key-flagshome: \
+unit-enc-key-sector unit-enc-key-writeonce unit-enc-key-flagshome \
+unit-enc-key-partition-flagshome: \
 	../../include/target.h unit-enc-key.c
 	gcc -o $@ $(WOLFCRYPT_SRC) unit-enc-key.c $(CFLAGS) \
 		$(WOLFCRYPT_CFLAGS) $(LDFLAGS)
@@ -1612,6 +1642,18 @@ unit-update-flash-oddchunk: ../../include/target.h unit-update-flash.c
 
 unit-update-flash-flagshome: ../../include/target.h unit-update-flash.c
 	gcc -o $@ unit-update-flash.c ../../src/image.c $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sha256.c $(CFLAGS) $(LDFLAGS)
+
+unit-update-flash-partition-flagshome \
+unit-update-flash-partition-flagshome-delta \
+unit-update-flash-partition-flagshome-ext-invert: ../../include/target.h unit-update-flash.c
+	gcc -o $@ unit-update-flash.c ../../src/image.c $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sha256.c $(CFLAGS) $(LDFLAGS)
+
+unit-update-flash-partition-flagshome-enc \
+unit-update-flash-partition-flagshome-enc-custom: ../../include/target.h unit-update-flash.c
+	gcc -o $@ unit-update-flash.c ../../src/image.c \
+	$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sha256.c \
+	$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/chacha.c \
+	$(CFLAGS) $(LDFLAGS)
 
 unit-update-flash-invert: ../../include/target.h unit-update-flash.c
 	gcc -o $@ unit-update-flash.c ../../src/image.c $(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sha256.c $(CFLAGS) $(LDFLAGS)
@@ -1725,12 +1767,18 @@ unit-update-flash-enc-full: ../../include/target.h unit-update-flash.c
 
 # Same as unit-update-flash-enc-full but with SWAP in internal flash
 # (NO_SWAP_EXT=1), where the swap keeps the UPDATE sector as plaintext.
-unit-update-flash-enc-intswap:CFLAGS+=-DMOCK_PARTITIONS -DWOLFBOOT_NO_SIGN -DUNIT_TEST_AUTH \
+unit-update-flash-enc-flagshome:CFLAGS+=-DFLAGS_HOME
+# The UPDATE state and magic straddle an erase boundary with ChaCha.
+unit-update-flash-enc-split:CFLAGS+=-DPARTITION_FLAGS_HOME \
+	-DWOLFBOOT_FLASH_ERASE_UNIT=128 -DTRAILER_SKIP=72
+unit-update-flash-enc-intswap unit-update-flash-enc-flagshome \
+unit-update-flash-enc-split:CFLAGS+=-DMOCK_PARTITIONS -DWOLFBOOT_NO_SIGN -DUNIT_TEST_AUTH \
 	-DWOLFBOOT_HASH_SHA256 -DPRINTF_ENABLED -DEXT_FLASH -DPART_UPDATE_EXT \
 	-DEXT_ENCRYPTED -DENCRYPT_WITH_CHACHA -DHAVE_CHACHA \
 	-DCUSTOM_ENCRYPT_KEY \
 	-DWOLFBOOT_ORIGIN=MOCK_ADDRESS_BOOT -DBOOTLOADER_PARTITION_SIZE=WOLFBOOT_PARTITION_SIZE
-unit-update-flash-enc-intswap: ../../include/target.h unit-update-flash.c
+unit-update-flash-enc-intswap unit-update-flash-enc-flagshome \
+unit-update-flash-enc-split: ../../include/target.h unit-update-flash.c
 	gcc -o $@ unit-update-flash.c ../../src/image.c \
 	$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/sha256.c \
 	$(WOLFBOOT_LIB_WOLFSSL)/wolfcrypt/src/chacha.c \

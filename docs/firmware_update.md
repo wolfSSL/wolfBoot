@@ -27,6 +27,11 @@ erase/write through the target specific [HAL](HAL.md).
 Using the [API](API.md) provided to the application, wolfBoot offers the possibility to initiate, confirm or 
 rollback an update.
 
+With `PARTITION_FLAGS_HOME=1`, erase the entire external UPDATE partition
+before storing a new image. This clears progress flags from any previous
+swap. The trigger only writes the UPDATE state and magic in internal BOOT.
+With `FLAGS_HOME=1`, the progress flags also live in BOOT.
+
 After storing the new firmware image in the UPDATE partition, the application should initiate the update by calling
 `wolfBoot_update_trigger()`. By doing so, the UPDATE partition is marked for update. Upon the next reboot, wolfBoot will:
   - Validate the new firmware image stored in the UPDATE partition
@@ -35,9 +40,12 @@ After storing the new firmware image in the UPDATE partition, the application sh
   - Mark the new firmware in the BOOT partition as in state `STATE_TESTING`
   - Boot into the newly received firmware
 
-If the system is interrupted during the swap operation and reboots,
-wolfBoot will pick up where it left off and continue the update
-procedure.
+After a reset during the swap, wolfBoot uses the sector flags to resume.
+Do not erase UPDATE or trigger another update during recovery. With split
+flags, wolfBoot clears the external flags while the internal UPDATE state
+still records `IMG_STATE_FINAL_FLAGS`. See the
+[power loss and rollback limitations](compile.md#store-update-partition-flags-in-a-sector-in-the-boot-partition)
+for encrypted storage and builds without `NVM_FLASH_WRITEONCE`.
 
 ### Successful boot
 
@@ -303,16 +311,15 @@ signed version, otherwise the update is rejected.
   image (header + bootloader + signed application) plus the 5-byte
   `pBOOT` trailer must not exceed the UPDATE partition size
   (`WOLFBOOT_PARTITION_SIZE`, or `WOLFBOOT_PARTITION_UPDATE_SIZE` when
-  set — see below). When the update is triggered with
-  `wolfBoot_update_trigger()`, the trigger erases the whole last sector
-  of the UPDATE partition, so the staged payload must also leave that
-  sector free.
+  set — see below). Leave the last sector of UPDATE free even when the
+  UPDATE state is stored in BOOT.
 
 - **Payload must not reach the BOOT trailer sector when installed.** The
   installed span (`fw_size` bytes written at `ARCH_FLASH_OFFSET`) must
   not exceed the bootloader region plus the BOOT partition minus the
   BOOT partition's last sector, which is reserved for the partition
-  state trailer (and, with `FLAGS_HOME`, the UPDATE partition flags).
+  state trailer. With `FLAGS_HOME` or `PARTITION_FLAGS_HOME`, this sector
+  also holds the UPDATE state and magic.
   wolfBoot rejects larger payloads before erasing anything.
 
 ##### Independent partition sizing
@@ -350,10 +357,10 @@ UPDATE partition layout while an update is staged
   installed span (with `WOLFBOOT_SELF_HEADER` it is persisted
   separately), but it occupies staging space while the update is
   pending.
-- **Trailer sector** (one `WOLFBOOT_SECTOR_SIZE`): the last sector of
-  the partition holds the partition state trailer, and
-  `wolfBoot_update_trigger()` erases the whole sector when arming the
-  update. The staged image must not extend into it.
+- **Trailer sector** (one `WOLFBOOT_SECTOR_SIZE`) reserves the last sector
+  of UPDATE. By default, `wolfBoot_update_trigger()` erases this sector.
+  With either flag placement option below, the trigger rewrites the BOOT
+  trailer instead. The staged image must still leave this sector free.
 
 The largest payload that can be staged is therefore:
 
@@ -371,10 +378,8 @@ max_install = (WOLFBOOT_PARTITION_BOOT_ADDRESS - ARCH_FLASH_OFFSET)
               + WOLFBOOT_PARTITION_SIZE - WOLFBOOT_SECTOR_SIZE
 ```
 
-The last sector of the BOOT partition is reserved for the partition
-state trailer (with `FLAGS_HOME` it also holds the UPDATE partition
-flags, and `wolfBoot_update_trigger()` erases the whole sector), so
-wolfBoot's oversize check rejects any payload that would reach it.
+The last sector of BOOT is reserved for the partition state trailer.
+wolfBoot rejects any payload that would reach it.
 
 With `NVM_FLASH_JOURNAL_DUAL` the trailer takes the last two sectors of
 each partition. Subtract two sectors instead of one in both formulas. The
@@ -399,10 +404,10 @@ Notes:
   update modes require equal-size partitions and fail to compile
   otherwise.
 - Not supported with `ENCRYPT` or `PULL_LINKER_DEFINES`.
-- The partition state trailer sits at the end of the (now larger) UPDATE
-  partition (with `FLAGS_HOME` it stays at the end of the BOOT
-  partition), so the bootloader and the application must be built from
-  the same configuration to agree on its location.
+- By default, the UPDATE state and magic sit at the end of the larger
+  UPDATE partition. Both `FLAGS_HOME` and `PARTITION_FLAGS_HOME` put them
+  at the end of BOOT. The application and bootloader must agree on the
+  [trailer locations](flash_partitions.md#partition-status-and-sector-flags).
 
 ##### Simulator test
 

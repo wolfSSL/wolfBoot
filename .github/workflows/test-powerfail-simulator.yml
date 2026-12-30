@@ -192,6 +192,26 @@ jobs:
           tools/scripts/sim-update-emergency-fallback.sh
 
 
+      - name: Test split flags with a write-once BOOT trailer
+        run: |
+          make keysclean
+          cp config/examples/sim-partition-flags-home.config .config
+          make clean && make test-sim-external-flash-with-update
+          tools/scripts/sim-sunnyday-update.sh
+          make clean && make test-sim-external-flash-with-update
+          tools/scripts/sim-update-powerfail-resume.sh
+
+      - name: Test split flags with AES128 and a single BOOT trailer
+        run: |
+          make keysclean
+          cp config/examples/sim-encrypt-partition-flags-home-update.config .config
+          make clean && make test-sim-external-flash-with-enc-update
+          tools/scripts/sim-sunnyday-update.sh
+          make clean && make test-sim-external-flash-with-enc-update
+          tools/scripts/sim-update-fallback.sh
+          make clean && make test-sim-external-flash-with-enc-update
+          tools/scripts/sim-update-powerfail-resume.sh
+
       # TEST with DELTA updates
       - name: make clean
         run: |

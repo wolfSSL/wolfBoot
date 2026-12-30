@@ -103,6 +103,22 @@ test-update: test-app/image.bin FORCE
 		(make test-reset && sleep 1 && st-flash --reset write test-update.bin 0x08040000) || \
 		(make test-reset && sleep 1 && st-flash --reset write test-update.bin 0x08040000)
 
+# Split flags use the external erase value. Supply the last UPDATE sector
+# explicitly so the flags do not inherit bin-assemble's default gap fill.
+SIM_EXT_INVERSION=$(INVERSION)
+ifeq ($(PARTITION_FLAGS_HOME),1)
+ifneq ($(FLAGS_HOME),1)
+  SIM_EXT_TRAILER=$$(($(WOLFBOOT_PARTITION_SIZE) - $(WOLFBOOT_SECTOR_SIZE))) erased_sec.dd
+  SIM_EXT_INVERSION=$(if $(filter 1,$(EXT_FLAGS_INVERT)),,| tr "\000" "\377")
+endif
+endif
+
+define sim_external_flash
+	$(Q)dd if=/dev/zero bs=$$(($(WOLFBOOT_SECTOR_SIZE))) count=1 2>/dev/null $(SIM_EXT_INVERSION) > erased_sec.dd
+	$(Q)$(BINASSEMBLE) external_flash.dd 0 $(1) \
+		$(SIM_EXT_TRAILER) $(WOLFBOOT_PARTITION_SIZE) erased_sec.dd
+endef
+
 test-sim-external-flash-with-update: wolfboot.bin test-app/image.elf FORCE
 	$(Q)cp test-app/image.elf test-app/image.bak.elf
 	$(Q)dd if=/dev/urandom of=test-app/image.elf bs=1K count=16 oflag=append conv=notrunc
@@ -116,9 +132,7 @@ test-sim-external-flash-with-update: wolfboot.bin test-app/image.elf FORCE
 	$(Q)dd if=test-app/image_v1_signed.bin bs=256 of=v1_part.dd conv=notrunc
 	$(Q)$(BINASSEMBLE) internal_flash.dd 0 wolfboot.bin \
 		$$(($(WOLFBOOT_PARTITION_BOOT_ADDRESS) - $(ARCH_FLASH_OFFSET))) v1_part.dd
-	$(Q)dd if=/dev/zero bs=$$(($(WOLFBOOT_SECTOR_SIZE))) count=1 2>/dev/null $(INVERSION) > erased_sec.dd
-	$(Q)$(BINASSEMBLE) external_flash.dd 0 test-app/image_v$(TEST_UPDATE_VERSION)_signed.bin \
-		$(WOLFBOOT_PARTITION_SIZE) erased_sec.dd
+	$(call sim_external_flash,test-app/image_v$(TEST_UPDATE_VERSION)_signed.bin)
 
 test-sim-external-flash-with-enc-delta-update-extradata:DELTA_UPDATE_OPTIONS=--delta test-app/image_v1_signed.bin
 test-sim-external-flash-with-enc-delta-update-extradata:SIGN_ENC_ARGS=--encrypt /tmp/enc_key.der --aes128
@@ -137,9 +151,7 @@ test-sim-external-flash-with-enc-delta-update-extradata: wolfboot.bin test-app/i
 	$(Q)$(BINASSEMBLE) internal_flash.dd \
 		0 wolfboot.bin \
 		$$(($(WOLFBOOT_PARTITION_BOOT_ADDRESS) - $(ARCH_FLASH_OFFSET))) v1_part.dd
-	$(Q)dd if=/dev/zero bs=$$(($(WOLFBOOT_SECTOR_SIZE))) count=1 2>/dev/null $(INVERSION) > erased_sec.dd
-	$(Q)$(BINASSEMBLE) external_flash.dd 0 test-app/image_v$(TEST_UPDATE_VERSION)_signed_diff_encrypted.bin \
-		$(WOLFBOOT_PARTITION_SIZE) erased_sec.dd
+	$(call sim_external_flash,test-app/image_v$(TEST_UPDATE_VERSION)_signed_diff_encrypted.bin)
 	$(Q)ls -l test-app/*.bin
 
 
@@ -166,9 +178,7 @@ test-sim-external-flash-with-enc-update: wolfboot.bin test-app/image.elf FORCE
 	$(Q)$(BINASSEMBLE) internal_flash.dd \
 		0 wolfboot.bin \
 		$$(($(WOLFBOOT_PARTITION_BOOT_ADDRESS) - $(ARCH_FLASH_OFFSET))) v1_part.dd
-	$(Q)dd if=/dev/zero bs=$$(($(WOLFBOOT_SECTOR_SIZE))) count=1 2>/dev/null $(INVERSION) > erased_sec.dd
-	$(Q)$(BINASSEMBLE) external_flash.dd 0 test-app/image_v$(TEST_UPDATE_VERSION)_signed_and_encrypted.bin \
-		$(WOLFBOOT_PARTITION_SIZE) erased_sec.dd
+	$(call sim_external_flash,test-app/image_v$(TEST_UPDATE_VERSION)_signed_and_encrypted.bin)
 
 test-sim-external-flash-with-enc-sm4-update:SIGN_ENC_ARGS=--encrypt $(WOLFBOOT_ROOT)/build-wolfsm/sm4-test-key.der --sm4
 test-sim-external-flash-with-enc-sm4-update: wolfboot.bin test-app/image.elf FORCE
@@ -190,17 +200,14 @@ test-sim-external-flash-with-enc-sm4-update: wolfboot.bin test-app/image.elf FOR
 	$(Q)$(BINASSEMBLE) internal_flash.dd \
 		0 wolfboot.bin \
 		$$(($(WOLFBOOT_PARTITION_BOOT_ADDRESS) - $(ARCH_FLASH_OFFSET))) v1_part.dd
-	$(Q)dd if=/dev/zero bs=$$(($(WOLFBOOT_SECTOR_SIZE))) count=1 2>/dev/null $(INVERSION) > erased_sec.dd
-	$(Q)$(BINASSEMBLE) external_flash.dd 0 test-app/image_v$(TEST_UPDATE_VERSION)_signed_and_encrypted.bin \
-		$(WOLFBOOT_PARTITION_SIZE) erased_sec.dd
+	$(call sim_external_flash,test-app/image_v$(TEST_UPDATE_VERSION)_signed_and_encrypted.bin)
 
 test-sim-external-flash-with-enc-delta-update:
 	# This target first calls test-sim-external-flash-with-enc-update to generate both
 	# image_v2_signed_and_encrypted.bin (full update) and image_v2_signed_diff_encrypted.bin (delta update)
 	# Then it rebuilds the external flash image using the delta update version
 	make test-sim-external-flash-with-enc-update DELTA_UPDATE_OPTIONS="--delta test-app/image_v1_signed.bin"
-	$(Q)$(BINASSEMBLE) external_flash.dd 0 test-app/image_v$(TEST_UPDATE_VERSION)_signed_diff_encrypted.bin \
-		$(WOLFBOOT_PARTITION_SIZE) erased_sec.dd
+	$(call sim_external_flash,test-app/image_v$(TEST_UPDATE_VERSION)_signed_diff_encrypted.bin)
 
 test-sim-internal-flash-with-update: wolfboot.bin test-app/image.elf FORCE
 	$(Q)cp test-app/image.elf test-app/image.bak.elf

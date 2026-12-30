@@ -240,9 +240,11 @@ static const uint32_t wolfboot_magic_trail = WOLFBOOT_MAGIC_TRAIL;
 #endif
 #define FLAGS_BOOT_EXT() PARTN_IS_EXT(PART_BOOT)
 
-#ifdef FLAGS_HOME
+#ifdef WOLFBOOT_PARTITION_FLAGS_HOME
 /*
- * In FLAGS_HOME mode, all FLAGS live at the end of the boot partition:
+ * In FLAGS_HOME mode, all FLAGS live at the end of the boot partition.
+ * With PARTITION_FLAGS_HOME the UPDATE partition flag and magic live there
+ * too, but the UPDATE sector flags stay at the end of the update partition:
  *                        / -12    /-8       /-4     / END
  *  |Sn| ... |S2|S1|S0|PU|  MAGIC  |X|X|X|PB| MAGIC |
  *   ^--sectors   --^  ^--update           ^---boot partition
@@ -250,12 +252,20 @@ static const uint32_t wolfboot_magic_trail = WOLFBOOT_MAGIC_TRAIL;
  *                        flag
  *
  * */
-#define PART_UPDATE_ENDFLAGS (PART_BOOT_ENDFLAGS - 8)
+#define HOME_BOOT_RECORD_SIZE 8
+#define PART_UPDATE_ENDFLAGS (PART_BOOT_ENDFLAGS - HOME_BOOT_RECORD_SIZE)
 #define FLAGS_UPDATE_EXT() PARTN_IS_EXT(PART_BOOT)
 #else
 /* FLAGS are at the end of each partition */
 #define PART_UPDATE_ENDFLAGS (WOLFBOOT_PARTITION_UPDATE_ADDRESS + ENCRYPT_TMP_SECRET_OFFSET_UPDATE)
 #define FLAGS_UPDATE_EXT() PARTN_IS_EXT(PART_UPDATE)
+#endif
+
+#ifdef WOLFBOOT_SPLIT_FLAGS
+#define PART_UPDATE_SECTOR_ENDFLAGS \
+    (WOLFBOOT_PARTITION_UPDATE_ADDRESS + ENCRYPT_TMP_SECRET_OFFSET_UPDATE)
+#else
+#define PART_UPDATE_SECTOR_ENDFLAGS PART_UPDATE_ENDFLAGS
 #endif
 
 /* Weak no-op default: targets whose flash reads are not cached need not
@@ -399,7 +409,7 @@ static uint8_t get_base_offset(uint8_t *base, uintptr_t off)
     return *(uint8_t*)((uintptr_t)base - off); /* ignore array bounds error */
 }
 
-#if defined(FLAGS_HOME) && defined(NVM_FLASH_WRITEONCE)
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && defined(NVM_FLASH_WRITEONCE)
 /* Whether shared copy sel holds FINAL_FLAGS, the final swap's resume record */
 static int RAMFUNCTION flags_home_final(int sel)
 {
@@ -434,7 +444,7 @@ static int RAMFUNCTION nvm_select_fresh_sector(int part)
     uint32_t word_0;
     uint32_t word_1;
 
-#if defined(EXT_FLASH) && !defined(FLAGS_HOME)
+#if defined(EXT_FLASH) && !defined(WOLFBOOT_PARTITION_FLAGS_HOME)
     if ((part == PART_UPDATE) && FLAGS_UPDATE_EXT()) {
         return 0;
     }
@@ -449,7 +459,7 @@ static int RAMFUNCTION nvm_select_fresh_sector(int part)
     }
     else {
         base = (uint8_t *)PART_UPDATE_ENDFLAGS;
-#ifdef FLAGS_HOME
+#ifdef WOLFBOOT_PARTITION_FLAGS_HOME
         addrErase = (uint8_t *)WOLFBOOT_PARTITION_BOOT_ADDRESS +
             WOLFBOOT_PARTITION_SIZE - WOLFBOOT_SECTOR_SIZE;
 #else
@@ -458,7 +468,7 @@ static int RAMFUNCTION nvm_select_fresh_sector(int part)
 #endif
     }
 
-#if defined(FLAGS_HOME) && defined(NVM_FLASH_WRITEONCE)
+#if defined(WOLFBOOT_PARTITION_FLAGS_HOME) && defined(NVM_FLASH_WRITEONCE)
     /* A shared copy written last ends with the BOOT magic: a copy without it
      * does not replace one that holds a whole BOOT record, unless it holds
      * FINAL_FLAGS, which a torn erase of the old copy must not hide */
@@ -740,8 +750,9 @@ static int RAMFUNCTION flags_home_rewrite(int commit, uint8_t boot_state)
 /**
  * @brief Clear the BOOT state and keep the UPDATE flags, FINAL_FLAGS included.
  *
- * With FLAGS_HOME the UPDATE flags live in the BOOT trailer, so the final swap
- * cannot erase it without losing its own resume record.
+ * With FLAGS_HOME or PARTITION_FLAGS_HOME the UPDATE state lives in the BOOT
+ * trailer, so the final swap cannot erase it without losing its own resume
+ * record.
  *
  * @return 0 on success, -1 on failure.
  */
@@ -1502,8 +1513,7 @@ static void RAMFUNCTION set_trailer_at(uint8_t part, uint32_t at, uint8_t val)
         if (FLAGS_BOOT_EXT()) {
             /* use ext_cache and 32-bit writes to avoid any underlying hardware
              * issues with 1-byte write */
-            ext_cache &= ~0xFF;
-            ext_cache |= val;
+            ((uint8_t *)&ext_cache)[0] = val;
             ext_flash_check_write(PART_BOOT_ENDFLAGS - (sizeof(uint32_t) + at),
                 (void *)&ext_cache, sizeof(uint32_t));
         }
@@ -1518,8 +1528,7 @@ static void RAMFUNCTION set_trailer_at(uint8_t part, uint32_t at, uint8_t val)
         if (FLAGS_UPDATE_EXT()) {
             /* use ext_cache and 32-bit writes to avoid any underlying hardware
              * issues with 1-byte write */
-            ext_cache &= ~0xFF;
-            ext_cache |= val;
+            ((uint8_t *)&ext_cache)[0] = val;
             ext_flash_check_write(PART_UPDATE_ENDFLAGS - (sizeof(uint32_t) + at),
                 (void *)&ext_cache, sizeof(uint32_t));
         }
@@ -1613,10 +1622,20 @@ static void RAMFUNCTION set_partition_state(uint8_t part, uint8_t val)
  *
  * @param[in] pos Update sector position.
  * @param[in] val New flags value to set.
+ * @return 0 on success, -1 on failure.
  */
-static void RAMFUNCTION set_update_sector_flags(uint32_t pos, uint8_t val)
+static int RAMFUNCTION set_update_sector_flags(uint32_t pos, uint8_t val)
 {
+#if defined(WOLFBOOT_SPLIT_FLAGS) && !defined(MOCK_PARTITION_TRAILER)
+    /* Change the first byte read, regardless of the CPU byte order. */
+    ((uint8_t *)&ext_cache)[0] = val;
+    return ext_flash_check_write(PART_UPDATE_SECTOR_ENDFLAGS -
+        (sizeof(ext_cache) + 2 + pos), (const uint8_t *)&ext_cache,
+        sizeof(ext_cache)) < 0 ? -1 : 0;
+#else
     set_trailer_at(PART_UPDATE, 2 + pos, val);
+    return 0;
+#endif
 }
 
 /**
@@ -1625,11 +1644,22 @@ static void RAMFUNCTION set_update_sector_flags(uint32_t pos, uint8_t val)
  * This function retrieves the flags of an update sector in a fixed partition.
  *
  * @param[in] pos Update sector position.
- * @return Pointer to the flags of the update sector.
+ * @return Pointer to the flags of the update sector, or NULL if they could
+ *         not be read.
  */
 static uint8_t* RAMFUNCTION get_update_sector_flags(uint32_t pos)
 {
+#if defined(WOLFBOOT_SPLIT_FLAGS) && !defined(MOCK_PARTITION_TRAILER)
+    /* A short read would reuse stale progress from a different sector. */
+    if (ext_flash_check_read(PART_UPDATE_SECTOR_ENDFLAGS -
+            (sizeof(ext_cache) + 2 + pos), (uint8_t *)&ext_cache,
+            sizeof(ext_cache)) != (int)sizeof(ext_cache)) {
+        return NULL;
+    }
+    return (uint8_t *)&ext_cache;
+#else
     return (uint8_t *)get_trailer_at(PART_UPDATE, 2 + pos);
+#endif
 }
 #endif /* WOLFBOOT_FIXED_PARTITIONS */
 
@@ -1665,7 +1695,7 @@ int RAMFUNCTION wolfBoot_set_partition_state(uint8_t part, uint8_t newst)
  *
  * @param[in] sector Sector number.
  * @param[in] newflag Nibble (4-bits) for sector flag
- * @return Always 0; this function does not report failures.
+ * @return 0 on success, -1 on a split sector flag read or write failure.
  */
 int RAMFUNCTION wolfBoot_set_update_sector_flag(uint16_t sector,
     uint8_t newflag)
@@ -1675,17 +1705,25 @@ int RAMFUNCTION wolfBoot_set_update_sector_flag(uint16_t sector,
     uint8_t fl_value;
     uint32_t pos = sector >> 1;
 
+#ifdef WOLFBOOT_SECTOR_FLAGS_CONVERT
+    newflag = (uint8_t)(~newflag) & 0x0F;
+#endif
+
     magic = get_partition_magic(PART_UPDATE);
     if (*magic != wolfboot_magic_trail)
         set_partition_magic(PART_UPDATE);
 
     flags = get_update_sector_flags(pos);
+#ifdef WOLFBOOT_SPLIT_FLAGS
+    if (flags == NULL)
+        return -1;
+#endif
     if (sector == (pos << 1))
         fl_value = (*flags & 0xF0) | (newflag & 0x0F);
     else
         fl_value = ((newflag & 0x0F) << 4) | (*flags & 0x0F);
     if (fl_value != *flags)
-        set_update_sector_flags(pos, fl_value);
+        return set_update_sector_flags(pos, fl_value);
     return 0;
 }
 #endif /* WOLFBOOT_FIXED_PARTITIONS */
@@ -1724,7 +1762,8 @@ int RAMFUNCTION wolfBoot_get_partition_state(uint8_t part, uint8_t *st)
  *
  * @param[in] sector Sector number.
  * @param[out] flag Nibble (4-bits) for sector flags
- * @return 0 on success, -1 on failure.
+ * @return 0 on success, -1 if the UPDATE partition has no trailer magic,
+ *         WOLFBOOT_SECTOR_FLAG_EIO if the flags could not be read.
  */
 int wolfBoot_get_update_sector_flag(uint16_t sector, uint8_t *flag)
 {
@@ -1735,10 +1774,17 @@ int wolfBoot_get_update_sector_flag(uint16_t sector, uint8_t *flag)
     if (*magic != WOLFBOOT_MAGIC_TRAIL)
         return -1;
     flags = get_update_sector_flags(pos);
+#ifdef WOLFBOOT_SPLIT_FLAGS
+    if (flags == NULL)
+        return WOLFBOOT_SECTOR_FLAG_EIO;
+#endif
     if (sector == (pos << 1))
         *flag = *flags & 0x0F;
     else
         *flag = (*flags & 0xF0) >> 4;
+#ifdef WOLFBOOT_SECTOR_FLAGS_CONVERT
+    *flag = (uint8_t)(~*flag) & 0x0F;
+#endif
     return 0;
 }
 
@@ -1797,19 +1843,27 @@ void RAMFUNCTION wolfBoot_erase_partition(uint8_t part)
     }
 }
 
+#if defined(EXT_ENCRYPTED) && defined(WOLFBOOT_PARTITION_FLAGS_HOME) && \
+    !defined(NVM_FLASH_WRITEONCE) && !defined(CUSTOM_PARTITION_TRAILER)
+static int RAMFUNCTION clear_home_update_flags(uintptr_t sector);
+#endif
+
 /**
  * @brief Update trigger function.
  *
  * This function sets the update partition state to "IMG_STATE_UPDATING".
- * In the fixed-trailer builds the sector holding the update-partition
- * flags is always erased before the state write (NVM_FLASH_WRITEONCE
- * selects its fresh sector from the erased flags, FLAGS_INVERT because
- * the fill byte may not match): FLAGS_HOME only moves that sector into
- * the BOOT partition's flag region and adjusts the in-cache write offset,
- * it does not gate the erase. NVM_FLASH_JOURNAL clears its own log sectors
- * and CUSTOM_PARTITION_TRAILER shares no sector with the image, so those
- * builds erase nothing here. It also checks FLAGS_UPDATE_EXT and calls the
- * appropriate flash unlock and lock functions around the state update.
+ * Fixed trailers normally erase the sector holding the UPDATE state. When
+ * it shares BOOT with the encryption key, preserve the other trailer data.
+ * NVM_FLASH_WRITEONCE selects the fresh sector from the erased flags,
+ * and with FLAGS_INVERT the image fill byte may differ from erased flash.
+ * FLAGS_HOME moves both state and sector flags into BOOT. With
+ * PARTITION_FLAGS_HOME alone, the trigger rewrites the state in BOOT and
+ * leaves the sector flags in UPDATE untouched. Erase the UPDATE partition
+ * before storing a new image.
+ *
+ * NVM_FLASH_JOURNAL clears its own log. A custom trailer shares no sector
+ * with the image, so the trigger skips the erase. FLAGS_UPDATE_EXT selects
+ * which flash to unlock and lock around the state update.
  */
 void RAMFUNCTION wolfBoot_update_trigger(void)
 {
@@ -1848,8 +1902,13 @@ void RAMFUNCTION wolfBoot_update_trigger(void)
         wolfBoot_set_partition_state(PART_UPDATE, st);
     } else {
 #ifndef NVM_FLASH_WRITEONCE
+#if defined(EXT_ENCRYPTED) && defined(WOLFBOOT_PARTITION_FLAGS_HOME)
+        if (clear_home_update_flags(lastSector) == 0)
+            wolfBoot_set_partition_state(PART_UPDATE, st);
+#else
         hal_flash_erase(lastSector, WOLFBOOT_SECTOR_SIZE);
         wolfBoot_set_partition_state(PART_UPDATE, st);
+#endif
 #else
         uint32_t magic = WOLFBOOT_MAGIC_TRAIL;
         uint32_t offset = SECTOR_FLAGS_SIZE;
@@ -1857,7 +1916,7 @@ void RAMFUNCTION wolfBoot_update_trigger(void)
         uintptr_t src_sector;
         uintptr_t dst_sector;
         int ret;
-#ifdef FLAGS_HOME
+#ifdef WOLFBOOT_PARTITION_FLAGS_HOME
         offset -= (PART_BOOT_ENDFLAGS - PART_UPDATE_ENDFLAGS);
 #endif
         selSec = nvm_select_fresh_sector(PART_UPDATE);
@@ -1901,7 +1960,7 @@ void RAMFUNCTION wolfBoot_update_trigger(void)
  * to the BOOT partition, passes PART_BOOT to set that partition to
  * "IMG_STATE_UPDATING". PART_BOOT is not supported where the BOOT partition
  * trailer holds other state (NVM_FLASH_WRITEONCE, NVM_FLASH_JOURNAL,
- * FLAGS_HOME, or an encryption key kept in flash).
+ * FLAGS_HOME, PARTITION_FLAGS_HOME, or an encryption key kept in flash).
  *
  * @param part PART_BOOT or PART_UPDATE.
  */
@@ -1911,7 +1970,7 @@ void RAMFUNCTION wolfBoot_update_trigger_part(uint8_t part)
         wolfBoot_update_trigger();
     }
 #if !defined(NVM_FLASH_WRITEONCE) && !defined(NVM_FLASH_JOURNAL) && \
-    !defined(FLAGS_HOME) && (!defined(EXT_ENCRYPTED) || defined(MMU))
+    !defined(WOLFBOOT_PARTITION_FLAGS_HOME) && (!defined(EXT_ENCRYPTED) || defined(MMU))
     else if (part == PART_BOOT) {
         uint8_t st = IMG_STATE_UPDATING;
 #ifndef CUSTOM_PARTITION_TRAILER
@@ -3015,6 +3074,81 @@ int wolfBoot_fallback_is_possible(void)
     #define ENCRYPT_CACHE ((uint8_t *)(uintptr_t)(WOLFBOOT_ENCRYPT_CACHE))
 #endif
 
+#if defined(WOLFBOOT_FIXED_PARTITIONS) && \
+    defined(WOLFBOOT_PARTITION_FLAGS_HOME) && !defined(NVM_FLASH_WRITEONCE) && \
+    !defined(CUSTOM_PARTITION_TRAILER)
+/* Clear the UPDATE record and, for FLAGS_HOME, its progress nibbles.
+ * Preserve the BOOT record and any key and nonce stored in this sector.
+ * The record can cross an erase boundary. Flash is unlocked by the caller. */
+static int RAMFUNCTION clear_home_update_flags(uintptr_t sector)
+{
+    const uintptr_t unit = WOLFBOOT_FLASH_ERASE_UNIT;
+    uintptr_t end = PART_UPDATE_ENDFLAGS;
+    size_t len = sizeof(uint32_t) + 1;
+    uintptr_t start, page;
+    int ret;
+#if !defined(WOLFBOOT_SMALL_STACK) && !defined(WOLFBOOT_ENCRYPT_CACHE) && \
+    !defined(CUSTOM_ENCRYPT_KEY)
+    uint8_t ENCRYPT_CACHE[NVM_CACHE_SIZE] XALIGNED_STACK(32);
+#endif
+
+#ifndef WOLFBOOT_SPLIT_FLAGS
+    len += (WOLFBOOT_PARTITION_SIZE / WOLFBOOT_SECTOR_SIZE + 1) / 2;
+#endif
+    if (len > end - sector)
+        return -1;
+    start = end - len;
+    /* set_encrypt_key already writes the magic. With fresh flags we can
+     * program the state directly, without erasing the key's page. */
+    if (*get_partition_magic(PART_UPDATE) == WOLFBOOT_MAGIC_TRAIL)
+        end -= sizeof(uint32_t);
+    ret = hal_flash_is_erased(start, (int)(end - start));
+    if (ret < 0)
+        return ret;
+    if (ret == 1)
+        return 0;
+
+#if defined(CUSTOM_ENCRYPT_KEY) && !defined(WOLFBOOT_SMALL_STACK) && \
+    !defined(WOLFBOOT_ENCRYPT_CACHE)
+    /* The trailer sector contains no image data and the provider holds the
+     * key. Save only the part of the last erase unit after the flags. This
+     * can include a valid UPDATE magic, BOOT and the reserved trailer bytes. */
+    {
+        uint8_t tail[sizeof(uint32_t) + HOME_BOOT_RECORD_SIZE +
+            ENCRYPT_KEY_SIZE + ENCRYPT_NONCE_SIZE + TRAILER_SKIP];
+        size_t keep = (unit - end % unit) % unit;
+
+        if (keep > sizeof(tail))
+            return -1;
+        page = start - start % unit;
+        if (keep != 0)
+            XMEMCPY(tail, (const void *)end, keep);
+        ret = hal_flash_erase(page, (int)(end - page + keep));
+        if (ret == 0 && keep != 0)
+            ret = hal_flash_write(end, tail, (int)keep);
+    }
+#else
+    for (page = start - start % unit; page < end; page += unit) {
+        size_t first = start > page ? start - page : 0;
+        size_t limit = end - page < unit ? end - page : unit;
+
+        XMEMCPY(ENCRYPT_CACHE, (const void *)page, unit);
+        XMEMSET(ENCRYPT_CACHE + first, FLASH_BYTE_ERASED, limit - first);
+        ret = hal_flash_erase(page, unit);
+        if (ret != 0)
+            break;
+        ret = hal_flash_write(page, ENCRYPT_CACHE, unit);
+        if (ret != 0)
+            break;
+    }
+#ifndef WOLFBOOT_ENCRYPT_CACHE
+    ForceZero(ENCRYPT_CACHE, NVM_CACHE_SIZE);
+#endif
+#endif
+    return ret;
+}
+#endif
+
 #if defined(EXT_ENCRYPTED) && defined(MMU) && !defined(CUSTOM_ENCRYPT_KEY)
 static uint8_t ENCRYPT_KEY[ENCRYPT_KEY_SIZE + ENCRYPT_NONCE_SIZE];
 #endif
@@ -3129,7 +3263,7 @@ static int RAMFUNCTION hal_set_key(const uint8_t *k, const uint8_t *nonce)
     patches[patch_count].offset = addr_off - trailer_relative_off;
     patches[patch_count].data = (const uint8_t *)&wolfboot_magic_trail;
     patches[patch_count++].length = sizeof(wolfboot_magic_trail);
-#ifdef FLAGS_HOME
+#ifdef WOLFBOOT_PARTITION_FLAGS_HOME
     trailer_relative_off += (PART_BOOT_ENDFLAGS - PART_UPDATE_ENDFLAGS);
     patches[patch_count].offset = addr_off - trailer_relative_off;
     patches[patch_count].data = (const uint8_t *)&wolfboot_magic_trail;
@@ -3148,7 +3282,7 @@ static int RAMFUNCTION hal_set_key(const uint8_t *k, const uint8_t *nonce)
 #else
     uintptr_t boot_base = WOLFBOOT_PARTITION_BOOT_ADDRESS;
     uintptr_t boot_end, unit, first_addr, end_addr, first_unit, last_unit;
-#ifdef FLAGS_HOME
+#ifdef WOLFBOOT_PARTITION_FLAGS_HOME
     uintptr_t flag_magic_off, flag_magic_addr;
 #endif
 
@@ -3167,7 +3301,7 @@ static int RAMFUNCTION hal_set_key(const uint8_t *k, const uint8_t *nonce)
     first_addr = addr - sizeof(uint32_t);
     end_addr = addr + ENCRYPT_KEY_SIZE + ENCRYPT_NONCE_SIZE;
 
-#ifdef FLAGS_HOME
+#ifdef WOLFBOOT_PARTITION_FLAGS_HOME
     if ((uintptr_t)PART_BOOT_ENDFLAGS < (uintptr_t)PART_UPDATE_ENDFLAGS)
         return -1;
     flag_magic_off = (uintptr_t)PART_BOOT_ENDFLAGS -
@@ -3194,7 +3328,7 @@ static int RAMFUNCTION hal_set_key(const uint8_t *k, const uint8_t *nonce)
         if (ret != 0)
             goto exit_lock;
 
-#ifdef FLAGS_HOME
+#ifdef WOLFBOOT_PARTITION_FLAGS_HOME
         hal_set_key_cache_copy((uint8_t *)(uintptr_t)ENCRYPT_CACHE,
             addr_align, flag_magic_addr,
             (const uint8_t *)&wolfboot_magic_trail,

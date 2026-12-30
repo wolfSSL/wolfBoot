@@ -49,15 +49,25 @@ and
 
 ### Trigger an update
 
-  - `wolfBoot_update_trigger()` is used to trigger an update upon the next reboot, and it is normally used by
-an update application that has retrieved a new version of the running firmware, and has
-stored it in the UPDATE partition on the flash. This function will set the state of the UPDATE partition 
-to `STATE_UPDATING`, instructing the bootloader to perform the update upon the next execution (after reboot).
+Call `wolfBoot_update_trigger()` after storing the new image in UPDATE.
+It sets the UPDATE state to `IMG_STATE_UPDATING` for the next reboot.
 
-wolfBoot update process swaps the contents of the UPDATE and the BOOT partitions, using a temporary
-single-block SWAP space.
+With `FLAGS_HOME=1` or `PARTITION_FLAGS_HOME=1`, the trigger writes the
+UPDATE state and magic in BOOT. An application that only triggers and
+confirms updates can use either option with a bootloader using the other,
+provided they agree on the BOOT trailer location, layout and `FLAGS_INVERT`.
 
-  - `wolfBoot_update_trigger_part(part)` does the same for the given partition. `PART_UPDATE` is identical to `wolfBoot_update_trigger()`. A fixed-slot dual-boot application running from the update partition, which stored the new image in the BOOT partition, passes `PART_BOOT`. `PART_BOOT` is ignored with `NVM_FLASH_WRITEONCE`, `NVM_FLASH_JOURNAL`, `FLAGS_HOME`, or an encryption key kept in flash; any other value is ignored.
+With `PARTITION_FLAGS_HOME=1`, the trigger neither reads nor clears the
+external sector flags. The component that stores a new image must first
+erase all of UPDATE, including its trailer. Leave the trailer intact when
+resuming an interrupted swap.
+
+`wolfBoot_update_trigger_part(PART_UPDATE)` is equivalent to
+`wolfBoot_update_trigger()`. A fixed-slot dual-boot application running
+from UPDATE can pass `PART_BOOT` to request installation from BOOT.
+wolfBoot ignores `PART_BOOT` with `NVM_FLASH_WRITEONCE`, `NVM_FLASH_JOURNAL`,
+`FLAGS_HOME`, `PARTITION_FLAGS_HOME` or an encryption key kept in flash.
+It ignores all other partition IDs.
 
 ### Confirm current image
 

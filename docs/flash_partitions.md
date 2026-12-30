@@ -96,33 +96,42 @@ the firmware in the boot partition at the next reboot.
 
 ## Partition status and sector flags
 
-Partitions are used to store firmware images currently in use (BOOT) or ready to swap in (UPDATE).
-In order to track the status of the firmware in each partition, a 1-Byte state field is stored at the end of
-each partition space. This byte is initialized when the partition is erased and accessed for the first time.
+Each partition has a one-byte state field and a four-byte trailer magic.
+By default each partition holds its own records. `FLAGS_HOME=1` moves the
+UPDATE state, magic and sector flags to BOOT. `PARTITION_FLAGS_HOME=1`
+moves the UPDATE state and magic to internal BOOT and keeps the sector
+flags in external UPDATE.
 
-Possible states are:
-  - `IMG_STATE_NEW` (0xFF): The image was never staged for boot, or triggered for an update. If an image is present, no flags are active.
-  - `IMG_STATE_UPDATING` (0x70): Only valid in the UPDATE partition. The image is marked for update and should replace the current image in BOOT.
-  - `IMG_STATE_TESTING` (0x10): Only valid in the BOOT partition. The image has been just updated, and never completed its boot. If present after reboot, it means that the updated image failed to boot, despite being correctly verified. This particular situation triggers a rollback.
-  - `IMG_STATE_SUCCESS` (0x00): Only valid in the BOOT partition. The image stored in BOOT has been successfully staged at least once, and the update is now complete.
+The following values apply to a swap with the default erase value of `0xFF`.
 
-Starting from the State byte and growing backwards, the bootloader keeps track of the state of each sector, using 4-bits per sector at the end of the UPDATE partition. Whenever an update is initiated, the firmware is transferred from UPDATE to BOOT one sector at a time, and storing a backup of the original firmware from BOOT to UPDATE. Each flash access operation correspond to a different value of the flags for the sector in the sector flags area, so that if the operation is interrupted, it can be resumed upon reboot.
+  - `IMG_STATE_NEW` (0xFF) means no update is pending.
+  - `IMG_STATE_UPDATING` (0x70) marks UPDATE for installation in BOOT.
+  - `IMG_STATE_FINAL_FLAGS` (0x30) marks the final swap cleanup so wolfBoot can resume it after a reset.
+  - `IMG_STATE_TESTING` (0x10) marks the new BOOT image as unconfirmed. A reboot in this state triggers rollback.
+  - `IMG_STATE_SUCCESS` (0x00) marks the BOOT image as confirmed.
 
-End of flash layout:
- * 4-bits flag (sector 1)
- * 4-bits flag (sector 0)
- * 1-byte partition state
- * 4-byte trailer "BOOT"
+During a swap, wolfBoot records progress in four bits per sector. Sector 0
+uses the low nibble of the first flag byte and sector 1 uses the high nibble.
+Further pairs occupy successive bytes at decreasing addresses.
 
-If the `FLAGS_HOME` build option is used then all flags are placed at the end of the boot partition:
+The offsets below are in bytes from the end of the indicated trailer,
+before any reserved key, nonce or `TRAILER_SKIP` bytes. Each magic is
+the four bytes `BOOT`.
 
- ```
-                         / -12    /-8       /-4     / END
-   |Sn| ... |S2|S1|S0|PU|  MAGIC  |X|X|X|PB| MAGIC |
-    ^--sectors   --^  ^--update           ^---boot partition
-       flags             partition            flag
-                         flag
-```
+| Field | Default | `FLAGS_HOME=1` | `PARTITION_FLAGS_HOME=1` |
+| --- | --- | --- | --- |
+| BOOT state | BOOT −5 | BOOT −5 | BOOT −5 |
+| BOOT magic | BOOT −4 | BOOT −4 | BOOT −4 |
+| UPDATE state | UPDATE −5 | BOOT −13 | BOOT −13 |
+| UPDATE magic | UPDATE −4 | BOOT −12 | BOOT −12 |
+| Flags for sectors 0 and 1 | UPDATE −6 | BOOT −14 | UPDATE −6 |
+
+With split flags, the five bytes normally used for UPDATE state and magic
+remain reserved in UPDATE. Moving the state to BOOT does not increase the
+space available for the image.
+
+See [flag placement and power loss](compile.md#store-update-partition-flags-in-a-sector-in-the-boot-partition)
+for configuration requirements and rollback limitations.
 
 The trailer sector is erased independently from the image, so it can never hold any part of it,
 and the final step of the swap needs one more sector to stage the image tail. For this reason each
