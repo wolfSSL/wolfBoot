@@ -8175,6 +8175,117 @@ The MCXN947T image is about 900 bytes larger and its verify times are within
 | Signature verify | 87.9 ms | 416.2 ms |
 | Peak stack | 13,784 bytes | 13,792 bytes |
 
+### MCX N: Boot ROM verification of wolfBoot (MCXN947T)
+
+The MCXN947T boot ROM can verify `wolfboot.bin` before it runs, with an ECDSA
+P-384 and an ML-DSA-87 signature. wolfBoot then verifies the application with its
+own keys. The ROM keys and the wolfBoot keys are separate.
+
+This uses `nxpimage`, `nxpcrypto`, `pfr`, `blhost` and `nxpdebugmbox` from NXP's
+[SPSDK](https://github.com/nxp-mcuxpresso/spsdk) (tested with 3.15.0) and the
+template `hal/mcxn947t-mbi.yaml`. If the on-board probe runs the J-Link firmware,
+install `spsdk[jlink]`.
+
+1) Build wolfBoot for the MCXN947T, here as the hybrid described above:
+
+```sh
+cp config/examples/mcxn-mldsa.config .config
+make MCUXPRESSO_CPU=MCXN947TVDF_cm33_core0 SIGN_SECONDARY=ECC384 \
+    WOLFBOOT_UNIVERSAL_KEYSTORE=1 HASH=SHA384
+```
+
+With another configuration, make sure that the bootloader region has room for the
+ROM signatures and key tables, which add about 8 KB.
+
+2) Create the ROM root keys, four of each type. Only key 0 signs here; the others
+are spares. Keep all the private keys offline.
+
+```sh
+cp hal/mcxn947t-mbi.yaml .
+for i in 0 1 2 3; do
+  nxpcrypto key generate -k secp384r1 -o rom_p384_$i.pem
+  nxpcrypto key generate -k mldsa87 -o rom_mldsa87_$i.pem
+done
+```
+
+3) Sign and check the image, then combine it with the application at
+`WOLFBOOT_PARTITION_BOOT_ADDRESS`, which is `0x20000` in `mcxn-mldsa.config`:
+
+```sh
+nxpimage mbi export -c mcxn947t-mbi.yaml
+nxpimage mbi verify -f mcxn947t -b wolfboot-rom-signed.bin
+./tools/bin-assemble/bin-assemble factory-rom.bin \
+    0x0     wolfboot-rom-signed.bin \
+    0x20000 test-app/image_v1_signed.bin
+```
+
+Load `factory-rom.bin` at address 0. It also boots while secure boot is off, so
+check that it does before going on.
+
+4) Print the hash of each key table:
+
+```sh
+nxpcrypto rot calculate-hash -f mcxn947t -k rom_p384_0.pub \
+    -k rom_p384_1.pub -k rom_p384_2.pub -k rom_p384_3.pub
+nxpcrypto rot calculate-hash -f mcxn947t -k rom_mldsa87_0.pub \
+    -k rom_mldsa87_1.pub -k rom_mldsa87_2.pub -k rom_mldsa87_3.pub
+```
+
+5) Create a configuration for the CMPA page (Customer Manufacturing Programming
+Area), which holds the ROM's secure boot settings:
+
+```sh
+pfr get-template -f mcxn947t -t cmpa -o cmpa.yaml
+```
+
+Set these fields in `cmpa.yaml`:
+
+| Field | Value |
+|---|---|
+| `SECURE_BOOT_CFG`: `SEC_BOOT_EN` | `ONLY_PKI_SIGNED` |
+| `SECURE_BOOT_CFG`: `ENF_CNSA` | `ONLY_CNSA_20_ALGORITHMS_2` |
+| `RoTK_USAGE`: `SKIP_DICE` | `DISABLE_DICE` |
+| `ROTKH` | hash of the P-384 key table |
+| `PQC_ROTKH` | hash of the ML-DSA-87 key table |
+| `CC_SOCU_PIN`: `CPU1_DBGEN` | `ENABLED` |
+| `CC_SOCU_PIN`: all other fields except `UUID_CHECK` | `FIXED_STATE` |
+| `CC_SOCU_DFLT`: all fields | `ENABLED` |
+
+`ENF_CNSA` makes the ML-DSA-87 signature mandatory. Without it the ROM accepts an
+image that has only a P-384 signature. The `CC_SOCU` values leave debug access,
+ISP commands and mass erase open for development; choose them again for a product.
+
+6) Write the page over ISP (the ROM's serial bootloader), then reset. This replaces
+the whole CMPA page. If the board already has CMPA settings, enter ISP, save them
+with `blhost -p /dev/ttyACM0,115200 read-memory 0x01004000 512 cmpa-old.bin`, and
+carry them over to `cmpa.yaml` first.
+
+```sh
+pfr export -c cmpa.yaml -o cmpa.bin && \
+nxpdebugmbox cmd -f mcxn947t ispmode -m 1 && \
+blhost -p /dev/ttyACM0,115200 write-memory 0x01004000 cmpa.bin && \
+blhost -p /dev/ttyACM0,115200 reset
+```
+
+**Warning:** use a development board in the Develop lifecycle, and do not write
+the CFPA page at `0x01000000`. Some values of its `CMPA_UPD` field make the ROM
+burn lifecycle fuses, which cannot be undone.
+
+If the ROM refuses the image it stays in ISP, where a good image can be loaded
+with `blhost`. A debugger may not be able to attach until one boots. In the
+Develop lifecycle there are two ways to turn secure boot off again:
+
+- Write a CMPA page made the same way, but with `SEC_BOOT_EN`, `ENF_CNSA` and both
+  hashes left at the template defaults. The ROM does not allow `blhost` to erase
+  the page.
+- `nxpdebugmbox cmd -f mcxn947t erase`, which erases the CMPA page and all of the
+  main flash.
+
+On the FRDM-MCXN947T with these settings, the ROM boots the signed image and
+refuses one with a changed byte, a changed P-384 or ML-DSA-87 signature, or no
+ML-DSA-87 signature. The ROM check of the hybrid wolfBoot takes about 0.5 s at the
+clock the ROM uses after reset.
+
 ### MCX N: Loading the firmware
 
 The NXP Freedom MCX N board debugger comes loaded with MCU Link, but it can be updated to JLink.

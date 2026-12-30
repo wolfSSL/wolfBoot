@@ -1,0 +1,33 @@
+# SPSDK configuration to sign wolfboot.bin for the MCXN947T boot ROM with
+# ECDSA P-384 and ML-DSA-87. See "MCX N: Boot ROM verification of wolfBoot" in
+# docs/Targets.md. File names are relative to this file.
+
+family: mcxn947t
+revision: latest
+outputImageExecutionTarget: xip
+outputImageAuthenticationType: signed
+inputImageFile: wolfboot.bin
+masterBootOutputFile: wolfboot-rom-signed.bin
+outputImageExecutionAddress: 0
+firmwareVersion: 0
+
+# The two signers must be the private keys of entry used_srk_id in each table.
+srk_set: oem
+used_srk_id: 0
+signer: type=file;file_path=rom_p384_0.pem
+signer_#2: type=file;file_path=rom_mldsa87_0.pem
+
+srk_table:
+  flag_ca: false
+  srk_array:
+    - rom_p384_0.pub
+    - rom_p384_1.pub
+    - rom_p384_2.pub
+    - rom_p384_3.pub
+  srk_table_#2:
+    flag_ca: false
+    srk_array:
+      - rom_mldsa87_0.pub
+      - rom_mldsa87_1.pub
+      - rom_mldsa87_2.pub
+      - rom_mldsa87_3.pub
