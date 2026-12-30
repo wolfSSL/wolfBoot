@@ -8130,6 +8130,51 @@ application that changes the core voltage must tune them to the new level
 (`GDET_ReconfigureVoltageMode()`) with their reset response masked, or the chip
 resets.
 
+### MCX N: ML-DSA-87 and hybrid signatures
+
+`config/examples/mcxn-mldsa.config` signs images with ML-DSA-87 and SHA-256 on the
+MCXN947 and MCXN947T. It uses a 16 KB image header, 16 KB logical sectors, a
+128 KB bootloader region and 256 KB partitions (boot `0x20000`, update `0x60000`,
+swap `0xA0000`). Signatures are verified in software.
+
+To also require an ECDSA P-384 signature, for a boot and for an update, build the
+same configuration as a hybrid:
+
+```sh
+make SIGN_SECONDARY=ECC384 WOLFBOOT_UNIVERSAL_KEYSTORE=1 HASH=SHA384
+```
+
+In step 1 of "MCX N: Testing firmware update" below, sign version 2 with one of
+these commands instead. For ML-DSA-87:
+
+```sh
+IMAGE_HEADER_SIZE=16384 WOLFBOOT_SECTOR_SIZE=0x4000 \
+WOLFBOOT_PARTITION_SIZE=0x40000 NVM_FLASH_WRITEONCE=1 ML_DSA_LEVEL=5 \
+./tools/keytools/sign --ml_dsa --sha256 test-app/image.bin \
+    wolfboot_signing_private_key.der 2
+```
+
+For the hybrid build:
+
+```sh
+IMAGE_HEADER_SIZE=16384 WOLFBOOT_SECTOR_SIZE=0x4000 \
+WOLFBOOT_PARTITION_SIZE=0x40000 NVM_FLASH_WRITEONCE=1 ML_DSA_LEVEL=5 \
+./tools/keytools/sign --ml_dsa --ecc384 --sha384 test-app/image.bin \
+    wolfboot_signing_private_key.der wolfboot_signing_second_private_key.der 2
+```
+
+Measured on the FRDM-MCXN947 at 150 MHz with a 17 KB application, using the DWT
+cycle counter. The image size is the MCXN947 `wolfboot.bin` with `DEBUG_UART=1`.
+The MCXN947T image is about 900 bytes larger and its verify times are within
+0.1 ms.
+
+| | ML-DSA-87 | ML-DSA-87 + P-384 |
+|---|---|---|
+| `wolfboot.bin` | 29,644 bytes | 54,444 bytes |
+| Hash check | 13.3 ms | 22.7 ms |
+| Signature verify | 87.9 ms | 416.2 ms |
+| Peak stack | 13,784 bytes | 13,792 bytes |
+
 ### MCX N: Loading the firmware
 
 The NXP Freedom MCX N board debugger comes loaded with MCU Link, but it can be updated to JLink.
