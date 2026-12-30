@@ -835,7 +835,8 @@ For Visual Studio, the developer command prompt will need to be activated.
     * Altera Agilex5
     * PolarFire Icicle
     * Infineon XMC5200/XMC4700 Relax/PSoC 62S4/Edge E8/Control C3
-    *  Renesas RX24T/RX71M; Microchip SAMD21
+    * Renesas RX24T/RX71M
+    * Microchip SAMD21
     * Nordic nRF54LM20
     * RP2040 via wolfHAL
     * STM32H7S/H755/H573
@@ -857,5 +858,5 @@ For Visual Studio, the developer command prompt will need to be activated.
     * Fenrir hardening across image/update/disk/HAL paths; fixed TLV/EFI handling, power-fail/self-update, ML-DSA/LMS/XMSS, STM32/RISC-V/SDHCI/MCXN/PIC32C and flash error paths
     * Disk decryption/CTR IV, PKCS#11 keyvault/PSA IPC, zeroization and bounds checks
   * Updated modules
-    * wolfSSL v5.9.6-stable; wolfTPM b90946d; wolfPKCS11 684f512; wolfHSM 496a2de
-    * wolfHAL 4d09fbb; wolfPSA ff25b7e; wolfCOSE 84ebbae; new wolfip a29cf83/wolfsm 9bb3a58
+    * wolfSSL v5.9.6-stable; wolfTPM eea1207; wolfPKCS11 684f512; wolfHSM 496a2de
+    * wolfHAL 4d09fbb; wolfPSA ff25b7e; wolfCOSE 84ebbae; wolfip a29cf83; wolfsm 9bb3a58
