@@ -67,7 +67,6 @@ void do_boot(const uint32_t *address)
         return;
     wolfBoot_staged_ok++;
     wolfBoot_stage_address = address;
-    printf("Called do_boot with address %p\n", address);
 }
 
 int hal_flash_protect(haladdr_t address, int len)

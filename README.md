@@ -820,3 +820,42 @@ For Visual Studio, the developer command prompt will need to be activated.
     * wolfHAL 63cedc8
     * wolfPSA v5.9.4
     * wolfCOSE v2.0.0
+
+### V 2.11.0 - (2026-12-30)
+  * Security fixes
+    * CVE-2026-118099: bound image partition claims to the booting core, preventing a secondary-role signing key from authorizing primary firmware execution in disk/RAM A/B paths (PR #952; Reported-by: John Kearney)
+    * CVE-2026-154486: accept HDR_DEVICE_TREE_DIGEST only from the signed header, preventing an unsigned raw DTB/bootargs from bypassing WOLFBOOT_REQUIRE_SIGNED_DTB (PR #1041; Reported-by: Pranjali Thakur)
+  * New hardware targets
+    * Cortex-R52/MPS3 AN536 QEMU
+    * Raspberry Pi CM5
+    * NXP S32G2, i.MX95 A55, i.MX8MM, i.MX6SL, MCXE31B/MCXE247/RW612/MCXN947T
+    * AMD Versal Gen2 VEK385
+    * NAI 68INT6/68INT6H
+    * TI AM64x
+    * Altera Agilex5
+    * PolarFire Icicle
+    * Infineon XMC5200/XMC4700 Relax/PSoC 62S4/Edge E8/Control C3
+    *  Renesas RX24T/RX71M; Microchip SAMD21
+    * Nordic nRF54LM20
+    * RP2040 via wolfHAL
+    * STM32H7S/H755/H573
+  * Improvements to supported targets
+    * NXP MCXE247/MCXE31B: wolfIP/ENET/CSEc, shared DWC EQoS, wolfCrypt test/benchmark; QorIQ SEC on T2080/T1040; i.MX RT cache/erase/self-update fixes
+    * PolarFire: M-mode/HSS boot from eMMC/QSPI/DDR, AMP Linux, secure boot modes, encrypted eNVM/golden image, PMP/DMA and fencing
+    * x86 FSP/NAI: payload unwrap hooks, reset/P-BIT/POST hooks, PCI lookup, ACPI/PCIe/Multiboot2, ATA/reboot fixes
+    * STM32: PKA/HASH verification, U5 4 MB/dual-bank, TrustZone data window/L5 handoff, H7S external Octo-SPI/MPU, H5 board/UART and register fixes
+    * AURIX TC3/TC4: wolfLLD, HighTec LLVM/toolchains and wolfHSM; Versal/ZynqMP: EL3/BL31, PQ encrypted boot, watchdog, BBRAM/eFuse; wolfHAL UART flash/shared DWT timer
+  * New features and improvements
+    * ShangMi SM2/SM3/SM4
+    * key revocation/security version floor
+    * AArch64 FIPS image encryption and ARMv8 assembly
+    * Compressed XIP updates/faster gzip
+    * ECC/write-once/NVM journal/eNVM, chunked sector copies, split partition flags
+    * Disk-boot golden fallback/file confirmation, FIT without kernel/DT, minimal PSCI; x86 payload containers/hooks
+    * TS50x wolfCrypt signer; SBOM compliance tooling; build/keytool improvements, SEGGER RTT and UART updates
+  * Bug fixes and hardening
+    * Fenrir hardening across image/update/disk/HAL paths; fixed TLV/EFI handling, power-fail/self-update, ML-DSA/LMS/XMSS, STM32/RISC-V/SDHCI/MCXN/PIC32C and flash error paths
+    * Disk decryption/CTR IV, PKCS#11 keyvault/PSA IPC, zeroization and bounds checks
+  * Updated modules
+    * wolfSSL v5.9.6-stable; wolfTPM b90946d; wolfPKCS11 684f512; wolfHSM 496a2de
+    * wolfHAL 4d09fbb; wolfPSA ff25b7e; wolfCOSE 84ebbae; new wolfip a29cf83/wolfsm 9bb3a58
