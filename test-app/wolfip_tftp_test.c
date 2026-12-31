@@ -3,7 +3,8 @@
  * Optional wolfIP network test for the wolfBoot test-app. Ethernet port and ms
  * timebase are compile-time selected: NXP QorIQ FMan (T2080/T1024/T1040,
  * big-endian PowerPC), NXP Layerscape ENETC (LS1028A, AArch64), the
- * NXP MCX E247 ENET (Cortex-M4) or the NXP MCX E31B EMAC (Cortex-M7). Modes:
+ * NXP MCX E247 or S32K148 ENET (Cortex-M4) or the NXP MCX E31B EMAC
+ * (Cortex-M7). Modes:
  *   default              DHCP lease only
  *   WOLFBOOT_TEST_TFTP   + TFTP RRQ fetch into RAM, report size+checksum
  *                          (optionally verify them via TFTP_EXPECT_SIZE/SUM)
@@ -41,7 +42,7 @@
 
 /* Port selection:
  *   WOLFIP_PORT_ENETC -> LS1028A ENETC
- *   WOLFIP_PORT_MCXE_ENET -> MCXE247 ENET
+ *   WOLFIP_PORT_MCXE_ENET -> MCXE247 or S32K148 ENET
  *   WOLFIP_PORT_MCXE_EMAC -> MCX E EMAC (MCXE31B)
  *   else QorIQ FMan
  * Driver entry points are wrapped so the bring-up code below is port-agnostic. */
@@ -60,7 +61,11 @@
 #define WOLFIP_NETDEV_PHY_READ  nxp_mcxe_enet_phy_read
 #define WOLFIP_NETDEV_LINK_UP   nxp_mcxe_enet_link_up
 #define WOLFIP_NETDEV_STOP      nxp_mcxe_enet_stop
+#ifdef S32K148
+#define WOLFIP_NETDEV_NAME      "S32K148 ENET"
+#else
 #define WOLFIP_NETDEV_NAME      "MCXE247 ENET"
+#endif
 #if NXP_MCXE_ENET_STATS
 #define WOLFIP_NETDEV_STATS     struct nxp_mcxe_enet_stats
 #define WOLFIP_NETDEV_STATS_GET nxp_mcxe_enet_stats_get
@@ -201,6 +206,26 @@ static void wolfip_driver_log(const char *msg)
 }
 #endif
 
+/* After a failed bring-up, print the PHY registers that tell why: the
+ * clause-22 control, status, ID and auto-negotiation registers, and 17-27,
+ * the extended control and status registers of an NXP TJA110x 100BASE-T1
+ * PHY (vendor specific on other PHYs). */
+static void wolfip_phy_dump(void)
+{
+    static const uint8_t regs[] = { 0, 1, 2, 3, 4, 5, 17, 18, 19, 23, 24, 27 };
+    unsigned int i;
+
+    if (WOLFIP_NETDEV_PHY_ADDR() < 0)
+        return;
+    wolfBoot_printf("wolfIP: PHY addr=%d registers:",
+        WOLFIP_NETDEV_PHY_ADDR());
+    for (i = 0; i < sizeof(regs) / sizeof(regs[0]); i++) {
+        wolfBoot_printf(" %u=0x%x", (unsigned int)regs[i],
+            (unsigned int)WOLFIP_NETDEV_PHY_READ(regs[i]));
+    }
+    wolfBoot_printf("\r\n");
+}
+
 /* Bring up the driver + wolfIP + DHCP. Returns the stack on a bound lease,
  * NULL on failure. Prints PHY/link and the lease. */
 static struct wolfIP *wolfip_bringup(void)
@@ -225,6 +250,7 @@ static struct wolfIP *wolfip_bringup(void)
     if (rc < 0) {
         wolfBoot_printf("wolfIP: netdev init failed rc=%d, link is %s\r\n",
             rc, WOLFIP_NETDEV_LINK_UP() ? "UP" : "down");
+        wolfip_phy_dump();
         return NULL;
     }
     addr = WOLFIP_NETDEV_PHY_ADDR();

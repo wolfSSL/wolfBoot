@@ -730,6 +730,19 @@ jobs:
       arch: arm
       config-file: ./config/examples/nxp-s32k148.config
 
+  nxp_s32k148_benchmark_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/nxp-s32k148-benchmark.config
+
+  nxp_s32k148_csec_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/nxp-s32k148-benchmark.config
+      make-args: S32K1XX_CSEC=1
+
   nxp_mcxe247_test:
     uses: ./.github/workflows/test-build.yml
     with:
@@ -769,6 +782,19 @@ jobs:
       arch: arm
       config-file: ./config/examples/mcxe247.config
       make-args: ENABLE_WOLFIP=1
+
+  nxp_s32k148_wolfip_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/nxp-s32k148-wolfip.config
+
+  nxp_s32k148_wolfip_tftp_test:
+    uses: ./.github/workflows/test-build.yml
+    with:
+      arch: arm
+      config-file: ./config/examples/nxp-s32k148-wolfip.config
+      make-args: WOLFBOOT_TEST_TFTP=1
 
   nxp_mcxe31b_wolfip_test:
     uses: ./.github/workflows/test-build.yml

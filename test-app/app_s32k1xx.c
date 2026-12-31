@@ -149,40 +149,40 @@ static void led_init(void)
     GPIO_PDDR(LED_RED_GPIO) |= (1UL << LED_PIN_RED);
     GPIO_PDDR(LED_GREEN_GPIO) |= (1UL << LED_PIN_GREEN);
 
-    /* All LEDs off initially (active low) */
-    GPIO_PSOR(LED_BLUE_GPIO) = (1UL << LED_PIN_BLUE);
-    GPIO_PSOR(LED_RED_GPIO) = (1UL << LED_PIN_RED);
-    GPIO_PSOR(LED_GREEN_GPIO) = (1UL << LED_PIN_GREEN);
+    /* All LEDs off initially */
+    LED_OFF(LED_BLUE_GPIO) = (1UL << LED_PIN_BLUE);
+    LED_OFF(LED_RED_GPIO) = (1UL << LED_PIN_RED);
+    LED_OFF(LED_GREEN_GPIO) = (1UL << LED_PIN_GREEN);
 }
 
 static void led_green_on(void)
 {
-    GPIO_PCOR(LED_GREEN_GPIO) = (1UL << LED_PIN_GREEN);  /* Active low */
+    LED_ON(LED_GREEN_GPIO) = (1UL << LED_PIN_GREEN);
 }
 
 static void led_green_off(void)
 {
-    GPIO_PSOR(LED_GREEN_GPIO) = (1UL << LED_PIN_GREEN);
+    LED_OFF(LED_GREEN_GPIO) = (1UL << LED_PIN_GREEN);
 }
 
 static void led_blue_on(void)
 {
-    GPIO_PCOR(LED_BLUE_GPIO) = (1UL << LED_PIN_BLUE);  /* Active low */
+    LED_ON(LED_BLUE_GPIO) = (1UL << LED_PIN_BLUE);
 }
 
 static void led_blue_off(void)
 {
-    GPIO_PSOR(LED_BLUE_GPIO) = (1UL << LED_PIN_BLUE);
+    LED_OFF(LED_BLUE_GPIO) = (1UL << LED_PIN_BLUE);
 }
 
 static void APP_RAMFUNCTION led_red_on(void)
 {
-    GPIO_PCOR(LED_RED_GPIO) = (1UL << LED_PIN_RED);  /* Active low */
+    LED_ON(LED_RED_GPIO) = (1UL << LED_PIN_RED);
 }
 
 static void APP_RAMFUNCTION led_red_off(void)
 {
-    GPIO_PSOR(LED_RED_GPIO) = (1UL << LED_PIN_RED);
+    LED_OFF(LED_RED_GPIO) = (1UL << LED_PIN_RED);
 }
 
 static void led_toggle_version(uint32_t version)

@@ -2428,6 +2428,11 @@ ifeq ($(MCXE247),1)
   CFLAGS+=-DMCXE247
 endif
 
+# S32K148 variant of the s32k1xx target, selected by -DS32K148 in CFLAGS_EXTRA
+ifneq ($(filter -DS32K148 -DS32K148=%,$(CFLAGS_EXTRA)),)
+  S32K148:=1
+endif
+
 CFLAGS+=$(CFLAGS_EXTRA)
 LDFLAGS+=$(LDFLAGS_EXTRA)
 OBJS+=$(OBJS_EXTRA)
