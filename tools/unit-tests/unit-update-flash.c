@@ -373,7 +373,6 @@ void do_boot(const uint32_t *address)
 #endif
     wolfBoot_staged_ok++;
     wolfBoot_stage_address = address;
-    printf("Called do_boot with address %p\n", address);
 }
 
 static int mock_flash_protect_called = 0;

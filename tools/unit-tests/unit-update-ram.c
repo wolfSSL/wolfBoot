@@ -68,7 +68,6 @@ void do_boot(const uint32_t *address)
     wolfBoot_stage_address = address;
     ck_assert_uint_eq((uintptr_t)address, WOLFBOOT_LOAD_ADDRESS);
     memset(&boot_image, 0, sizeof(boot_image));
-    printf("Called do_boot with address %p\n", address);
     ck_assert_uint_eq(0,wolfBoot_open_image_address(&boot_image, wolfboot_ram));
     boot_image.hdr = wolfboot_ram;
     boot_image.fw_base = (void *)(uintptr_t)WOLFBOOT_LOAD_ADDRESS;
