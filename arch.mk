@@ -3354,6 +3354,12 @@ ifeq ($(ARCH),AVR32)
   CFLAGS+=-ffunction-sections -fdata-sections -fno-common -Wall -Wno-unused
   # The toolchain's newlib stdint.h has no UINTPTR_MAX
   CFLAGS+=-DUINTPTR_MAX=0xFFFFFFFFUL
+  # The core traps on misaligned word access
+  CFLAGS+=-DWOLFSSL_SP_INT_DIGIT_ALIGN
+  ifneq ($(filter ML_DSA,$(SIGN) $(SIGN_SECONDARY)),)
+    # The small SHA-3 needs C99 integer constants
+    CFLAGS+=-std=gnu99 -DWOLFSSL_USE_ALIGN
+  endif
   # GCC 4.4 reports false strict-aliasing errors in sp_int.c
   CFLAGS+=-fno-strict-aliasing
   LDFLAGS+=-mpart=$(AVR32_PART) -nostartfiles -Wl,--gc-sections \

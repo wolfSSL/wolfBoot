@@ -6247,9 +6247,15 @@ cp config/examples/uc3l0.config .config
 LC_ALL=C make
 ```
 
+| Config | Signature | Hash |
+|--------|-----------|------|
+| `uc3l0.config` | Ed25519 | SHA-256 |
+| `uc3l0-mldsa44.config` | ML-DSA-44 | SHA3-384 |
+| `uc3l0-ecc384.config` | ECDSA P-384 | SHA-256 |
+
 `hal/uc3l0.c` runs the CPU and both peripheral buses at 40 MHz (one flash wait state, high speed read mode, sequential and branch target buffers on) from DFLL0 at 80 MHz, locked to the board's 32.768 kHz crystal, and drives the FLASHCDW controller for page erase and write. The read buffers are off while the flash is unlocked: with them on, page writes are lost. Every DFLL lock is checked with the frequency meter (FREQM) against the crystal, within 1%, and a wrong frequency restarts the DFLL, up to 4 tries. If the DFLL never measures right, it stays on the internal RC120M oscillator divided by 4 (by 8 if high speed read mode does not start) and sets the console baud rate from the FREQM measurement of RC120M (one board measured about 8% fast). If the crystal does not start there is no reference to measure against, and the console runs at the nominal RC120M rate, which can be too far off for 57600 baud. The first boot after power-up also waits for the crystal startup count (131072 RCSYS cycles, about 1.1 s at 115 kHz).
 
-A boot with the test-app, from reset to the image marked successful, takes 4.2 s; most of it is the Ed25519 signature verify (3.6 s at 40 MHz).
+A boot with the test-app, from the reboot command to the image marked successful, takes about 4.5 s with Ed25519, 0.6 s with ML-DSA-44 and 5.1 s with P-384. The signature verify takes 4.1 s, 0.16 s and 4.7 s of that at 40 MHz. Peak wolfBoot stack use, with a swap, is 2012, 4032 and 5760 bytes.
 
 ### UC3-L0 Flash Layout
 
@@ -6258,12 +6264,24 @@ The board ships with a protected 8 KB UART bootloader at the start of flash, whi
 | Region | Address | Size |
 |--------|---------|------|
 | Factory UART bootloader | `0x80000000` | 8 KB |
-| wolfBoot | `0x80002000` | 16 KB |
-| BOOT partition | `0x80006000` | 0x4F00 (19.75 KB) |
-| UPDATE partition | `0x8000AF00` | 0x4F00 (19.75 KB) |
-| SWAP sector | `0x8000FE00` | 256 B |
+| wolfBoot | `0x80002000` | 18 KB |
+| BOOT partition | `0x80006800` | 18 KB |
+| UPDATE partition | `0x8000B000` | 18 KB |
+| SWAP sector | `0x8000F800` | 1 KB |
 
-wolfBoot fits in 16 KB with `SIGN=ED25519` and `HASH=SHA256`: 16180 bytes with GCC 4.4.7 at `-Os`. `SIGN=ECC256` needs 19.5 KB and does not fit this layout. `DEBUG_UART=1` adds about 2 KB and does not fit either, so wolfBoot itself prints nothing; the test-app reports the partition versions and drives the update.
+The other two configs move the partitions. Sizes are for GCC 4.4.7 at `-Os`; the largest application is the partition less the image header and the trailer sector:
+
+| Config | wolfBoot size | wolfBoot region | Partition size | BOOT | UPDATE | SWAP | Sector | Largest application |
+|--------|---------------|-----------------|----------------|------|--------|------|--------|---------------------|
+| `uc3l0.config` | 17720 B | 18 KB | 18 KB | `0x80006800` | `0x8000B000` | `0x8000F800` | 1 KB | 16.75 KB |
+| `uc3l0-mldsa44.config` | 16952 B | 20 KB | 16 KB | `0x80007000` | `0x8000B000` | `0x8000F000` | 4 KB | 9.25 KB |
+| `uc3l0-ecc384.config` | 23928 B | 24 KB | 15 KB | `0x80008000` | `0x8000BC00` | `0x8000F800` | 1 KB | 13.5 KB |
+
+`SIGN=ECC256` needs 21848 bytes and fits the `uc3l0-ecc384.config` layout. `DEBUG_UART=1` fits only the ML-DSA-44 config. In the others wolfBoot itself prints nothing; the test-app reports the partition versions and drives the update.
+
+The configs set `NVM_FLASH_JOURNAL=1`. On this part, programming a doubleword (8 bytes) again without an erase can change other bits in it, which the default trailer does for each flag. With the default trailer a reset during the swap could lose the update or the fallback image. The partition addresses and sizes must be multiples of `WOLFBOOT_SECTOR_SIZE`.
+
+Devices that run the earlier `uc3l0.config` layout (BOOT at `0x80006000`) cannot move to this one with a bootloader update. Rebuild wolfBoot and the application and program both, keeping the factory UART bootloader.
 
 ### UC3-L0 Console
 
@@ -6281,13 +6299,21 @@ batchisp -device AT32UC3L064 -hardware RS232 -port COMx -baudrate 115200 \
     program verify start reset 0
 ```
 
-or with a JTAG programmer (AVR ONE!, JTAGICE mkII, Atmel-ICE). A JTAG chip erase also removes the factory bootloader, which is what starts wolfBoot at `0x80002000`: erase and program only the pages from `0x80002000`, or program the bootloader back. A signed update goes at the UPDATE partition, `0x8000AF00`:
+or with a JTAG programmer (AVR ONE!, JTAGICE mkII, Atmel-ICE). A JTAG chip erase also removes the factory bootloader, which is what starts wolfBoot at `0x80002000`: erase and program only the pages from `0x80002000`, or program the bootloader back. A signed update goes at the UPDATE address of the config in use (see the layout table). Sign it with the command for that config. The sizes let `sign` reject an image that does not fit:
 
 ```sh
-./tools/keytools/sign --ed25519 --sha256 test-app/image.bin wolfboot_signing_private_key.der 2
+# uc3l0.config
+WOLFBOOT_PARTITION_SIZE=0x4800 WOLFBOOT_SECTOR_SIZE=0x400 \
+    ./tools/keytools/sign --ed25519 --sha256 test-app/image.bin wolfboot_signing_private_key.der 2
+# uc3l0-mldsa44.config
+WOLFBOOT_PARTITION_SIZE=0x4000 WOLFBOOT_SECTOR_SIZE=0x1000 IMAGE_HEADER_SIZE=2816 ML_DSA_LEVEL=2 \
+    ./tools/keytools/sign --ml_dsa --sha3 test-app/image.bin wolfboot_signing_private_key.der 2
+# uc3l0-ecc384.config
+WOLFBOOT_PARTITION_SIZE=0x3C00 WOLFBOOT_SECTOR_SIZE=0x400 \
+    ./tools/keytools/sign --ecc384 --sha256 test-app/image.bin wolfboot_signing_private_key.der 2
 ```
 
-The BatchISP command above erases the whole application flash, wolfBoot and BOOT included, so program the update in the same session as `factory.hex` (merge `image_v2_signed.bin`, converted with `avr32-objcopy -I binary -O ihex --change-addresses 0x8000AF00`, into the HEX file), or program only the UPDATE pages over JTAG.
+The BatchISP command above erases the whole application flash, wolfBoot and BOOT included, so program the update in the same session as `factory.hex` (merge `image_v2_signed.bin`, converted with `avr32-objcopy -I binary -O ihex --change-addresses <UPDATE address>`, into the HEX file), or program only the UPDATE pages over JTAG.
 
 A wolfCrypt test and benchmark for the AT32UC3L064 lives in wolfssl-examples, `embedded/avr32_uc3l0`.
 

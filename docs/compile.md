@@ -450,6 +450,8 @@ When enabling journal mode:
   so that each record gets its own write unit.
 - The log sector must be able to hold the records of a full-partition update (see the table above). The
   build fails otherwise.
+- The partition addresses and sizes must be multiples of `WOLFBOOT_SECTOR_SIZE`. Otherwise the erase of
+  the log sector can reach into the next partition.
 - Build the bootloader and the application with the same trailer option, since both write the trailer.
 - Journal mode only changes the trailer. On ECC flash, also set `NVM_FLASH_ECC` (see
   [ECC flash mode](#ecc-flash-mode-nvm_flash_ecc)).
